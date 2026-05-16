@@ -9,7 +9,7 @@ namespace Nullco.Parsing;
 
 internal static class QueryMethodParser
 {
-    public static QueryMethodModel? Parse(GeneratorAttributeSyntaxContext context, CancellationToken cancellationToken)
+    public static RawQueryMethod? Parse(GeneratorAttributeSyntaxContext context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -32,6 +32,11 @@ internal static class QueryMethodParser
             return null;
         }
 
+        if (method.ContainingType is not INamedTypeSymbol containingType)
+        {
+            return null;
+        }
+
         var sql = attributeData.ConstructorArguments.Length > 0
                   && attributeData.ConstructorArguments[0].Value is string s
             ? s
@@ -39,15 +44,31 @@ internal static class QueryMethodParser
 
         var location = LocationInfo.CreateFrom(methodNode) ?? default;
 
-        return new QueryMethodModel(
+        var compilation = context.SemanticModel.Compilation;
+        var returnShape = ReturnShapeAnalyzer.Analyze(method.ReturnType, compilation);
+        var connection = ConnectionResolver.Resolve(containingType, compilation);
+
+        var queryMethod = new QueryMethodModel(
             MethodName: method.Name,
             Sql: sql,
-            ReturnShape: default,
+            ReturnShape: returnShape,
             Entity: null,
             Parameters: EquatableArray<ParameterModel>.Empty,
             CancellationTokenParamName: null,
             TransactionParamName: null,
             DialectTypeName: null,
             Location: location);
+
+        var ns = containingType.ContainingNamespace is { IsGlobalNamespace: false } nsSym
+            ? nsSym.ToDisplayString()
+            : string.Empty;
+
+        return new RawQueryMethod(
+            ContainingNamespace: ns,
+            ContainingClassName: containingType.Name,
+            ContainingAccessibility: containingType.DeclaredAccessibility.ToString().ToLowerInvariant(),
+            ContainingArity: containingType.Arity,
+            Connection: connection,
+            Method: queryMethod);
     }
 }

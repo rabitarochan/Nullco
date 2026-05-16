@@ -20,6 +20,11 @@ internal static class AttributeSource
 
                 public string Sql { get; }
             }
+
+            [global::System.AttributeUsage(global::System.AttributeTargets.Field | global::System.AttributeTargets.Property, AllowMultiple = false, Inherited = false)]
+            internal sealed class NullcoConnectionAttribute : global::System.Attribute
+            {
+            }
         }
         """;
 }

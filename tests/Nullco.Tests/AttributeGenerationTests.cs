@@ -35,6 +35,32 @@ public class AttributeGenerationTests : GeneratorTestBase
     }
 
     [Fact]
+    public void Generated_NullcoConnectionAttribute_is_internal_sealed_and_targets_field_or_property()
+    {
+        var result = RunGenerator();
+
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("NullcoAttributes.g.cs"));
+        var text = tree.GetText().ToString();
+
+        Assert.Contains("internal sealed class NullcoConnectionAttribute", text);
+        Assert.Contains("AttributeTargets.Field | global::System.AttributeTargets.Property", text);
+    }
+
+    [Fact]
+    public void NullcoConnectionAttribute_metadata_name_matches_ConnectionResolver_constant()
+    {
+        var result = RunGenerator();
+
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("NullcoAttributes.g.cs"));
+        var text = tree.GetText().ToString();
+
+        // Triangulation: AttributeSource string and ConnectionResolver constant must agree on the metadata name.
+        Assert.Contains("namespace Nullco", text);
+        Assert.Contains("NullcoConnectionAttribute", text);
+        Assert.Equal("Nullco.NullcoConnectionAttribute", Nullco.Parsing.ConnectionResolver.NullcoConnectionAttributeMetadataName);
+    }
+
+    [Fact]
     public void User_code_using_NullcoQueryAttribute_does_not_raise_undefined_type_errors()
     {
         var source = """
