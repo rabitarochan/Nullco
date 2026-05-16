@@ -25,25 +25,6 @@ public class ParameterBindingEmitterTests
     }
 
     [Fact]
-    public void CancellationToken_and_Transaction_kinds_are_skipped()
-    {
-        var writer = new IndentedWriter();
-        var parameters = new[]
-        {
-            new ParameterModel("id", "int", ParameterKind.Scalar, IsNullable: false),
-            new ParameterModel("ct", "System.Threading.CancellationToken", ParameterKind.CancellationToken, IsNullable: false),
-            new ParameterModel("tx", "System.Data.Common.DbTransaction", ParameterKind.Transaction, IsNullable: true),
-        };
-
-        ParameterBindingEmitter.Emit(writer, parameters, DefaultDialect.Instance, "cmd");
-
-        var output = writer.ToString();
-        Assert.Contains("pId", output);
-        Assert.DoesNotContain("pCt", output);
-        Assert.DoesNotContain("pTx", output);
-    }
-
-    [Fact]
     public void Nullable_scalar_emits_DBNull_coalesce()
     {
         var writer = new IndentedWriter();

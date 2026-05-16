@@ -5,8 +5,6 @@ internal enum ParameterKind
     Scalar,
     Poco,
     InClauseCollection,
-    CancellationToken,
-    Transaction,
 }
 
 internal readonly record struct ParameterModel(
