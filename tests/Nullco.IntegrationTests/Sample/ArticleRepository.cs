@@ -22,12 +22,20 @@ public partial class ArticleRepository
     public partial System.Collections.Generic.List<Article> ListOrdered(string orderBy);
 
     // --- v2.3-D: Page<T> 二段クエリ ---
-    // NULL005 は csproj の NoWarn で抑制 (pageSize/pageIndex は SQL 非出現の magic 引数)。
+    // pageSize / pageIndex は magic args として ParameterBinder が認識 (NULL005 非発火)。
     [NullcoQuery("SELECT id, title, status, category FROM articles ORDER BY id")]
     public partial Page<Article> Search(int pageSize, int pageIndex);
 
     [NullcoQuery("SELECT id, title, status, category FROM articles ORDER BY id")]
     public partial Page<Article> SearchAll();
+
+    // --- Debt 2: Page<T> + 動的 ORDER BY (structural fragment) ---
+    [NullcoQuery("SELECT id, title, status, category FROM articles ORDER BY {@orderBy}")]
+    public partial Page<Article> SearchOrdered(string orderBy, int pageSize, int pageIndex);
+
+    // --- Debt 2: Page<T> + IN clause expansion ---
+    [NullcoQuery("SELECT id, title, status, category FROM articles WHERE status IN (@statuses) ORDER BY id")]
+    public partial Page<Article> SearchInStatuses(System.Collections.Generic.IEnumerable<string> statuses, int pageSize, int pageIndex);
 
     // --- v2.3-E: Query Derivation ---
     public partial Article? FindByTitle(string title);

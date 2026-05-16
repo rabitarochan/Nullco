@@ -116,6 +116,44 @@ public class QueryAuthoringIntegrationTests
         Assert.Null(page.PageIndex);
     }
 
+    // --- Debt 2: Page<T> + 動的 ORDER BY (structural fragment) end-to-end ---
+
+    [Fact]
+    public async Task Page_with_dynamic_ORDER_BY_works_end_to_end()
+    {
+        await using var conn = await OpenArticlesAsync();
+        var repo = new ArticleRepository(conn);
+        Seed(repo);
+
+        var asc = repo.SearchOrdered("title ASC", pageSize: 2, pageIndex: 0);
+        var desc = repo.SearchOrdered("title DESC", pageSize: 2, pageIndex: 0);
+
+        Assert.Equal(5, asc.TotalCount);
+        Assert.Equal(2, asc.Items.Count);
+        Assert.Equal("alpha", asc.Items[0].Title);
+        Assert.Equal("bravo", asc.Items[1].Title);
+
+        Assert.Equal(5, desc.TotalCount);
+        Assert.Equal("echo", desc.Items[0].Title);
+        Assert.Equal("delta", desc.Items[1].Title);
+    }
+
+    // --- Debt 2: Page<T> + IN clause expansion end-to-end ---
+
+    [Fact]
+    public async Task Page_with_IN_clause_expansion_works_end_to_end()
+    {
+        await using var conn = await OpenArticlesAsync();
+        var repo = new ArticleRepository(conn);
+        Seed(repo);
+
+        var page = repo.SearchInStatuses(new[] { "Published", "Draft" }, pageSize: 10, pageIndex: 0);
+
+        Assert.Equal(4, page.TotalCount);
+        Assert.Equal(4, page.Items.Count);
+        Assert.All(page.Items, a => Assert.Contains(a.Status, new[] { "Published", "Draft" }));
+    }
+
     // --- v2.3-E: Query Derivation ---
 
     [Fact]

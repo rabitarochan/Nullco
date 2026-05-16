@@ -2,6 +2,7 @@ using Basic.Reference.Assemblies;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Nullco.Models;
+using Nullco.Naming;
 using Nullco.Parsing;
 
 namespace Nullco.Tests.Parsing;
@@ -304,5 +305,76 @@ public class ParameterBinderTests
         var result = ParameterBinder.Bind(m, sql, c, default);
 
         Assert.Empty(result.Diagnostics.ToArray());
+    }
+
+    // ---------- Page<T> magic args (pageSize / pageIndex) ----------
+
+    [Fact]
+    public void Page_magic_pageSize_arg_is_marked_IsPageMagicArg()
+    {
+        var (m, c) = Compile("public void M(int pageSize, int pageIndex) {}");
+        var sql = "SELECT id FROM users";
+
+        var result = ParameterBinder.Bind(m, sql, c, default, namingKind: NamingConventionKind.SnakeCase, isPageReturnShape: true);
+
+        var pageSize = result.Parameters.ToArray().Single(p => p.Name == "pageSize");
+        Assert.True(pageSize.IsPageMagicArg);
+    }
+
+    [Fact]
+    public void Page_magic_pageIndex_and_snake_case_variants_are_marked_IsPageMagicArg()
+    {
+        var (m, c) = Compile("public void M(int pageIndex, int page_size, int page_index) {}");
+
+        var result = ParameterBinder.Bind(m, "SELECT id FROM users", c, default, namingKind: NamingConventionKind.SnakeCase, isPageReturnShape: true);
+
+        Assert.True(result.Parameters.ToArray().Single(p => p.Name == "pageIndex").IsPageMagicArg);
+        Assert.True(result.Parameters.ToArray().Single(p => p.Name == "page_size").IsPageMagicArg);
+        Assert.True(result.Parameters.ToArray().Single(p => p.Name == "page_index").IsPageMagicArg);
+    }
+
+    [Fact]
+    public void Page_magic_args_flag_is_false_when_not_page_return_shape()
+    {
+        // 三角測量: 同じ名前/型でも Page 戻り値でなければ false
+        var (m, c) = Compile("public void M(int pageSize, int pageIndex) {}");
+
+        var result = ParameterBinder.Bind(m, "SELECT id FROM users WHERE x = @pageSize AND y = @pageIndex", c, default);
+
+        Assert.All(result.Parameters.ToArray(), p => Assert.False(p.IsPageMagicArg));
+    }
+
+    [Fact]
+    public void Non_int_args_named_pageSize_are_not_marked_IsPageMagicArg()
+    {
+        // 型違い (long) は magic 扱いしない
+        var (m, c) = Compile("public void M(long pageSize) {}");
+
+        var result = ParameterBinder.Bind(m, "SELECT id FROM users", c, default, namingKind: NamingConventionKind.SnakeCase, isPageReturnShape: true);
+
+        Assert.False(result.Parameters[0].IsPageMagicArg);
+    }
+
+    [Fact]
+    public void Page_magic_args_do_not_trigger_NULL005_diagnostic()
+    {
+        var (m, c) = Compile("public void M(int pageSize, int pageIndex) {}");
+        var sql = "SELECT id FROM users";
+
+        var result = ParameterBinder.Bind(m, sql, c, default, namingKind: NamingConventionKind.SnakeCase, isPageReturnShape: true);
+
+        Assert.DoesNotContain(result.Diagnostics.ToArray(), d => d.Descriptor.Id == "NULL005");
+    }
+
+    [Fact]
+    public void Page_magic_args_keep_NULL005_when_isPageReturnShape_false()
+    {
+        // 三角測量: isPageReturnShape=false ならば NULL005 が出る (既存挙動)
+        var (m, c) = Compile("public void M(int pageSize, int pageIndex) {}");
+        var sql = "SELECT id FROM users";
+
+        var result = ParameterBinder.Bind(m, sql, c, default);
+
+        Assert.Equal(2, result.Diagnostics.ToArray().Count(d => d.Descriptor.Id == "NULL005"));
     }
 }

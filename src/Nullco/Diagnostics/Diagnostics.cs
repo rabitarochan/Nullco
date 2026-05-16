@@ -101,4 +101,12 @@ internal static class Diagnostics
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor Null013QueryDerivationFailed = new(
+        id: "NULL013",
+        title: "Query Derivation could not parse method",
+        messageFormat: "Query Derivation could not parse method '{0}': {1}",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
 }

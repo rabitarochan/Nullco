@@ -30,7 +30,25 @@ internal static class MethodNameQueryParser
         NamingConventionKind namingKind,
         IDialect dialect,
         string entityClassName)
+        => TryParse(methodName, parameters, entity, namingKind, dialect, entityClassName, out _, out _);
+
+    /// <summary>
+    /// 失敗時の理由 (NULL013 用) と verb の認識可否を返すオーバーロード。
+    /// hasRecognizedVerb=false の場合は「derivation 対象外」として silently 扱う。
+    /// </summary>
+    public static DerivedQueryResult? TryParse(
+        string methodName,
+        IReadOnlyList<MethodParam> parameters,
+        EntityShapeModel entity,
+        NamingConventionKind namingKind,
+        IDialect dialect,
+        string entityClassName,
+        out string? failureReason,
+        out bool hasRecognizedVerb)
     {
+        failureReason = null;
+        hasRecognizedVerb = false;
+
         if (string.IsNullOrEmpty(methodName))
         {
             return null;
@@ -41,15 +59,18 @@ internal static class MethodNameQueryParser
         {
             return null;
         }
+        hasRecognizedVerb = true;
 
         const string by = "By";
         if (!rest.StartsWith(by, StringComparison.Ordinal))
         {
+            failureReason = "expected 'By' after verb";
             return null;
         }
         rest = rest.Substring(by.Length);
         if (rest.Length == 0)
         {
+            failureReason = "no predicate property after 'By'";
             return null;
         }
 
@@ -63,6 +84,7 @@ internal static class MethodNameQueryParser
             orderByClause = BuildOrderByClause(orderBySuffix, entity);
             if (orderByClause is null)
             {
+                failureReason = "OrderBy property '" + orderBySuffix + "' not found on entity '" + entityClassName + "'";
                 return null;
             }
         }
@@ -70,6 +92,7 @@ internal static class MethodNameQueryParser
         var predicates = SplitPredicates(rest);
         if (predicates is null || predicates.Count == 0)
         {
+            failureReason = "no predicates parsed";
             return null;
         }
 
@@ -81,12 +104,14 @@ internal static class MethodNameQueryParser
             var column = FindColumn(entity, pred.PropName);
             if (column is null)
             {
+                failureReason = "property '" + pred.PropName + "' not found on entity '" + entityClassName + "'";
                 return null;
             }
             var paramName = ToCamel(pred.PropName);
             var matched = MatchParam(parameters, paramName);
             if (matched is null)
             {
+                failureReason = "no method parameter matches predicate '" + pred.PropName + "' (expected parameter named '" + paramName + "')";
                 return null;
             }
             if (i > 0)

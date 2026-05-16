@@ -353,7 +353,184 @@ public class PageEmitTests : GeneratorTestBase
         Assert.Contains("async partial global::System.Threading.Tasks.Task<global::Nullco.Page<global::Sample.User>> SearchAsync()", text);
     }
 
-    // ---------- Cycle 12: Generated code with Page<T> compiles without CS errors ----------
+    // ---------- Debt 1: Page<T> magic args are excluded from DbParameter binding ----------
+
+    [Fact]
+    public void EmitPage_excludes_pageSize_and_pageIndex_from_DbParameter_binding()
+    {
+        // pageSize / pageIndex は SQL placeholder にも DbParameter にも emit されない
+        var method = SyncPageMethodWithPaging() with
+        {
+            // 既存 fixture を流用 (IsPageMagicArg = false で渡しているので、 明示的に true に書き換え)
+            Parameters = new EquatableArray<ParameterModel>(new[]
+            {
+                new ParameterModel("pageSize", "int", ParameterKind.Scalar, IsNullable: false, ExpandedProperties: EquatableArray<PocoPropertyBinding>.Empty, IsEnum: false, IsStructuralFragment: false, IsPageMagicArg: true),
+                new ParameterModel("pageIndex", "int", ParameterKind.Scalar, IsNullable: false, ExpandedProperties: EquatableArray<PocoPropertyBinding>.Empty, IsEnum: false, IsStructuralFragment: false, IsPageMagicArg: true),
+            }),
+        };
+
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, method, DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        // 旧来は pPageSize.ParameterName = "@pageSize" が出ていた。 magic 扱いなら 出ないこと
+        Assert.DoesNotContain("pPageSize.ParameterName", output);
+        Assert.DoesNotContain("pPageIndex.ParameterName", output);
+        // でも __limit / __offset には使われている
+        Assert.Contains("var __limit = pageSize;", output);
+    }
+
+    // ---------- Debt 1: pipeline-level wire — Page<T> Search(pageSize, pageIndex) does not emit NULL005 ----------
+
+    [Fact]
+    public void Pipeline_Page_with_magic_args_does_not_emit_NULL005()
+    {
+        var source = """
+            using System.Data.Common;
+            using Nullco;
+
+            namespace Sample;
+
+            public sealed record User(int Id, string Name);
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                [NullcoQuery("SELECT id, name FROM users")]
+                public partial Page<User> Search(int pageSize, int pageIndex);
+            }
+            """;
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        var generatorDiagnostics = driver.Results.SelectMany(r => r.Diagnostics).ToArray();
+        Assert.DoesNotContain(generatorDiagnostics, d => d.Id == "NULL005");
+    }
+
+    // ---------- Debt 2: Page<T> + SqlRewriter integration (IN clause + structural fragment) ----------
+
+    private static QueryMethodModel SyncPageMethodWithInClause() =>
+        new(
+            MethodName: "Search",
+            Sql: "SELECT id, name FROM users WHERE status IN (@statuses)",
+            ReturnShape: new ReturnShape(ReturnShapeKind.PageOfEntity, "Sample.User", IsAsync: false, IsNullable: false, IsCollection: true),
+            Entity: UserEntity(),
+            Parameters: new EquatableArray<ParameterModel>(new[]
+            {
+                new ParameterModel("statuses", "System.Collections.Generic.IEnumerable<string>", ParameterKind.InClauseCollection, IsNullable: false),
+                new ParameterModel("pageSize", "int", ParameterKind.Scalar, IsNullable: false, ExpandedProperties: EquatableArray<PocoPropertyBinding>.Empty, IsEnum: false, IsStructuralFragment: false, IsPageMagicArg: true),
+                new ParameterModel("pageIndex", "int", ParameterKind.Scalar, IsNullable: false, ExpandedProperties: EquatableArray<PocoPropertyBinding>.Empty, IsEnum: false, IsStructuralFragment: false, IsPageMagicArg: true),
+            }),
+            SignatureParameters: new EquatableArray<MethodSignatureParameter>(new[]
+            {
+                DataSig("statuses", "System.Collections.Generic.IEnumerable<string>"),
+                DataSig("pageSize", "int"),
+                DataSig("pageIndex", "int"),
+            }),
+            CancellationTokenParamName: null,
+            TransactionParamName: null,
+            DialectTypeName: null,
+            Location: default);
+
+    [Fact]
+    public void Page_with_IN_clause_emits_StringBuilder_for_count_command()
+    {
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, SyncPageMethodWithInClause(), DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        // COUNT subquery 部分にも StringBuilder 経由の動的 SQL が組み立てられている
+        Assert.Contains("__nullco_count_q", output);
+        // IN ( + ループ + ) が COUNT 側に存在
+        var idx = output.IndexOf("__nullco_count_q", System.StringComparison.Ordinal);
+        var before = output.Substring(0, idx);
+        Assert.Contains("StringBuilder", before);
+        Assert.Contains("IN (", before);
+    }
+
+    [Fact]
+    public void Page_with_IN_clause_emits_StringBuilder_for_select_command()
+    {
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, SyncPageMethodWithInClause(), DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        // SELECT 側 (// SELECT 以降) でも __sb + LIMIT/OFFSET 連結
+        var idx = output.IndexOf("// SELECT", System.StringComparison.Ordinal);
+        Assert.True(idx > 0, "// SELECT block not found");
+        var after = output.Substring(idx);
+        Assert.Contains("__sb.ToString() + \" \" + \"LIMIT \" + __limit + \" OFFSET \" + __offset", after);
+        Assert.Contains("IN (", after);
+        // SELECT 側にも IN 句展開のパラメータループ
+        Assert.Contains("p.ParameterName = \"@statuses_\"", after);
+    }
+
+    private static QueryMethodModel SyncPageMethodWithStructural() =>
+        new(
+            MethodName: "Search",
+            Sql: "SELECT id, name FROM users ORDER BY {@orderBy}",
+            ReturnShape: new ReturnShape(ReturnShapeKind.PageOfEntity, "Sample.User", IsAsync: false, IsNullable: false, IsCollection: true),
+            Entity: UserEntity(),
+            Parameters: new EquatableArray<ParameterModel>(new[]
+            {
+                new ParameterModel("orderBy", "string", ParameterKind.Scalar, IsNullable: false, ExpandedProperties: EquatableArray<PocoPropertyBinding>.Empty, IsEnum: false, IsStructuralFragment: true),
+                new ParameterModel("pageSize", "int", ParameterKind.Scalar, IsNullable: false, ExpandedProperties: EquatableArray<PocoPropertyBinding>.Empty, IsEnum: false, IsStructuralFragment: false, IsPageMagicArg: true),
+                new ParameterModel("pageIndex", "int", ParameterKind.Scalar, IsNullable: false, ExpandedProperties: EquatableArray<PocoPropertyBinding>.Empty, IsEnum: false, IsStructuralFragment: false, IsPageMagicArg: true),
+            }),
+            SignatureParameters: new EquatableArray<MethodSignatureParameter>(new[]
+            {
+                DataSig("orderBy", "string"),
+                DataSig("pageSize", "int"),
+                DataSig("pageIndex", "int"),
+            }),
+            CancellationTokenParamName: null,
+            TransactionParamName: null,
+            DialectTypeName: null,
+            Location: default);
+
+    [Fact]
+    public void Page_with_structural_placeholder_concatenates_in_count_command()
+    {
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, SyncPageMethodWithStructural(), DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        var idx = output.IndexOf("__nullco_count_q", System.StringComparison.Ordinal);
+        Assert.True(idx > 0, "COUNT block not found");
+        var before = output.Substring(0, idx);
+        // structural は __sb.Append(orderBy) で連結される
+        Assert.Contains("__sb.Append(orderBy)", before);
+    }
+
+    [Fact]
+    public void Page_with_structural_placeholder_concatenates_in_select_command()
+    {
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, SyncPageMethodWithStructural(), DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        var idx = output.IndexOf("// SELECT", System.StringComparison.Ordinal);
+        Assert.True(idx > 0, "// SELECT block not found");
+        var after = output.Substring(idx);
+        Assert.Contains("__sb.Append(orderBy)", after);
+        // SELECT 側は LIMIT/OFFSET も付加
+        Assert.Contains("\"LIMIT \" + __limit + \" OFFSET \" + __offset", after);
+    }
+
+    [Fact]
+    public void Page_with_IN_clause_does_not_double_bind_DbParameters_in_each_block()
+    {
+        // SELECT/COUNT それぞれの BeginBlock 内で IN 句 expansion ループが 1 度ずつ emit され、
+        // SELECT 側に余分な COUNT 用ループが混入しないことを確認 (`__statuses` ローカル衝突回避は BeginBlock 任せ)。
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, SyncPageMethodWithInClause(), DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        // var __statuses = ... が COUNT と SELECT で 1 回ずつ = 合計 2 回
+        var matches = System.Text.RegularExpressions.Regex.Matches(output, @"var __statuses\s*=");
+        Assert.Equal(2, matches.Count);
+    }
 
     [Fact]
     public void Generated_Page_T_method_compiles_without_CS_errors()

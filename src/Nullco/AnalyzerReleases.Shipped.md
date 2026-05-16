@@ -16,3 +16,4 @@ NULL009 | Nullco   | Error    | Empty NullcoQuery SQL
 NULL010 | Nullco   | Error    | Collection outside IN clause
 NULL011 | Nullco   | Error    | Dialect not registered
 NULL012 | Nullco   | Warning  | int return for SELECT-like SQL
+NULL013 | Nullco   | Warning  | Query Derivation could not parse method

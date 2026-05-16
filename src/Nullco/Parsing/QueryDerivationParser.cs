@@ -146,9 +146,43 @@ internal static class QueryDerivationParser
             entity: entity.Value,
             namingKind: namingKind,
             dialect: DefaultDialect.Instance,
-            entityClassName: entityClassName ?? string.Empty);
+            entityClassName: entityClassName ?? string.Empty,
+            out var failureReason,
+            out var hasRecognizedVerb);
         if (derived is null)
         {
+            if (hasRecognizedVerb && failureReason is not null)
+            {
+                // verb は認識できたが parse 失敗 → ユーザーに NULL013 で理由を伝える。
+                // この場合は RawQueryMethod を返さず、 代わりに 別経路で diagnostic を運ぶ必要があるが、
+                // 既存パイプラインに合わせて Diagnostic 付きの空 (HasMethodLevelError=true) を返す。
+                var derivLocation = LocationInfo.CreateFrom(methodNode) ?? default;
+                var diag = new DiagnosticInfo(
+                    NullcoDiagnostics.Null013QueryDerivationFailed,
+                    derivLocation,
+                    new EquatableArray<string>(new[] { method.Name, failureReason }));
+                var emptyMethod = new QueryMethodModel(
+                    MethodName: method.Name,
+                    Sql: string.Empty,
+                    ReturnShape: returnShape,
+                    Entity: entity,
+                    Parameters: EquatableArray<ParameterModel>.Empty,
+                    SignatureParameters: EquatableArray<MethodSignatureParameter>.Empty,
+                    CancellationTokenParamName: null,
+                    TransactionParamName: null,
+                    DialectTypeName: null,
+                    Location: derivLocation);
+                return new RawQueryMethod(
+                    ContainingNamespace: ns,
+                    ContainingClassName: containingType.Name,
+                    ContainingAccessibility: containingType.DeclaredAccessibility.ToString().ToLowerInvariant(),
+                    ContainingArity: containingType.Arity,
+                    Method: emptyMethod,
+                    BindDiagnostics: new EquatableArray<DiagnosticInfo>(new[] { diag }),
+                    HasMethodLevelError: true,
+                    ContainingDialectName: dialectName,
+                    QueryFilePath: null);
+            }
             return null;
         }
 
@@ -166,7 +200,7 @@ internal static class QueryDerivationParser
                 new EquatableArray<string>(new[] { containingType.ToDisplayString() })));
         }
 
-        var bind = ParameterBinder.Bind(method, sql, compilation, cancellationToken, namingKind);
+        var bind = ParameterBinder.Bind(method, sql, compilation, cancellationToken, namingKind, isPageReturnShape: returnShape.Kind == ReturnShapeKind.PageOfEntity);
 
         var queryMethod = new QueryMethodModel(
             MethodName: method.Name,

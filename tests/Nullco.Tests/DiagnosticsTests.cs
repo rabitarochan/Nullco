@@ -18,6 +18,7 @@ public class DiagnosticsTests : GeneratorTestBase
         {
             "NULL001", "NULL002", "NULL003", "NULL004", "NULL005", "NULL006",
             "NULL007", "NULL008", "NULL009", "NULL010", "NULL011", "NULL012",
+            "NULL013",
         };
         var actual = d.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
             .Where(f => f.FieldType == typeof(DiagnosticDescriptor))
@@ -332,5 +333,86 @@ public class DiagnosticsTests : GeneratorTestBase
         var (driver, _) = RunGeneratorWithDiagnostics(source);
 
         Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NULL008");
+    }
+
+    // ---------- NULL013 Query Derivation failure diagnostic ----------
+
+    [Fact]
+    public void NULL013_descriptor_exists()
+    {
+        Assert.Equal("NULL013", Nullco.Diagnostics.Diagnostics.Null013QueryDerivationFailed.Id);
+        Assert.Equal(DiagnosticSeverity.Warning, Nullco.Diagnostics.Diagnostics.Null013QueryDerivationFailed.DefaultSeverity);
+    }
+
+    [Fact]
+    public void NULL013_emits_when_method_name_has_unknown_property()
+    {
+        // FindByNonexistentColumn → entity に NonexistentColumn が無い → NULL013
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{UserPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                public partial User? FindByNonexistentColumn(string nonexistentColumn);
+            }
+            """;
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        var diag = driver.Diagnostics.FirstOrDefault(d => d.Id == "NULL013");
+        Assert.NotNull(diag);
+        Assert.Contains("FindByNonexistentColumn", diag!.GetMessage());
+    }
+
+    [Fact]
+    public void NULL013_emits_when_predicate_count_does_not_match_parameter_count()
+    {
+        // FindByName は predicate=1 (Name) なのに parameters=0 → mismatch → NULL013
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{UserPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                public partial User? FindByName();
+            }
+            """;
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL013");
+    }
+
+    [Fact]
+    public void Query_Derivation_does_not_emit_NULL013_for_unrecognized_verb()
+    {
+        // "DoSomething" は verb (Find/Get/Count/Delete/Top/First) ではないので derivation 対象外。
+        // この場合は NULL013 を出さず、 silently 派生対象外として扱う (ユーザーは CS8795 で気付く)。
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{UserPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                public partial User? DoSomethingByName(string name);
+            }
+            """;
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NULL013");
     }
 }

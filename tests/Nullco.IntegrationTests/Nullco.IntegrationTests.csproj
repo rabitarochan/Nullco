@@ -5,12 +5,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
-    <!--
-      NULL005 (unused SQL parameter) — Page<T> emitter consumes pageSize / pageIndex as
-      magic paging arguments that never appear in the SQL placeholder set; the binder
-      cannot distinguish them. Suppress here until the binder learns the Page<T> contract.
-    -->
-    <NoWarn>$(NoWarn);NULL005</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

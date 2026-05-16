@@ -106,7 +106,7 @@ internal static class QueryMethodParser
                 new EquatableArray<string>(new[] { method.ReturnType.ToDisplayString() })));
         }
 
-        var bind = ParameterBinder.Bind(method, sql, compilation, cancellationToken, namingKind);
+        var bind = ParameterBinder.Bind(method, sql, compilation, cancellationToken, namingKind, isPageReturnShape: returnShape.Kind == ReturnShapeKind.PageOfEntity);
 
         EntityShapeModel? entity = null;
         if (returnShape.Kind == ReturnShapeKind.SingleEntity

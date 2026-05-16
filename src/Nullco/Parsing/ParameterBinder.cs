@@ -23,7 +23,7 @@ internal static class ParameterBinder
         string? TransactionParamName,
         EquatableArray<DiagnosticInfo> Diagnostics);
 
-    public static BindResult Bind(IMethodSymbol method, string sql, Compilation compilation, CancellationToken cancellationToken, NamingConventionKind namingKind = NamingConventionKind.SnakeCase)
+    public static BindResult Bind(IMethodSymbol method, string sql, Compilation compilation, CancellationToken cancellationToken, NamingConventionKind namingKind = NamingConventionKind.SnakeCase, bool isPageReturnShape = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -81,6 +81,10 @@ internal static class ParameterBinder
                 ? BuildPocoExpansion(p, placeholders, namingKind)
                 : EquatableArray<PocoPropertyBinding>.Empty;
             var isEnum = !isStructural && kind == ParameterKind.Scalar && IsEnumType(p.Type);
+            var isPageMagic = isPageReturnShape
+                && kind == ParameterKind.Scalar
+                && p.Type.SpecialType == SpecialType.System_Int32
+                && IsPageMagicArgName(p.Name);
             resultParams.Add(new ParameterModel(
                 Name: p.Name,
                 TypeFullName: typeFullName,
@@ -88,7 +92,8 @@ internal static class ParameterBinder
                 IsNullable: isNullable,
                 ExpandedProperties: expandedProps,
                 IsEnum: isEnum,
-                IsStructuralFragment: isStructural));
+                IsStructuralFragment: isStructural,
+                IsPageMagicArg: isPageMagic));
             signatureParams.Add(new MethodSignatureParameter(
                 Name: p.Name,
                 TypeFullName: typeFullName,
@@ -257,7 +262,7 @@ internal static class ParameterBinder
             switch (p.Kind)
             {
                 case ParameterKind.Scalar:
-                    if (!placeholders.Contains(p.Name))
+                    if (!placeholders.Contains(p.Name) && !p.IsPageMagicArg)
                     {
                         diagnostics.Add(new DiagnosticInfo(
                             Nullco.Diagnostics.Diagnostics.Null005ParameterUnused,
@@ -299,6 +304,14 @@ internal static class ParameterBinder
             set.Add(name);
         }
         return set;
+    }
+
+    private static bool IsPageMagicArgName(string name)
+    {
+        return string.Equals(name, "pageSize", System.StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, "pageIndex", System.StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, "page_size", System.StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, "page_index", System.StringComparison.OrdinalIgnoreCase);
     }
 
     internal static HashSet<string> ExtractStructuralPlaceholders(string sql)

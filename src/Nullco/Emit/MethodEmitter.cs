@@ -248,9 +248,9 @@ internal static class MethodEmitter
         var listFullName = "global::System.Collections.Generic.List<" + entityFullName + ">";
         var pageSizeParam = FindPageArg(method, "pageSize", "page_size");
         var pageIndexParam = FindPageArg(method, "pageIndex", "page_index");
-        var countSql = "SELECT COUNT(*) FROM (" + method.Sql + ") AS __nullco_count_q";
         var usingPrefix = isAsync ? "await using" : "using";
-        var selectSqlLiteral = EscapeStringLiteral(method.Sql);
+        var rewrite = SqlRewriter.Analyze(method.Sql, method.Parameters);
+        var dynamic = rewrite.HasInClauseExpansion || rewrite.HasStructuralFragment;
 
         EmitSignature(writer, method);
         using (writer.BeginBlock())
@@ -267,12 +267,16 @@ internal static class MethodEmitter
             using (writer.BeginBlock())
             {
                 writer.Write(usingPrefix).Write(" var cmd = ").Write(connection).WriteLine(".CreateCommand();");
-                writer.Write("cmd.CommandText = ").Write(EscapeStringLiteral(countSql)).WriteLine(";");
+                EmitPageCommandText(writer, method, rewrite, dynamic, dialect, wrapAsCount: true, appendLimitOffset: false);
                 if (method.TransactionParamName is { } txName)
                 {
                     writer.Write("if (").Write(txName).Write(" is not null) cmd.Transaction = ").Write(txName).WriteLine(";");
                 }
                 ParameterBindingEmitter.Emit(writer, FilterBindableParameters(method.Parameters), dialect, "cmd");
+                if (rewrite.HasInClauseExpansion)
+                {
+                    EmitInClauseParameterLoop(writer, rewrite, dialect);
+                }
 
                 if (isAsync)
                 {
@@ -301,19 +305,17 @@ internal static class MethodEmitter
                     {
                         writer.WriteLine("var __offset = 0;");
                     }
-                    writer.Write("cmd.CommandText = ").Write(selectSqlLiteral).Write(" + \" \" + ")
-                          .Write(FormatLimitLiteral(dialect))
-                          .WriteLine(";");
                 }
-                else
-                {
-                    writer.Write("cmd.CommandText = ").Write(selectSqlLiteral).WriteLine(";");
-                }
+                EmitPageCommandText(writer, method, rewrite, dynamic, dialect, wrapAsCount: false, appendLimitOffset: pageSizeParam is not null);
                 if (method.TransactionParamName is { } txName2)
                 {
                     writer.Write("if (").Write(txName2).Write(" is not null) cmd.Transaction = ").Write(txName2).WriteLine(";");
                 }
                 ParameterBindingEmitter.Emit(writer, FilterBindableParameters(method.Parameters), dialect, "cmd");
+                if (rewrite.HasInClauseExpansion)
+                {
+                    EmitInClauseParameterLoop(writer, rewrite, dialect);
+                }
 
                 if (isAsync)
                 {
@@ -333,6 +335,60 @@ internal static class MethodEmitter
             var pageIndexArg = pageIndexParam is null ? "default(int?)" : "(int?)" + pageIndexParam;
             writer.Write("return new global::Nullco.Page<").Write(entityFullName).Write(">(__items, __total, ")
                   .Write(pageSizeArg).Write(", ").Write(pageIndexArg).WriteLine(");");
+        }
+    }
+
+    /// <summary>
+    /// Page<T> 用の cmd.CommandText 構築。 動的 SQL なら __sb で組み立てた値を、
+    /// 静的なら文字列リテラルを cmd.CommandText に代入する。 wrapAsCount = true なら
+    /// COUNT(*) FROM (...) AS __nullco_count_q で包む。 appendLimitOffset = true なら
+    /// 末尾に " LIMIT N OFFSET M" を付加する。
+    /// </summary>
+    private static void EmitPageCommandText(
+        IndentedWriter writer,
+        QueryMethodModel method,
+        SqlRewriteResult rewrite,
+        bool dynamic,
+        IDialect dialect,
+        bool wrapAsCount,
+        bool appendLimitOffset)
+    {
+        if (dynamic)
+        {
+            EmitDynamicSqlSetup(writer, method, rewrite, dialect);
+            string assigned;
+            if (wrapAsCount)
+            {
+                assigned = "\"SELECT COUNT(*) FROM (\" + __sb.ToString() + \") AS __nullco_count_q\"";
+            }
+            else if (appendLimitOffset)
+            {
+                assigned = "__sb.ToString() + \" \" + " + FormatLimitLiteral(dialect);
+            }
+            else
+            {
+                assigned = "__sb.ToString()";
+            }
+            writer.Write("cmd.CommandText = ").Write(assigned).WriteLine(";");
+        }
+        else
+        {
+            var sqlLiteral = EscapeStringLiteral(method.Sql);
+            if (wrapAsCount)
+            {
+                var countSql = "SELECT COUNT(*) FROM (" + method.Sql + ") AS __nullco_count_q";
+                writer.Write("cmd.CommandText = ").Write(EscapeStringLiteral(countSql)).WriteLine(";");
+            }
+            else if (appendLimitOffset)
+            {
+                writer.Write("cmd.CommandText = ").Write(sqlLiteral).Write(" + \" \" + ")
+                      .Write(FormatLimitLiteral(dialect))
+                      .WriteLine(";");
+            }
+            else
+            {
+                writer.Write("cmd.CommandText = ").Write(sqlLiteral).WriteLine(";");
+            }
         }
     }
 
@@ -433,6 +489,7 @@ internal static class MethodEmitter
         {
             var p = parameters[i];
             if (p.IsStructuralFragment) continue;
+            if (p.IsPageMagicArg) continue;
             yield return p;
         }
     }
