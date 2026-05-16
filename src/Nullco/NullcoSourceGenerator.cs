@@ -194,7 +194,10 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             return raw with { BindDiagnostics = merged, HasMethodLevelError = true };
         }
 
-        var newMethod = raw.Method with { Sql = resolvedSql };
+        var expandedSql = raw.Method.Entity is { } shape && !string.IsNullOrWhiteSpace(resolvedSql)
+            ? SelectProjectionAnalyzer.ExpandSelectStar(resolvedSql, shape)
+            : resolvedSql;
+        var newMethod = raw.Method with { Sql = expandedSql };
         return raw with { Method = newMethod };
     }
 

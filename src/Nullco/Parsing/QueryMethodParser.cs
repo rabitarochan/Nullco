@@ -122,6 +122,7 @@ internal static class QueryMethodParser
 
         if (entity is { } shape && !string.IsNullOrWhiteSpace(sql))
         {
+            sql = SelectProjectionAnalyzer.ExpandSelectStar(sql, shape);
             AppendSelectProjectionDiagnostics(shape, sql, location, preDiagnostics);
         }
 

@@ -62,8 +62,20 @@ internal static class NamingConventionRewriter
             newParameters[i] = p with { ExpandedProperties = new EquatableArray<PocoPropertyBinding>(newProps) };
         }
 
+        // Sql が SELECT * を含む場合は SnakeCase で展開済の列名を一旦戻して、
+        // 新しい命名規約で再展開する。 元の SELECT * へ戻す手段は無いので
+        // 「Entity 列を新規約で再展開した結果」で SQL 内の旧列リストを置き換える簡易戦略を取る。
+        // 具体的には QueryMethodParser 時点で展開直後の SQL は
+        // "SELECT <snake_list> FROM ..." 形を取るので、 該当部位を新規約の列リストに置換する。
+        var newSql = method.Sql;
+        if (method.Entity is { } prevEntity && newEntity is { } nextEntity && !string.IsNullOrWhiteSpace(method.Sql))
+        {
+            newSql = ReplaceExpandedColumnList(method.Sql, prevEntity, nextEntity);
+        }
+
         var newMethod = method with
         {
+            Sql = newSql,
             Entity = newEntity,
             Parameters = new EquatableArray<ParameterModel>(newParameters),
         };
@@ -72,6 +84,36 @@ internal static class NamingConventionRewriter
         var newDiagnostics = RecomputePlaceholderDiagnostics(newMethod, raw.BindDiagnostics);
 
         return raw with { Method = newMethod, BindDiagnostics = newDiagnostics };
+    }
+
+    /// <summary>
+    /// QueryMethodParser が SnakeCase で展開済の SELECT 列リストを、 新しい命名規約での列リストに差し替える。
+    /// 旧列名のシーケンス ("a, b, c") を新列名のシーケンス ("A, B, C") で置換する単純な完全一致置換で十分。
+    /// 手書き列リストは旧列名のシーケンスと一致しない (=列名は SnakeCase 規約に由来しない) ため触らない。
+    /// </summary>
+    private static string ReplaceExpandedColumnList(string sql, EntityShapeModel prev, EntityShapeModel next)
+    {
+        if (prev.Columns.Length == 0 || next.Columns.Length == 0) return sql;
+        if (prev.Columns.Length != next.Columns.Length) return sql;
+
+        var prevList = JoinColumnNames(prev);
+        var nextList = JoinColumnNames(next);
+        if (prevList == nextList) return sql;
+
+        var idx = sql.IndexOf(prevList, System.StringComparison.Ordinal);
+        if (idx < 0) return sql;
+        return sql.Substring(0, idx) + nextList + sql.Substring(idx + prevList.Length);
+    }
+
+    private static string JoinColumnNames(EntityShapeModel entity)
+    {
+        var sb = new System.Text.StringBuilder();
+        for (var i = 0; i < entity.Columns.Length; i++)
+        {
+            if (i > 0) sb.Append(", ");
+            sb.Append(entity.Columns[i].ColumnName);
+        }
+        return sb.ToString();
     }
 
     private static EquatableArray<DiagnosticInfo> RecomputePlaceholderDiagnostics(QueryMethodModel method, EquatableArray<DiagnosticInfo> existing)

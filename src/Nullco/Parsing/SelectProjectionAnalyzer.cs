@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Nullco.Models;
 
 namespace Nullco.Parsing;
 
@@ -79,6 +80,76 @@ internal static class SelectProjectionAnalyzer
         // 大文字小文字を問わず "FROM" 文字列で判定する。
         if (t.Kind != SqlTokenKind.Identifier && t.Kind != SqlTokenKind.Keyword) return false;
         return string.Equals(t.Text, "FROM", System.StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static string ExpandSelectStar(string sql, EntityShapeModel entity)
+    {
+        if (entity.Columns.Length == 0)
+        {
+            return sql;
+        }
+        var names = new string[entity.Columns.Length];
+        for (var i = 0; i < entity.Columns.Length; i++)
+        {
+            names[i] = entity.Columns[i].ColumnName;
+        }
+        return ExpandSelectStar(sql, names);
+    }
+
+    public static string ExpandSelectStar(string sql, IReadOnlyList<string> entityColumnNames)
+    {
+        if (string.IsNullOrWhiteSpace(sql) || entityColumnNames is null || entityColumnNames.Count == 0)
+        {
+            return sql;
+        }
+
+        var tokens = SqlTokenizer.Tokenize(sql);
+        var selectIdx = FindOutermostStatementSelectIndex(tokens);
+        if (selectIdx < 0)
+        {
+            return sql;
+        }
+
+        var first = SkipTrivia(tokens, selectIdx + 1);
+        if (first >= tokens.Count
+            || tokens[first].Kind != SqlTokenKind.Other
+            || tokens[first].Text != "*")
+        {
+            return sql;
+        }
+
+        var star = tokens[first];
+        var columnList = string.Join(", ", entityColumnNames);
+        return sql.Substring(0, star.Position)
+            + columnList
+            + sql.Substring(star.Position + star.Length);
+    }
+
+    /// <summary>
+    /// 文の最外 (= 括弧深度 0) で最後に出現する SELECT を返す。
+    /// CTE (WITH name AS (...) SELECT ...) は CTE 定義の括弧をスキップしたうえで本体 SELECT を採用する。
+    /// サブクエリ内の SELECT (FROM (...) sub) は対象外。
+    /// </summary>
+    private static int FindOutermostStatementSelectIndex(IReadOnlyList<SqlToken> tokens)
+    {
+        var found = -1;
+        var depth = 0;
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            var t = tokens[i];
+            if (t.Kind == SqlTokenKind.Punctuation)
+            {
+                if (t.Text == "(") depth++;
+                else if (t.Text == ")") depth--;
+            }
+            else if (depth == 0
+                && t.Kind == SqlTokenKind.Keyword
+                && string.Equals(t.Text, "SELECT", System.StringComparison.OrdinalIgnoreCase))
+            {
+                found = i;
+            }
+        }
+        return found;
     }
 
     private static int FindSelectIndex(IReadOnlyList<SqlToken> tokens)
