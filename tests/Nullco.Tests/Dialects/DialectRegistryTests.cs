@@ -47,13 +47,22 @@ public class DialectRegistryTests
     [InlineData("postgresql")]
     [InlineData("MySql")]
     [InlineData("mysql")]
-    [InlineData("Sqlite")]
-    [InlineData("sqlite")]
     public void Resolve_returns_DefaultDialect_for_known_stub_names(string name)
     {
         var dialect = DialectRegistry.Resolve(name);
 
         Assert.Same(DefaultDialect.Instance, dialect);
+    }
+
+    [Theory]
+    [InlineData("Sqlite")]
+    [InlineData("sqlite")]
+    [InlineData("SQLITE")]
+    public void Resolve_Sqlite_returns_SqliteDialect_Instance(string name)
+    {
+        var dialect = DialectRegistry.Resolve(name);
+
+        Assert.Same(SqliteDialect.Instance, dialect);
     }
 
     [Theory]

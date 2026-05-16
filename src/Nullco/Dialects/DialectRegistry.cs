@@ -17,7 +17,7 @@ internal static class DialectRegistry
             _ when string.Equals(name, "SqlServer", StringComparison.OrdinalIgnoreCase) => DefaultDialect.Instance,
             _ when string.Equals(name, "PostgreSql", StringComparison.OrdinalIgnoreCase) => DefaultDialect.Instance,
             _ when string.Equals(name, "MySql", StringComparison.OrdinalIgnoreCase) => DefaultDialect.Instance,
-            _ when string.Equals(name, "Sqlite", StringComparison.OrdinalIgnoreCase) => DefaultDialect.Instance,
+            _ when string.Equals(name, "Sqlite", StringComparison.OrdinalIgnoreCase) => SqliteDialect.Instance,
             _ => null,
         };
     }
