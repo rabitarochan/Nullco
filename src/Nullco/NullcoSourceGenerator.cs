@@ -72,12 +72,24 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             .Combine(queryFiles)
             .Select(static (pair, _) => ResolveQueryFileSql(pair.Left, pair.Right));
 
+        // Query Derivation: 属性なし partial method をメソッド名から SQL に展開
+        var rawMethodsFromDerivation = context.SyntaxProvider
+            .CreateSyntaxProvider(
+                predicate: static (node, _) => QueryDerivationParser.IsCandidateContainer(node),
+                transform: static (ctx, ct) => QueryDerivationParser.Parse(ctx, ct))
+            .SelectMany(static (list, _) => list);
+
         // [NullcoQuery] と [NullcoQueryFile] が同一 method に両方付いている場合の de-dup:
         // inline SQL (rawMethodsFromQuery) を優先する。 method 識別は (Ns, Class, Arity, MethodName) で行う。
+        // Query Derivation は [NullcoQuery] / [NullcoQueryFile] のいずれもない method にのみ適用される
+        // (= 自明に競合しない) ので、 単純連結で OK。
         var rawMethodsDefault = rawMethodsFromQuery
             .Collect()
             .Combine(rawMethodsFromQueryFileResolved.Collect())
-            .SelectMany(static (pair, _) => MergeRawMethods(pair.Left, pair.Right));
+            .SelectMany(static (pair, _) => MergeRawMethods(pair.Left, pair.Right))
+            .Collect()
+            .Combine(rawMethodsFromDerivation.Collect())
+            .SelectMany(static (pair, _) => ConcatRawMethods(pair.Left, pair.Right));
 
         // 命名規約は MSBuild プロパティに依存するため、 ForAttributeWithMetadataName の transform 内では
         // 注入できない (transform は context only)。 ここで Combine + Rewrite し、 デフォルトの snake_case
@@ -216,6 +228,26 @@ public class NullcoSourceGenerator : IIncrementalGenerator
         return new EquatableArray<DiagnosticInfo>(arr);
     }
 
+    private static IEnumerable<RawQueryMethod> ConcatRawMethods(
+        ImmutableArray<RawQueryMethod> attributed,
+        ImmutableArray<RawQueryMethod> derived)
+    {
+        if (!attributed.IsDefaultOrEmpty)
+        {
+            for (var i = 0; i < attributed.Length; i++)
+            {
+                yield return attributed[i];
+            }
+        }
+        if (!derived.IsDefaultOrEmpty)
+        {
+            for (var i = 0; i < derived.Length; i++)
+            {
+                yield return derived[i];
+            }
+        }
+    }
+
     private static IEnumerable<RawQueryMethod> MergeRawMethods(
         ImmutableArray<RawQueryMethod> inlineQueries,
         ImmutableArray<RawQueryMethod> fileQueries)
@@ -263,8 +295,9 @@ public class NullcoSourceGenerator : IIncrementalGenerator
 
     private static bool IsCandidateRepositoryType(SyntaxNode node)
     {
-        // [NullcoQuery] が付いた MethodDeclarationSyntax を子に含む TypeDeclaration のみ候補にする。
-        // partial 未指定でも NULL002 を発火させたいので partial 制約は付けない。
+        // 候補にする TypeDeclaration:
+        // 1) 属性付き method を子に含む (= [NullcoQuery] / [NullcoQueryFile] 経由のメソッド) … partial 制約なし (NULL002 発火用)
+        // 2) 属性なしの partial method を子に含む (= Query Derivation 候補メソッド) … partial 必須
         if (node is not TypeDeclarationSyntax decl)
         {
             return false;
@@ -275,7 +308,12 @@ public class NullcoSourceGenerator : IIncrementalGenerator
         }
         foreach (var member in decl.Members)
         {
-            if (member is MethodDeclarationSyntax method && method.AttributeLists.Count > 0)
+            if (member is not MethodDeclarationSyntax method) continue;
+            if (method.AttributeLists.Count > 0)
+            {
+                return true;
+            }
+            if (method.Modifiers.Any(t => t.IsKind(SyntaxKind.PartialKeyword)))
             {
                 return true;
             }
