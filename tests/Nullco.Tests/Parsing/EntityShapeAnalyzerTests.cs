@@ -440,6 +440,64 @@ public class EntityShapeAnalyzerTests
     }
 
     [Fact]
+    public void Enum_property_marks_IsEnum_true()
+    {
+        var source = """
+            namespace Sample;
+            public enum Status { Active = 1, Inactive = 2 }
+            public class User
+            {
+                public int Id { get; init; }
+                public Status Status { get; init; }
+            }
+            """;
+        var (type, comp) = GetType(source, "Sample.User");
+
+        var shape = EntityShapeAnalyzer.Analyze(type, comp);
+
+        Assert.False(shape.Columns[0].IsEnum);
+        Assert.True(shape.Columns[1].IsEnum);
+        Assert.Equal("Sample.Status", shape.Columns[1].MemberTypeFullName);
+    }
+
+    [Fact]
+    public void Enum_property_on_positional_record_marks_IsEnum_true()
+    {
+        var source = """
+            namespace Sample;
+            public enum Status { Active = 1, Inactive = 2 }
+            public record User(int Id, Status Status);
+            """;
+        var (type, comp) = GetType(source, "Sample.User");
+
+        var shape = EntityShapeAnalyzer.Analyze(type, comp);
+
+        Assert.False(shape.Columns[0].IsEnum);
+        Assert.True(shape.Columns[1].IsEnum);
+    }
+
+    [Fact]
+    public void Nullable_enum_property_marks_IsEnum_true_and_IsNullable_true()
+    {
+        var source = """
+            namespace Sample;
+            public enum Status { Active = 1, Inactive = 2 }
+            public class User
+            {
+                public int Id { get; init; }
+                public Status? Status { get; init; }
+            }
+            """;
+        var (type, comp) = GetType(source, "Sample.User");
+
+        var shape = EntityShapeAnalyzer.Analyze(type, comp);
+
+        Assert.True(shape.Columns[1].IsEnum);
+        Assert.True(shape.Columns[1].IsNullable);
+        Assert.Equal("Sample.Status", shape.Columns[1].MemberTypeFullName);
+    }
+
+    [Fact]
     public void NullcoColumn_attribute_on_ctor_props_property_overrides_convention()
     {
         var source = """

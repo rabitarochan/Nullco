@@ -1,25 +1,25 @@
+using Nullco.Dialects;
 using Nullco.Models;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Text;
 
 namespace Nullco.Emit;
 
 internal static class ReaderMappingEmitter
 {
-    public static void Emit(IndentedWriter writer, EntityShapeModel entity, string readerVarName, int? ctorArgCount = null)
+    public static void Emit(IndentedWriter writer, EntityShapeModel entity, string readerVarName, int? ctorArgCount = null, IDialect? dialect = null)
     {
         switch (entity.ConstructionMode)
         {
             case EntityConstructionMode.PositionalRecord:
-                EmitCtorOnly(writer, entity, readerVarName, entity.Columns.Length);
+                EmitCtorOnly(writer, entity, readerVarName, entity.Columns.Length, dialect);
                 break;
             case EntityConstructionMode.CtorAndProps:
-                EmitCtorAndProps(writer, entity, readerVarName, ctorArgCount ?? entity.Columns.Length);
+                EmitCtorAndProps(writer, entity, readerVarName, ctorArgCount ?? entity.Columns.Length, dialect);
                 break;
             case EntityConstructionMode.InitProperties:
             default:
-                EmitInitProperties(writer, entity, readerVarName);
+                EmitInitProperties(writer, entity, readerVarName, dialect);
                 break;
         }
     }
@@ -30,7 +30,8 @@ internal static class ReaderMappingEmitter
         string readerVar,
         string resultListVar,
         bool isAsync,
-        string? ctVar)
+        string? ctVar,
+        IDialect? dialect = null)
     {
         var condition = isAsync
             ? "await " + readerVar + ".ReadAsync(" + (ctVar ?? "default(global::System.Threading.CancellationToken)") + ").ConfigureAwait(false)"
@@ -40,12 +41,12 @@ internal static class ReaderMappingEmitter
         using (writer.BeginBlock())
         {
             writer.Write(resultListVar).Write(".Add(");
-            Emit(writer, entity, readerVar);
+            Emit(writer, entity, readerVar, ctorArgCount: null, dialect);
             writer.WriteLine(");");
         }
     }
 
-    private static void EmitCtorOnly(IndentedWriter writer, EntityShapeModel entity, string reader, int argCount)
+    private static void EmitCtorOnly(IndentedWriter writer, EntityShapeModel entity, string reader, int argCount, IDialect? dialect)
     {
         writer.Write("new global::").Write(entity.TypeFullName).Write("(");
         for (var i = 0; i < argCount; i++)
@@ -54,12 +55,12 @@ internal static class ReaderMappingEmitter
             {
                 writer.Write(", ");
             }
-            writer.Write(BuildReadExpression(entity.Columns[i], i, reader));
+            writer.Write(BuildReadExpression(entity.Columns[i], i, reader, dialect));
         }
         writer.Write(")");
     }
 
-    private static void EmitInitProperties(IndentedWriter writer, EntityShapeModel entity, string reader)
+    private static void EmitInitProperties(IndentedWriter writer, EntityShapeModel entity, string reader, IDialect? dialect)
     {
         writer.Write("new global::").Write(entity.TypeFullName).Write(" { ");
         for (var i = 0; i < entity.Columns.Length; i++)
@@ -69,12 +70,12 @@ internal static class ReaderMappingEmitter
                 writer.Write(", ");
             }
             var col = entity.Columns[i];
-            writer.Write(col.MemberName).Write(" = ").Write(BuildReadExpression(col, i, reader));
+            writer.Write(col.MemberName).Write(" = ").Write(BuildReadExpression(col, i, reader, dialect));
         }
         writer.Write(" }");
     }
 
-    private static void EmitCtorAndProps(IndentedWriter writer, EntityShapeModel entity, string reader, int ctorArgCount)
+    private static void EmitCtorAndProps(IndentedWriter writer, EntityShapeModel entity, string reader, int ctorArgCount, IDialect? dialect)
     {
         writer.Write("new global::").Write(entity.TypeFullName).Write("(");
         for (var i = 0; i < ctorArgCount; i++)
@@ -83,7 +84,7 @@ internal static class ReaderMappingEmitter
             {
                 writer.Write(", ");
             }
-            writer.Write(BuildReadExpression(entity.Columns[i], i, reader));
+            writer.Write(BuildReadExpression(entity.Columns[i], i, reader, dialect));
         }
         writer.Write(")");
 
@@ -97,21 +98,90 @@ internal static class ReaderMappingEmitter
                     writer.Write(", ");
                 }
                 var col = entity.Columns[i];
-                writer.Write(col.MemberName).Write(" = ").Write(BuildReadExpression(col, i, reader));
+                writer.Write(col.MemberName).Write(" = ").Write(BuildReadExpression(col, i, reader, dialect));
             }
             writer.Write(" }");
         }
     }
 
-    private static string BuildReadExpression(EntityColumnBinding col, int ordinal, string reader)
+    private static string BuildReadExpression(EntityColumnBinding col, int ordinal, string reader, IDialect? dialect)
     {
         var oVar = "o" + ordinal.ToString(CultureInfo.InvariantCulture);
-        var readerCall = reader + "." + GetReaderMethod(col.MemberTypeFullName) + "(" + oVar + ")";
+        var readExpr = BuildTypedReadExpression(col, oVar, reader, dialect);
         if (col.IsNullable)
         {
-            return reader + ".IsDBNull(" + oVar + ") ? null : " + readerCall;
+            return reader + ".IsDBNull(" + oVar + ") ? null : " + readExpr;
         }
-        return readerCall;
+        return readExpr;
+    }
+
+    private static string BuildTypedReadExpression(EntityColumnBinding col, string oVar, string reader, IDialect? dialect)
+    {
+        if (dialect is not null)
+        {
+            var mapping = dialect.ResolveTypeMapping(col.MemberTypeFullName, col.IsEnum);
+            // DefaultDialect (DbType="") は v2.4 まで本実装が無いため、 既存の ReaderMethodMap にフォールバック
+            if (!string.IsNullOrEmpty(mapping.DbType))
+            {
+                var typed = TryBuildStorageKindExpression(col, oVar, reader, mapping.StorageKind);
+                if (typed is not null)
+                {
+                    return typed;
+                }
+            }
+        }
+        // フォールバック: 既存マップで Get* メソッドを選択
+        return reader + "." + GetReaderMethod(col.MemberTypeFullName) + "(" + oVar + ")";
+    }
+
+    private static string? TryBuildStorageKindExpression(EntityColumnBinding col, string oVar, string reader, TypeStorageKind kind)
+    {
+        switch (kind)
+        {
+            case TypeStorageKind.Native:
+                // Native は既存の Get* マップを使う
+                return null;
+            case TypeStorageKind.IntegerStored:
+                if (col.IsEnum)
+                {
+                    return "(global::" + col.MemberTypeFullName + ")" + reader + ".GetInt32(" + oVar + ")";
+                }
+                if (col.MemberTypeFullName is "bool" or "System.Boolean")
+                {
+                    return reader + ".GetInt32(" + oVar + ") != 0";
+                }
+                return null;
+            case TypeStorageKind.TextStored:
+                switch (col.MemberTypeFullName)
+                {
+                    case "System.Guid":
+                        return "global::System.Guid.Parse(" + reader + ".GetString(" + oVar + "))";
+                    case "System.DateOnly":
+                        return "global::System.DateOnly.ParseExact(" + reader + ".GetString(" + oVar + "), \"yyyy-MM-dd\", global::System.Globalization.CultureInfo.InvariantCulture)";
+                    case "System.TimeOnly":
+                        return "global::System.TimeOnly.ParseExact(" + reader + ".GetString(" + oVar + "), \"HH:mm:ss.fffffff\", global::System.Globalization.CultureInfo.InvariantCulture)";
+                    case "System.DateTimeOffset":
+                        return "global::System.DateTimeOffset.Parse(" + reader + ".GetString(" + oVar + "), global::System.Globalization.CultureInfo.InvariantCulture, global::System.Globalization.DateTimeStyles.RoundtripKind)";
+                    case "System.DateTime":
+                        return "global::System.DateTime.Parse(" + reader + ".GetString(" + oVar + "), global::System.Globalization.CultureInfo.InvariantCulture, global::System.Globalization.DateTimeStyles.RoundtripKind)";
+                    case "decimal":
+                    case "System.Decimal":
+                        return "decimal.Parse(" + reader + ".GetString(" + oVar + "), global::System.Globalization.CultureInfo.InvariantCulture)";
+                    case "char":
+                    case "System.Char":
+                        return reader + ".GetString(" + oVar + ")[0]";
+                    default:
+                        return null;
+                }
+            case TypeStorageKind.BlobStored:
+                if (col.MemberTypeFullName is "System.Byte[]" or "byte[]")
+                {
+                    return "(byte[])" + reader + "[" + oVar + "]";
+                }
+                return null;
+            default:
+                return null;
+        }
     }
 
     private static readonly Dictionary<string, string> ReaderMethodMap = new()

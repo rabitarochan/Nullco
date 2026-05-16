@@ -41,7 +41,8 @@ internal static class EntityShapeAnalyzer
                         MemberName: memberName,
                         MemberTypeFullName: FormatType(p.Type),
                         IsNullable: IsNullableMember(p.Type),
-                        ExplicitColumnName: explicitColumn);
+                        ExplicitColumnName: explicitColumn,
+                        IsEnum: IsEnumType(p.Type));
                 })
                 .ToArray();
             return new EntityShapeModel(typeFullName, EntityConstructionMode.PositionalRecord, new EquatableArray<EntityColumnBinding>(columns), tableName);
@@ -84,7 +85,8 @@ internal static class EntityShapeAnalyzer
                         MemberName: p.Name,
                         MemberTypeFullName: FormatType(p.Type),
                         IsNullable: IsNullableMember(p.Type),
-                        ExplicitColumnName: explicitColumn);
+                        ExplicitColumnName: explicitColumn,
+                        IsEnum: IsEnumType(p.Type));
                 })
                 .ToArray();
             return new EntityShapeModel(typeFullName, EntityConstructionMode.CtorAndProps, new EquatableArray<EntityColumnBinding>(columns), tableName);
@@ -102,7 +104,8 @@ internal static class EntityShapeAnalyzer
                         MemberName: p.Name,
                         MemberTypeFullName: FormatType(p.Type),
                         IsNullable: IsNullableMember(p.Type),
-                        ExplicitColumnName: explicitColumn);
+                        ExplicitColumnName: explicitColumn,
+                        IsEnum: IsEnumType(p.Type));
                 })
                 .ToArray();
             return new EntityShapeModel(typeFullName, EntityConstructionMode.InitProperties, new EquatableArray<EntityColumnBinding>(columns), tableName);
@@ -192,6 +195,15 @@ internal static class EntityShapeAnalyzer
         }
         ctor = best;
         return true;
+    }
+
+    private static bool IsEnumType(ITypeSymbol type)
+    {
+        if (type is INamedTypeSymbol named && named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+        {
+            return named.TypeArguments[0].TypeKind == TypeKind.Enum;
+        }
+        return type.TypeKind == TypeKind.Enum;
     }
 
     private static bool IsNullableMember(ITypeSymbol type)

@@ -12,7 +12,8 @@ internal readonly record struct EntityColumnBinding(
     string MemberName,
     string MemberTypeFullName,
     bool IsNullable,
-    string? ExplicitColumnName = null);
+    string? ExplicitColumnName = null,
+    bool IsEnum = false);
 
 internal readonly record struct EntityShapeModel(
     string TypeFullName,

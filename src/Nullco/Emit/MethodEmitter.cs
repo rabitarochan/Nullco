@@ -191,7 +191,7 @@ internal static class MethodEmitter
             EmitOrdinalDeclarations(writer, entity);
 
             writer.Write("return ");
-            ReaderMappingEmitter.Emit(writer, entity, "reader");
+            ReaderMappingEmitter.Emit(writer, entity, "reader", ctorArgCount: null, dialect);
             writer.WriteLine(";");
         }
     }
@@ -224,7 +224,7 @@ internal static class MethodEmitter
 
             writer.Write("var __result = new ").Write(listFullName).WriteLine("();");
             EmitOrdinalDeclarations(writer, entity);
-            ReaderMappingEmitter.EmitCollectionLoop(writer, entity, "reader", "__result", isAsync, isAsync ? ctVar : null);
+            ReaderMappingEmitter.EmitCollectionLoop(writer, entity, "reader", "__result", isAsync, isAsync ? ctVar : null, dialect);
             writer.WriteLine("return __result;");
         }
     }
@@ -251,7 +251,7 @@ internal static class MethodEmitter
             using (writer.BeginBlock())
             {
                 writer.Write("yield return ");
-                ReaderMappingEmitter.Emit(writer, entity, "reader");
+                ReaderMappingEmitter.Emit(writer, entity, "reader", ctorArgCount: null, dialect);
                 writer.WriteLine(";");
             }
         }

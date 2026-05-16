@@ -1,3 +1,4 @@
+using Nullco.Dialects;
 using Nullco.Emit;
 using Nullco.Models;
 
@@ -126,5 +127,158 @@ public class ReaderMappingEmitterTests
         ReaderMappingEmitter.Emit(writer, entity, "reader");
 
         Assert.Contains(expectedMethod + "(o0)", writer.ToString());
+    }
+
+    [Fact]
+    public void Sqlite_reader_for_enum_property_casts_int32()
+    {
+        var writer = new IndentedWriter();
+        var entity = Entity("Sample.User", EntityConstructionMode.PositionalRecord,
+            new EntityColumnBinding("status", "Status", "Sample.Status", IsNullable: false, IsEnum: true));
+
+        ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance);
+
+        Assert.Contains("(global::Sample.Status)reader.GetInt32(o0)", writer.ToString());
+    }
+
+    [Fact]
+    public void Sqlite_reader_for_Guid_property_uses_GuidParse_GetString()
+    {
+        var writer = new IndentedWriter();
+        var entity = Entity("Sample.X", EntityConstructionMode.PositionalRecord,
+            Col("g", "G", "System.Guid"));
+
+        ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance);
+
+        Assert.Contains("global::System.Guid.Parse(reader.GetString(o0))", writer.ToString());
+    }
+
+    [Fact]
+    public void Sqlite_reader_for_DateOnly_uses_ParseExact_yyyy_MM_dd()
+    {
+        var writer = new IndentedWriter();
+        var entity = Entity("Sample.X", EntityConstructionMode.PositionalRecord,
+            Col("d", "D", "System.DateOnly"));
+
+        ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance);
+
+        var output = writer.ToString();
+        Assert.Contains("global::System.DateOnly.ParseExact(reader.GetString(o0), \"yyyy-MM-dd\", global::System.Globalization.CultureInfo.InvariantCulture)", output);
+    }
+
+    [Fact]
+    public void Sqlite_reader_for_TimeOnly_uses_ParseExact_HHmmssfffffff()
+    {
+        var writer = new IndentedWriter();
+        var entity = Entity("Sample.X", EntityConstructionMode.PositionalRecord,
+            Col("t", "T", "System.TimeOnly"));
+
+        ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance);
+
+        var output = writer.ToString();
+        Assert.Contains("global::System.TimeOnly.ParseExact(reader.GetString(o0), \"HH:mm:ss.fffffff\", global::System.Globalization.CultureInfo.InvariantCulture)", output);
+    }
+
+    [Fact]
+    public void Sqlite_reader_for_DateTimeOffset_uses_Parse_with_RoundtripKind()
+    {
+        var writer = new IndentedWriter();
+        var entity = Entity("Sample.X", EntityConstructionMode.PositionalRecord,
+            Col("c", "C", "System.DateTimeOffset"));
+
+        ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance);
+
+        var output = writer.ToString();
+        Assert.Contains("global::System.DateTimeOffset.Parse(reader.GetString(o0), global::System.Globalization.CultureInfo.InvariantCulture, global::System.Globalization.DateTimeStyles.RoundtripKind)", output);
+    }
+
+    [Fact]
+    public void Sqlite_reader_for_bool_uses_GetInt32_compare()
+    {
+        var writer = new IndentedWriter();
+        var entity = Entity("Sample.X", EntityConstructionMode.PositionalRecord,
+            Col("f", "F", "bool"));
+
+        ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance);
+
+        Assert.Contains("reader.GetInt32(o0) != 0", writer.ToString());
+    }
+
+    [Fact]
+    public void Sqlite_reader_for_DateTime_uses_Parse_with_RoundtripKind()
+    {
+        var writer = new IndentedWriter();
+        var entity = Entity("Sample.X", EntityConstructionMode.PositionalRecord,
+            Col("c", "C", "System.DateTime"));
+
+        ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance);
+
+        Assert.Contains("global::System.DateTime.Parse(reader.GetString(o0), global::System.Globalization.CultureInfo.InvariantCulture, global::System.Globalization.DateTimeStyles.RoundtripKind)", writer.ToString());
+    }
+
+    [Fact]
+    public void Sqlite_reader_for_decimal_uses_decimal_Parse_invariant()
+    {
+        var writer = new IndentedWriter();
+        var entity = Entity("Sample.X", EntityConstructionMode.PositionalRecord,
+            Col("p", "P", "decimal"));
+
+        ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance);
+
+        Assert.Contains("decimal.Parse(reader.GetString(o0), global::System.Globalization.CultureInfo.InvariantCulture)", writer.ToString());
+    }
+
+    [Fact]
+    public void Sqlite_reader_for_nullable_Guid_emits_IsDBNull_check_with_TextStored_path()
+    {
+        var writer = new IndentedWriter();
+        var entity = Entity("Sample.X", EntityConstructionMode.PositionalRecord,
+            new EntityColumnBinding("g", "G", "System.Guid", IsNullable: true));
+
+        ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance);
+
+        var output = writer.ToString();
+        Assert.Contains("reader.IsDBNull(o0)", output);
+        Assert.Contains("global::System.Guid.Parse(reader.GetString(o0))", output);
+    }
+
+    [Fact]
+    public void Default_dialect_falls_back_to_existing_ReaderMethodMap_for_Guid()
+    {
+        // DefaultDialect は ResolveTypeMapping で常に neutral (Native, DbType="") を返す。
+        // ReaderMappingEmitter は dialect 経由で StorageKind を引けないため、
+        // 既存の ReaderMethodMap (GetGuid) にフォールバックすること。
+        var writer = new IndentedWriter();
+        var entity = Entity("Sample.X", EntityConstructionMode.PositionalRecord,
+            Col("g", "G", "System.Guid"));
+
+        ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: DefaultDialect.Instance);
+
+        Assert.Contains("reader.GetGuid(o0)", writer.ToString());
+    }
+
+    [Fact]
+    public void Default_dialect_falls_back_to_existing_ReaderMethodMap_for_bool()
+    {
+        var writer = new IndentedWriter();
+        var entity = Entity("Sample.X", EntityConstructionMode.PositionalRecord,
+            Col("f", "F", "bool"));
+
+        ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: DefaultDialect.Instance);
+
+        Assert.Contains("reader.GetBoolean(o0)", writer.ToString());
+    }
+
+    [Fact]
+    public void Reader_without_dialect_still_works_via_existing_overload()
+    {
+        // 後方互換: dialect を指定しなかった場合も既存の挙動を保つ
+        var writer = new IndentedWriter();
+        var entity = Entity("Sample.X", EntityConstructionMode.PositionalRecord,
+            Col("id", "Id", "int"));
+
+        ReaderMappingEmitter.Emit(writer, entity, "reader");
+
+        Assert.Contains("reader.GetInt32(o0)", writer.ToString());
     }
 }

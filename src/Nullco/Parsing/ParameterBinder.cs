@@ -78,12 +78,14 @@ internal static class ParameterBinder
             var expandedProps = kind == ParameterKind.Poco
                 ? BuildPocoExpansion(p, placeholders, namingKind)
                 : EquatableArray<PocoPropertyBinding>.Empty;
+            var isEnum = kind == ParameterKind.Scalar && IsEnumType(p.Type);
             resultParams.Add(new ParameterModel(
                 Name: p.Name,
                 TypeFullName: typeFullName,
                 Kind: kind,
                 IsNullable: isNullable,
-                ExpandedProperties: expandedProps));
+                ExpandedProperties: expandedProps,
+                IsEnum: isEnum));
             signatureParams.Add(new MethodSignatureParameter(
                 Name: p.Name,
                 TypeFullName: typeFullName,
@@ -404,7 +406,8 @@ internal static class ParameterBinder
             var access = parameter.Name + "." + prop.Name;
             var typeFullName = FormatType(prop.Type);
             var isNullable = IsNullableParameter(prop.Type);
-            bindings.Add(new PocoPropertyBinding(keySqlName, access, typeFullName, isNullable, prop.Name));
+            var isEnum = IsEnumType(prop.Type);
+            bindings.Add(new PocoPropertyBinding(keySqlName, access, typeFullName, isNullable, prop.Name, isEnum));
         }
 
         return bindings.Count == 0
@@ -450,6 +453,15 @@ internal static class ParameterBinder
             }
         }
         return false;
+    }
+
+    private static bool IsEnumType(ITypeSymbol type)
+    {
+        if (type is INamedTypeSymbol named && named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+        {
+            return named.TypeArguments[0].TypeKind == TypeKind.Enum;
+        }
+        return type.TypeKind == TypeKind.Enum;
     }
 
     private static bool IsNullableParameter(ITypeSymbol type)

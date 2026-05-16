@@ -5,4 +5,5 @@ internal readonly record struct PocoPropertyBinding(
     string AccessExpression,
     string TypeFullName,
     bool IsNullable,
-    string PropertyName = "");
+    string PropertyName = "",
+    bool IsEnum = false);

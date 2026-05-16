@@ -185,6 +185,71 @@ public class ParameterBinderTests
     }
 
     [Fact]
+    public void Enum_scalar_parameter_marks_IsEnum_true()
+    {
+        var source = """
+            using System.Threading;
+            public enum Status { Active = 1, Inactive = 2 }
+            public class C { public void M(Status status) {} }
+            """;
+        var tree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Latest));
+        var compilation = CSharpCompilation.Create(
+            "P",
+            new[] { tree },
+            Net80.References.All,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        var type = (INamedTypeSymbol)compilation.GetSymbolsWithName("C").Single();
+        var method = type.GetMembers().OfType<IMethodSymbol>().First(m => m.MethodKind == MethodKind.Ordinary);
+
+        var result = ParameterBinder.Bind(method, "UPDATE t SET status = @status", compilation, default);
+
+        Assert.Single(result.Parameters);
+        Assert.True(result.Parameters[0].IsEnum);
+    }
+
+    [Fact]
+    public void Non_enum_scalar_parameter_keeps_IsEnum_false()
+    {
+        var (m, c) = Compile("public void M(int id) {}");
+
+        var result = ParameterBinder.Bind(m, "SELECT 1 FROM t WHERE id = @id", c, default);
+
+        Assert.Single(result.Parameters);
+        Assert.False(result.Parameters[0].IsEnum);
+    }
+
+    [Fact]
+    public void Enum_property_inside_POCO_marks_PocoPropertyBinding_IsEnum_true()
+    {
+        var source = """
+            public enum Status { Active = 1, Inactive = 2 }
+            public class User
+            {
+                public int Id { get; init; }
+                public Status Status { get; init; }
+            }
+            public class C { public void M(User user) {} }
+            """;
+        var tree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Latest));
+        var compilation = CSharpCompilation.Create(
+            "P",
+            new[] { tree },
+            Net80.References.All,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        var type = (INamedTypeSymbol)compilation.GetSymbolsWithName("C").Single();
+        var method = type.GetMembers().OfType<IMethodSymbol>().First(m => m.MethodKind == MethodKind.Ordinary);
+
+        var result = ParameterBinder.Bind(method, "INSERT INTO t (id, status) VALUES (@id, @status)", compilation, default);
+
+        var p = result.Parameters[0];
+        Assert.Equal(ParameterKind.Poco, p.Kind);
+        var status = p.ExpandedProperties.ToArray().Single(b => b.SqlName == "status");
+        Assert.True(status.IsEnum);
+        var id = p.ExpandedProperties.ToArray().Single(b => b.SqlName == "id");
+        Assert.False(id.IsEnum);
+    }
+
+    [Fact]
     public void POCO_expansion_filters_to_properties_present_in_sql()
     {
         var (m, c) = CompileWithUserType("public void M(User user) {}");
