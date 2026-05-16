@@ -46,7 +46,7 @@ public class RepositoryParserTests
     public void Build_with_failed_connection_attaches_NULL003_diagnostic_and_keeps_methods()
     {
         var diag = new DiagnosticInfo(
-            ConnectionResolver.Null003ConnectionAmbiguous,
+            Nullco.Diagnostics.Diagnostics.Null003ConnectionUnresolved,
             Location: null,
             MessageArgs: new EquatableArray<string>(new[] { "Sample.UserRepository", "0" }));
         var connection = new ConnectionResolution(string.Empty, string.Empty, diag);

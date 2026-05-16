@@ -5,6 +5,7 @@ using Nullco.Models;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using NullcoDiagnostics = Nullco.Diagnostics.Diagnostics;
 
 namespace Nullco.Parsing;
 
@@ -19,10 +20,6 @@ internal static class QueryMethodParser
             return null;
         }
         if (context.TargetNode is not MethodDeclarationSyntax methodNode)
-        {
-            return null;
-        }
-        if (!methodNode.Modifiers.Any(t => t.IsKind(SyntaxKind.PartialKeyword)))
         {
             return null;
         }
@@ -48,6 +45,43 @@ internal static class QueryMethodParser
         var compilation = context.SemanticModel.Compilation;
         var returnShape = ReturnShapeAnalyzer.Analyze(method.ReturnType, compilation);
         var connection = ConnectionResolver.Resolve(containingType, compilation);
+
+        var preDiagnostics = new List<DiagnosticInfo>();
+
+        var methodIsPartial = methodNode.Modifiers.Any(t => t.IsKind(SyntaxKind.PartialKeyword));
+        if (!methodIsPartial)
+        {
+            preDiagnostics.Add(new DiagnosticInfo(
+                NullcoDiagnostics.Null001MethodNotPartial,
+                location,
+                new EquatableArray<string>(new[] { method.Name })));
+        }
+
+        if (!ContainingClassIsPartial(containingType))
+        {
+            var classLocation = containingType.Locations.FirstOrDefault();
+            var classLocationInfo = classLocation is null ? (LocationInfo?)null : LocationInfo.CreateFrom(classLocation);
+            preDiagnostics.Add(new DiagnosticInfo(
+                NullcoDiagnostics.Null002ClassNotPartial,
+                classLocationInfo,
+                new EquatableArray<string>(new[] { containingType.ToDisplayString() })));
+        }
+
+        if (string.IsNullOrWhiteSpace(sql))
+        {
+            preDiagnostics.Add(new DiagnosticInfo(
+                NullcoDiagnostics.Null009EmptyQuery,
+                location,
+                new EquatableArray<string>(new[] { method.Name })));
+        }
+
+        if (returnShape.Kind == ReturnShapeKind.Unknown)
+        {
+            preDiagnostics.Add(new DiagnosticInfo(
+                NullcoDiagnostics.Null006UnsupportedReturnType,
+                location,
+                new EquatableArray<string>(new[] { method.ReturnType.ToDisplayString() })));
+        }
 
         var bind = ParameterBinder.Bind(method, sql, compilation, cancellationToken);
 
@@ -79,6 +113,9 @@ internal static class QueryMethodParser
             ? nsSym.ToDisplayString()
             : string.Empty;
 
+        var combinedDiagnostics = MergeDiagnostics(preDiagnostics, bind.Diagnostics);
+        var hasMethodLevelError = HasFatalMethodLevelDiagnostic(combinedDiagnostics);
+
         return new RawQueryMethod(
             ContainingNamespace: ns,
             ContainingClassName: containingType.Name,
@@ -86,7 +123,53 @@ internal static class QueryMethodParser
             ContainingArity: containingType.Arity,
             Connection: connection,
             Method: queryMethod,
-            BindDiagnostics: bind.Diagnostics);
+            BindDiagnostics: combinedDiagnostics,
+            HasMethodLevelError: hasMethodLevelError);
+    }
+
+    private static EquatableArray<DiagnosticInfo> MergeDiagnostics(List<DiagnosticInfo> head, EquatableArray<DiagnosticInfo> tail)
+    {
+        if (head.Count == 0 && tail.Length == 0)
+        {
+            return EquatableArray<DiagnosticInfo>.Empty;
+        }
+        var merged = new List<DiagnosticInfo>(head.Count + tail.Length);
+        merged.AddRange(head);
+        for (var i = 0; i < tail.Length; i++)
+        {
+            merged.Add(tail[i]);
+        }
+        return new EquatableArray<DiagnosticInfo>(merged.ToArray());
+    }
+
+    private static bool HasFatalMethodLevelDiagnostic(EquatableArray<DiagnosticInfo> diags)
+    {
+        for (var i = 0; i < diags.Length; i++)
+        {
+            var id = diags[i].Descriptor.Id;
+            // Method-level fatal errors that should prevent code generation for this method
+            if (id is "NULL001" or "NULL002" or "NULL006" or "NULL009")
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool ContainingClassIsPartial(INamedTypeSymbol type)
+    {
+        foreach (var declRef in type.DeclaringSyntaxReferences)
+        {
+            var node = declRef.GetSyntax();
+            if (node is TypeDeclarationSyntax decl)
+            {
+                if (decl.Modifiers.Any(t => t.IsKind(SyntaxKind.PartialKeyword)))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static ITypeSymbol? UnwrapEntityType(ITypeSymbol returnType, ReturnShape shape, Compilation compilation)

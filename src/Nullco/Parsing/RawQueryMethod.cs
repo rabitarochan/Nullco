@@ -9,4 +9,5 @@ internal readonly record struct RawQueryMethod(
     int ContainingArity,
     ConnectionResolution Connection,
     QueryMethodModel Method,
-    EquatableArray<DiagnosticInfo> BindDiagnostics);
+    EquatableArray<DiagnosticInfo> BindDiagnostics,
+    bool HasMethodLevelError);

@@ -1,4 +1,5 @@
 using Microsoft.CodeAnalysis;
+using Nullco.Diagnostics;
 using Nullco.Models;
 using System.Collections.Generic;
 using System.Linq;
@@ -9,16 +10,6 @@ internal static class ConnectionResolver
 {
     internal const string NullcoConnectionAttributeMetadataName = "Nullco.NullcoConnectionAttribute";
     internal const string DbConnectionMetadataName = "System.Data.Common.DbConnection";
-
-#pragma warning disable RS2008 // Enable analyzer release tracking
-    internal static readonly DiagnosticDescriptor Null003ConnectionAmbiguous = new(
-        id: "NULL003",
-        title: "Cannot resolve DbConnection member",
-        messageFormat: "Cannot resolve DbConnection member in '{0}'. Found {1} candidates; annotate one with [NullcoConnection].",
-        category: "Nullco",
-        defaultSeverity: DiagnosticSeverity.Error,
-        isEnabledByDefault: true);
-#pragma warning restore RS2008
 
     public static ConnectionResolution Resolve(INamedTypeSymbol type, Compilation compilation)
     {
@@ -86,7 +77,7 @@ internal static class ConnectionResolver
         var location = type.Locations.FirstOrDefault();
         var locationInfo = location is null ? (LocationInfo?)null : LocationInfo.CreateFrom(location);
         var diag = new DiagnosticInfo(
-            Null003ConnectionAmbiguous,
+            Diagnostics.Diagnostics.Null003ConnectionUnresolved,
             locationInfo,
             new EquatableArray<string>(new[] { type.ToDisplayString(), count.ToString(System.Globalization.CultureInfo.InvariantCulture) }));
         return new ConnectionResolution(string.Empty, string.Empty, diag);

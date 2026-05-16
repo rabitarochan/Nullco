@@ -1,0 +1,262 @@
+using Microsoft.CodeAnalysis;
+
+namespace Nullco.Tests;
+
+public class DiagnosticsTests : GeneratorTestBase
+{
+    private const string UserPoco = """
+        namespace Sample;
+        public record User(int Id, string Name, string? Email);
+        """;
+
+    [Fact]
+    public void All_NULL_descriptors_are_defined()
+    {
+        // 全 12 件の Descriptor が Diagnostics に揃っていることを確認
+        var d = typeof(Nullco.Diagnostics.Diagnostics);
+        var expected = new[]
+        {
+            "NULL001", "NULL002", "NULL003", "NULL004", "NULL005", "NULL006",
+            "NULL007", "NULL008", "NULL009", "NULL010", "NULL011", "NULL012",
+        };
+        var actual = d.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
+            .Where(f => f.FieldType == typeof(DiagnosticDescriptor))
+            .Select(f => ((DiagnosticDescriptor)f.GetValue(null)!).Id)
+            .ToArray();
+
+        foreach (var id in expected)
+        {
+            Assert.Contains(id, actual);
+        }
+        Assert.Equal(expected.Length, actual.Length);
+    }
+
+    [Fact]
+    public void NULL001_method_not_partial_emits_diagnostic()
+    {
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{UserPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                [NullcoQuery("SELECT id, name, email FROM users WHERE id = @id")]
+                public User? Find(int id) => null;
+            }
+            """;
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL001");
+    }
+
+    [Fact]
+    public void NULL002_class_not_partial_emits_diagnostic()
+    {
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{UserPoco}}
+
+            public class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                [NullcoQuery("SELECT id, name, email FROM users WHERE id = @id")]
+                public partial User? Find(int id);
+            }
+            """;
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL002");
+    }
+
+    [Fact]
+    public void NULL003_unresolved_connection_emits_diagnostic()
+    {
+        var source = $$"""
+            using Nullco;
+
+            {{UserPoco}}
+
+            public partial class UserRepository
+            {
+                [NullcoQuery("SELECT id, name, email FROM users WHERE id = @id")]
+                public partial User? Find(int id);
+            }
+            """;
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL003");
+    }
+
+    [Fact]
+    public void NULL004_placeholder_unmatched_emits_diagnostic()
+    {
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{UserPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                [NullcoQuery("SELECT id, name, email FROM users WHERE id = @id AND name = @missing")]
+                public partial User? Find(int id);
+            }
+            """;
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL004");
+    }
+
+    [Fact]
+    public void NULL005_unused_parameter_emits_warning()
+    {
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{UserPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                [NullcoQuery("SELECT id, name, email FROM users WHERE id = @id")]
+                public partial User? Find(int id, string unusedName);
+            }
+            """;
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        var d = driver.Diagnostics.FirstOrDefault(d => d.Id == "NULL005");
+        Assert.NotNull(d);
+        Assert.Equal(DiagnosticSeverity.Warning, d!.Severity);
+    }
+
+    [Fact]
+    public void NULL006_unsupported_return_type_emits_diagnostic()
+    {
+        var source = """
+            using System.Collections.Generic;
+            using System.Data.Common;
+            using Nullco;
+
+            namespace Sample;
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                [NullcoQuery("SELECT 1, 2")]
+                public partial Dictionary<int, string> Get();
+            }
+            """;
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL006");
+    }
+
+    [Fact]
+    public void NULL007_multiple_transactions_emits_diagnostic()
+    {
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{UserPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                [NullcoQuery("SELECT id, name, email FROM users WHERE id = @id")]
+                public partial User? Find(int id, DbTransaction? a, DbTransaction? b);
+            }
+            """;
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL007");
+    }
+
+    [Fact]
+    public void NULL009_empty_query_emits_diagnostic()
+    {
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{UserPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                [NullcoQuery("")]
+                public partial User? Find(int id);
+            }
+            """;
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL009");
+    }
+
+    [Fact]
+    public void NULL010_collection_outside_in_clause_emits_diagnostic()
+    {
+        var source = $$"""
+            using System.Collections.Generic;
+            using System.Data.Common;
+            using Nullco;
+
+            {{UserPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                [NullcoQuery("SELECT id, name, email FROM users WHERE id = @ids")]
+                public partial List<User> ByIds(IEnumerable<int> ids);
+            }
+            """;
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL010");
+    }
+
+    [Fact]
+    public void NULL011_unknown_dialect_is_reported_via_DialectRegistry()
+    {
+        var resolved = Nullco.Dialects.DialectRegistry.Resolve("NotARealDialect");
+        Assert.Null(resolved);
+    }
+
+    [Fact]
+    public void NULL012_descriptor_is_defined_even_if_not_currently_fired()
+    {
+        Assert.Equal("NULL012", Nullco.Diagnostics.Diagnostics.Null012IntReturnForSelect.Id);
+        Assert.Equal(DiagnosticSeverity.Warning, Nullco.Diagnostics.Diagnostics.Null012IntReturnForSelect.DefaultSeverity);
+    }
+
+    [Fact]
+    public void NULL008_descriptor_is_defined_even_if_not_currently_fired()
+    {
+        Assert.Equal("NULL008", Nullco.Diagnostics.Diagnostics.Null008EntityColumnUnresolved.Id);
+        Assert.Equal(DiagnosticSeverity.Error, Nullco.Diagnostics.Diagnostics.Null008EntityColumnUnresolved.DefaultSeverity);
+    }
+}

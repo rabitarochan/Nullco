@@ -16,18 +16,12 @@ internal static class ParameterBinder
 
     private static readonly Regex PlaceholderRegex = new(@"@([A-Za-z_][A-Za-z0-9_]*)", RegexOptions.Compiled);
 
+    private static readonly Regex InClauseRegex = new(
+        @"\bIN\s*\(\s*@([A-Za-z_][A-Za-z0-9_]*)\s*\)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
     private static readonly SymbolDisplayFormat FullyQualifiedNoGlobal = SymbolDisplayFormat.FullyQualifiedFormat
         .WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted);
-
-#pragma warning disable RS2008 // Enable analyzer release tracking
-    internal static readonly DiagnosticDescriptor Null007MultipleTransaction = new(
-        id: "NULL007",
-        title: "Multiple DbTransaction parameters",
-        messageFormat: "Method '{0}' declares multiple DbTransaction parameters; at most one is allowed",
-        category: "Nullco",
-        defaultSeverity: DiagnosticSeverity.Error,
-        isEnabledByDefault: true);
-#pragma warning restore RS2008
 
     internal readonly record struct BindResult(
         EquatableArray<ParameterModel> Parameters,
@@ -111,10 +105,12 @@ internal static class ParameterBinder
             var location = method.Locations.FirstOrDefault();
             var locationInfo = location is null ? (LocationInfo?)null : LocationInfo.CreateFrom(location);
             diagnostics.Add(new DiagnosticInfo(
-                Null007MultipleTransaction,
+                Nullco.Diagnostics.Diagnostics.Null007MultipleTransaction,
                 locationInfo,
                 new EquatableArray<string>(new[] { method.Name })));
         }
+
+        AppendPlaceholderAndUsageDiagnostics(method, sql, placeholders, resultParams, diagnostics);
 
         return new BindResult(
             Parameters: new EquatableArray<ParameterModel>(resultParams.ToArray()),
@@ -198,6 +194,99 @@ internal static class ParameterBinder
             '\t' => "\\t",
             _ => c.ToString(),
         };
+    }
+
+    private static void AppendPlaceholderAndUsageDiagnostics(
+        IMethodSymbol method,
+        string sql,
+        HashSet<string> placeholders,
+        List<ParameterModel> parameters,
+        List<DiagnosticInfo> diagnostics)
+    {
+        if (string.IsNullOrWhiteSpace(sql))
+        {
+            return;
+        }
+
+        var location = method.Locations.FirstOrDefault();
+        var locationInfo = location is null ? (LocationInfo?)null : LocationInfo.CreateFrom(location);
+
+        var matchedPlaceholders = new HashSet<string>(System.StringComparer.Ordinal);
+        var dataParamNames = new HashSet<string>(System.StringComparer.Ordinal);
+
+        foreach (var p in parameters)
+        {
+            dataParamNames.Add(p.Name);
+            if (p.Kind == ParameterKind.Poco)
+            {
+                foreach (var binding in p.ExpandedProperties)
+                {
+                    matchedPlaceholders.Add(binding.SqlName);
+                }
+            }
+            else
+            {
+                if (placeholders.Contains(p.Name))
+                {
+                    matchedPlaceholders.Add(p.Name);
+                }
+            }
+        }
+
+        // NULL004: SQL placeholder に対応する引数 / POCO プロパティが無い
+        foreach (var ph in placeholders)
+        {
+            if (matchedPlaceholders.Contains(ph))
+            {
+                continue;
+            }
+            diagnostics.Add(new DiagnosticInfo(
+                Nullco.Diagnostics.Diagnostics.Null004PlaceholderUnmatched,
+                locationInfo,
+                new EquatableArray<string>(new[] { ph })));
+        }
+
+        // NULL005: メソッド引数 (Scalar / Poco) が SQL で未使用
+        // NULL010: InClauseCollection が IN ( @name ) として使われていない
+        var inClauseNames = new HashSet<string>(System.StringComparer.Ordinal);
+        foreach (Match m in InClauseRegex.Matches(sql))
+        {
+            inClauseNames.Add(m.Groups[1].Value);
+        }
+
+        foreach (var p in parameters)
+        {
+            switch (p.Kind)
+            {
+                case ParameterKind.Scalar:
+                    if (!placeholders.Contains(p.Name))
+                    {
+                        diagnostics.Add(new DiagnosticInfo(
+                            Nullco.Diagnostics.Diagnostics.Null005ParameterUnused,
+                            locationInfo,
+                            new EquatableArray<string>(new[] { p.Name })));
+                    }
+                    break;
+                case ParameterKind.Poco:
+                    if (p.ExpandedProperties.Length == 0)
+                    {
+                        diagnostics.Add(new DiagnosticInfo(
+                            Nullco.Diagnostics.Diagnostics.Null005ParameterUnused,
+                            locationInfo,
+                            new EquatableArray<string>(new[] { p.Name })));
+                    }
+                    break;
+                case ParameterKind.InClauseCollection:
+                    if (!inClauseNames.Contains(p.Name))
+                    {
+                        diagnostics.Add(new DiagnosticInfo(
+                            Nullco.Diagnostics.Diagnostics.Null010CollectionOutsideInClause,
+                            locationInfo,
+                            new EquatableArray<string>(new[] { p.Name })));
+                    }
+                    break;
+            }
+        }
     }
 
     internal static HashSet<string> ExtractPlaceholders(string sql)

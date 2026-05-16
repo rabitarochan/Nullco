@@ -11,6 +11,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Text;
+using NullcoDiagnostics = Nullco.Diagnostics.Diagnostics;
 
 namespace Nullco;
 
@@ -31,9 +32,7 @@ public class NullcoSourceGenerator : IIncrementalGenerator
         var rawMethods = context.SyntaxProvider
             .ForAttributeWithMetadataName(
                 NullcoQueryAttributeMetadataName,
-                predicate: static (node, _) =>
-                    node is MethodDeclarationSyntax method
-                    && method.Modifiers.Any(static t => t.IsKind(SyntaxKind.PartialKeyword)),
+                predicate: static (node, _) => node is MethodDeclarationSyntax,
                 transform: static (ctx, ct) => QueryMethodParser.Parse(ctx, ct))
             .Where(static m => m is not null)
             .Select(static (m, _) => m!.Value);
@@ -49,9 +48,20 @@ public class NullcoSourceGenerator : IIncrementalGenerator
                 spc.ReportDiagnostic(diag.ToDiagnostic());
             }
 
-            // 接続解決に失敗した場合は生成しない (Diagnostic のみ)
-            if (repo.Diagnostics.Length > 0)
+            // 接続解決に失敗 (NULL003 / 接続メンバ未確定) の場合は生成しない
+            if (string.IsNullOrEmpty(repo.ConnectionMemberName))
             {
+                return;
+            }
+
+            // Dialect 解決失敗 (NULL011) → 発火だけして生成スキップ
+            var dialect = DialectRegistry.Resolve(repo.DialectTypeName);
+            if (dialect is null)
+            {
+                spc.ReportDiagnostic(new DiagnosticInfo(
+                    NullcoDiagnostics.Null011DialectNotRegistered,
+                    Location: null,
+                    new EquatableArray<string>(new[] { repo.DialectTypeName ?? string.Empty })).ToDiagnostic());
                 return;
             }
 
@@ -80,7 +90,6 @@ public class NullcoSourceGenerator : IIncrementalGenerator
                 return;
             }
 
-            var dialect = DialectRegistry.Resolve(repo.DialectTypeName) ?? DefaultDialect.Instance;
             var source = RepositoryEmitter.Emit(repo, dialect);
 
             var hintName = string.IsNullOrEmpty(repo.Namespace)
@@ -115,11 +124,14 @@ public class NullcoSourceGenerator : IIncrementalGenerator
         {
             var list = groups[key];
             var first = list[0];
-            var methods = new QueryMethodModel[list.Count];
+            var methods = new List<QueryMethodModel>(list.Count);
             var extraDiags = new List<DiagnosticInfo>();
             for (var i = 0; i < list.Count; i++)
             {
-                methods[i] = list[i].Method;
+                if (!list[i].HasMethodLevelError)
+                {
+                    methods.Add(list[i].Method);
+                }
                 for (var j = 0; j < list[i].BindDiagnostics.Length; j++)
                 {
                     extraDiags.Add(list[i].BindDiagnostics[j]);
@@ -131,7 +143,9 @@ public class NullcoSourceGenerator : IIncrementalGenerator
                 containingClassName: first.ContainingClassName,
                 containingAccessibility: first.ContainingAccessibility,
                 connection: first.Connection,
-                methods: new EquatableArray<QueryMethodModel>(methods),
+                methods: methods.Count == 0
+                    ? EquatableArray<QueryMethodModel>.Empty
+                    : new EquatableArray<QueryMethodModel>(methods.ToArray()),
                 extraDiagnostics: extraDiags.Count == 0 ? EquatableArray<DiagnosticInfo>.Empty : new EquatableArray<DiagnosticInfo>(extraDiags.ToArray()));
         }
     }
