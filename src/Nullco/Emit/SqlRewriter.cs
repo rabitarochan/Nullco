@@ -1,7 +1,7 @@
 using Nullco.Models;
+using Nullco.Parsing;
 using System;
 using System.Collections.Generic;
-using System.Text.RegularExpressions;
 
 namespace Nullco.Emit;
 
@@ -16,11 +16,6 @@ internal readonly record struct SqlRewriteResult(
 
 internal static class SqlRewriter
 {
-    // IN ( @name ) を検出 (大文字小文字無視、可変空白許容)
-    private static readonly Regex InClauseRegex = new(
-        @"\bIN\s*\(\s*@([A-Za-z_][A-Za-z0-9_]*)\s*\)",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
-
     public static SqlRewriteResult Analyze(string sql, IEnumerable<ParameterModel> parameters)
     {
         if (string.IsNullOrEmpty(sql))
@@ -43,14 +38,13 @@ internal static class SqlRewriter
         }
 
         var list = new List<InClauseExpansion>();
-        foreach (Match m in InClauseRegex.Matches(sql))
+        foreach (var m in SqlTokenizer.FindInClauseExpansions(sql))
         {
-            var paramName = m.Groups[1].Value;
-            if (!collectionParams.Contains(paramName))
+            if (!collectionParams.Contains(m.ParamName))
             {
                 continue;
             }
-            list.Add(new InClauseExpansion(paramName, m.Index, m.Length));
+            list.Add(new InClauseExpansion(m.ParamName, m.Position, m.Length));
         }
 
         if (list.Count == 0)

@@ -1,5 +1,6 @@
 using Nullco.Dialects;
 using Nullco.Models;
+using Nullco.Parsing;
 using System.Globalization;
 using System.Text;
 
@@ -55,24 +56,7 @@ internal static class MethodEmitter
         {
             return false;
         }
-        return !SqlStartsWithSelect(method.Sql);
-    }
-
-    internal static bool SqlStartsWithSelect(string sql)
-    {
-        if (string.IsNullOrWhiteSpace(sql))
-        {
-            return false;
-        }
-        var trimmed = sql.TrimStart();
-        return trimmed.Length >= 6
-            && char.ToUpperInvariant(trimmed[0]) == 'S'
-            && char.ToUpperInvariant(trimmed[1]) == 'E'
-            && char.ToUpperInvariant(trimmed[2]) == 'L'
-            && char.ToUpperInvariant(trimmed[3]) == 'E'
-            && char.ToUpperInvariant(trimmed[4]) == 'C'
-            && char.ToUpperInvariant(trimmed[5]) == 'T'
-            && (trimmed.Length == 6 || char.IsWhiteSpace(trimmed[6]));
+        return !SqlTokenizer.StartsWithSelect(method.Sql);
     }
 
     // ---------- Scalar (ExecuteScalar) ----------

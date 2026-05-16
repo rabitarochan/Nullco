@@ -3,7 +3,6 @@ using Nullco.Models;
 using Nullco.Naming;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace Nullco.Parsing;
@@ -13,12 +12,6 @@ internal static class ParameterBinder
     internal const string CancellationTokenMetadataName = "System.Threading.CancellationToken";
     internal const string DbTransactionMetadataName = "System.Data.Common.DbTransaction";
     internal const string EnumeratorCancellationAttributeMetadataName = "System.Runtime.CompilerServices.EnumeratorCancellationAttribute";
-
-    private static readonly Regex PlaceholderRegex = new(@"@([A-Za-z_][A-Za-z0-9_]*)", RegexOptions.Compiled);
-
-    private static readonly Regex InClauseRegex = new(
-        @"\bIN\s*\(\s*@([A-Za-z_][A-Za-z0-9_]*)\s*\)",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     private static readonly SymbolDisplayFormat FullyQualifiedNoGlobal = SymbolDisplayFormat.FullyQualifiedFormat
         .WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted);
@@ -249,9 +242,9 @@ internal static class ParameterBinder
         // NULL005: メソッド引数 (Scalar / Poco) が SQL で未使用
         // NULL010: InClauseCollection が IN ( @name ) として使われていない
         var inClauseNames = new HashSet<string>(System.StringComparer.Ordinal);
-        foreach (Match m in InClauseRegex.Matches(sql))
+        foreach (var m in SqlTokenizer.FindInClauseExpansions(sql))
         {
-            inClauseNames.Add(m.Groups[1].Value);
+            inClauseNames.Add(m.ParamName);
         }
 
         foreach (var p in parameters)
@@ -296,9 +289,9 @@ internal static class ParameterBinder
         {
             return set;
         }
-        foreach (Match m in PlaceholderRegex.Matches(sql))
+        foreach (var name in SqlTokenizer.ExtractPlaceholderNames(sql))
         {
-            set.Add(m.Groups[1].Value);
+            set.Add(name);
         }
         return set;
     }
