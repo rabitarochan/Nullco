@@ -10,6 +10,7 @@ internal enum ReturnShapeKind
     Collection,
     AsyncEnumerable,
     NonQuery,
+    PageOfEntity,
 }
 
 internal readonly record struct ReturnShape(

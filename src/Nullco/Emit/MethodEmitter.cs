@@ -27,6 +27,9 @@ internal static class MethodEmitter
             case ReturnShapeKind.AsyncEnumerable when method.Entity is not null:
                 EmitAsyncEnumerable(writer, method, dialect, connectionMemberName, suffix);
                 return;
+            case ReturnShapeKind.PageOfEntity when method.Entity is not null:
+                EmitPage(writer, method, dialect, connectionMemberName, suffix);
+                return;
             case ReturnShapeKind.Scalar:
                 if (IsRowCountScalar(method))
                 {
@@ -233,6 +236,133 @@ internal static class MethodEmitter
             ReaderMappingEmitter.EmitCollectionLoop(writer, entity, "reader", "__result", isAsync, isAsync ? ctVar : null, dialect, awaitSuffix);
             writer.WriteLine("return __result;");
         }
+    }
+
+    // ---------- Page<T> (二段クエリ: COUNT subquery + SELECT with dialect LIMIT/OFFSET) ----------
+    private static void EmitPage(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string awaitSuffix)
+    {
+        var entity = method.Entity!.Value;
+        var isAsync = method.ReturnShape.IsAsync;
+        var ctVar = method.CancellationTokenParamName ?? "default(global::System.Threading.CancellationToken)";
+        var entityFullName = "global::" + entity.TypeFullName;
+        var listFullName = "global::System.Collections.Generic.List<" + entityFullName + ">";
+        var pageSizeParam = FindPageArg(method, "pageSize", "page_size");
+        var pageIndexParam = FindPageArg(method, "pageIndex", "page_index");
+        var countSql = "SELECT COUNT(*) FROM (" + method.Sql + ") AS __nullco_count_q";
+        var usingPrefix = isAsync ? "await using" : "using";
+        var selectSqlLiteral = EscapeStringLiteral(method.Sql);
+
+        EmitSignature(writer, method);
+        using (writer.BeginBlock())
+        {
+            EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
+
+            // __items / __total は外側スコープに置き、 return で参照する
+            writer.Write("var __items = new ").Write(listFullName).WriteLine("();");
+            writer.WriteLine("int __total;");
+
+            // ---- COUNT cmd: パラメータ binding 用の pXxx ローカルが SELECT 側と衝突しないよう
+            // ブロックで囲んで隔離する ----
+            writer.WriteLine("// COUNT");
+            using (writer.BeginBlock())
+            {
+                writer.Write(usingPrefix).Write(" var cmd = ").Write(connection).WriteLine(".CreateCommand();");
+                writer.Write("cmd.CommandText = ").Write(EscapeStringLiteral(countSql)).WriteLine(";");
+                if (method.TransactionParamName is { } txName)
+                {
+                    writer.Write("if (").Write(txName).Write(" is not null) cmd.Transaction = ").Write(txName).WriteLine(";");
+                }
+                ParameterBindingEmitter.Emit(writer, FilterBindableParameters(method.Parameters), dialect, "cmd");
+
+                if (isAsync)
+                {
+                    writer.Write("var __countObj = await cmd.ExecuteScalarAsync(").Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
+                }
+                else
+                {
+                    writer.WriteLine("var __countObj = cmd.ExecuteScalar();");
+                }
+                writer.WriteLine("__total = (int)global::System.Convert.ChangeType(__countObj!, typeof(int), global::System.Globalization.CultureInfo.InvariantCulture);");
+            }
+
+            // ---- SELECT cmd ----
+            writer.WriteLine("// SELECT");
+            using (writer.BeginBlock())
+            {
+                writer.Write(usingPrefix).Write(" var cmd = ").Write(connection).WriteLine(".CreateCommand();");
+                if (pageSizeParam is not null)
+                {
+                    writer.Write("var __limit = ").Write(pageSizeParam).WriteLine(";");
+                    if (pageIndexParam is not null)
+                    {
+                        writer.Write("var __offset = ").Write(pageIndexParam).Write(" * ").Write(pageSizeParam).WriteLine(";");
+                    }
+                    else
+                    {
+                        writer.WriteLine("var __offset = 0;");
+                    }
+                    writer.Write("cmd.CommandText = ").Write(selectSqlLiteral).Write(" + \" \" + ")
+                          .Write(FormatLimitLiteral(dialect))
+                          .WriteLine(";");
+                }
+                else
+                {
+                    writer.Write("cmd.CommandText = ").Write(selectSqlLiteral).WriteLine(";");
+                }
+                if (method.TransactionParamName is { } txName2)
+                {
+                    writer.Write("if (").Write(txName2).Write(" is not null) cmd.Transaction = ").Write(txName2).WriteLine(";");
+                }
+                ParameterBindingEmitter.Emit(writer, FilterBindableParameters(method.Parameters), dialect, "cmd");
+
+                if (isAsync)
+                {
+                    writer.Write("await using var reader = await cmd.ExecuteReaderAsync(")
+                          .Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
+                }
+                else
+                {
+                    writer.WriteLine("using var reader = cmd.ExecuteReader();");
+                }
+                EmitOrdinalDeclarations(writer, entity);
+                ReaderMappingEmitter.EmitCollectionLoop(writer, entity, "reader", "__items", isAsync, isAsync ? ctVar : null, dialect, awaitSuffix);
+            }
+
+            // ---- Page<T> 構築 ----
+            var pageSizeArg = pageSizeParam is null ? "default(int?)" : "(int?)" + pageSizeParam;
+            var pageIndexArg = pageIndexParam is null ? "default(int?)" : "(int?)" + pageIndexParam;
+            writer.Write("return new global::Nullco.Page<").Write(entityFullName).Write(">(__items, __total, ")
+                  .Write(pageSizeArg).Write(", ").Write(pageIndexArg).WriteLine(");");
+        }
+    }
+
+    private static string? FindPageArg(QueryMethodModel method, params string[] candidateNames)
+    {
+        // 大小文字 / snake_case の両方をマッチさせる。型は int (Scalar) を要求。
+        for (var i = 0; i < method.Parameters.Length; i++)
+        {
+            var p = method.Parameters[i];
+            if (p.Kind != ParameterKind.Scalar) continue;
+            if (p.TypeFullName != "int") continue;
+            foreach (var candidate in candidateNames)
+            {
+                if (string.Equals(p.Name, candidate, System.StringComparison.OrdinalIgnoreCase))
+                {
+                    return p.Name;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static string FormatLimitLiteral(IDialect dialect)
+    {
+        // dialect.FormatLimit は string を返すが、 LIMIT N OFFSET M の形に値を埋め込みたい。
+        // 実行時に値を組み立てるため、SqliteDialect / DefaultDialect の標準 LIMIT 句構造に依存。
+        // ここでは "LIMIT " + __limit + " OFFSET " + __offset の C# 連結を emit。
+        // dialect の ParameterPrefix と同様、 PaginationSyntax は標準形のみ採用 (v2.3 初版)。
+        _ = dialect;
+        return "\"LIMIT \" + __limit + \" OFFSET \" + __offset";
     }
 
     // ---------- AsyncEnumerable ----------
@@ -499,6 +629,20 @@ internal static class MethodEmitter
                 {
                     var entityFullName = "global::" + method.Entity!.Value.TypeFullName;
                     sb.Append("global::System.Collections.Generic.IAsyncEnumerable<").Append(entityFullName).Append('>');
+                }
+                break;
+            case ReturnShapeKind.PageOfEntity:
+                {
+                    var entityFullName = "global::" + method.Entity!.Value.TypeFullName;
+                    var pageType = "global::Nullco.Page<" + entityFullName + ">";
+                    if (isAsync)
+                    {
+                        sb.Append("global::System.Threading.Tasks.Task<").Append(pageType).Append('>');
+                    }
+                    else
+                    {
+                        sb.Append(pageType);
+                    }
                 }
                 break;
             case ReturnShapeKind.Scalar:

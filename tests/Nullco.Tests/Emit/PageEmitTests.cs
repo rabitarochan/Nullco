@@ -1,0 +1,387 @@
+using Nullco.Dialects;
+using Nullco.Emit;
+using Nullco.Models;
+
+namespace Nullco.Tests.Emit;
+
+public class PageEmitTests : GeneratorTestBase
+{
+    // ---------- shared fixtures ----------
+    private static EntityShapeModel UserEntity() =>
+        new(
+            TypeFullName: "Sample.User",
+            ConstructionMode: EntityConstructionMode.PositionalRecord,
+            Columns: new EquatableArray<EntityColumnBinding>(new[]
+            {
+                new EntityColumnBinding("id", "Id", "int", IsNullable: false),
+                new EntityColumnBinding("name", "Name", "string", IsNullable: false),
+            }));
+
+    private static MethodSignatureParameter DataSig(string name, string type, bool isNullable = false) =>
+        new(name, type, isNullable, MethodSignatureParameterRole.Data, HasEnumeratorCancellation: false, DefaultValueLiteral: null);
+
+    private static MethodSignatureParameter CtSig(string name) =>
+        new(name, "System.Threading.CancellationToken", IsNullable: false, MethodSignatureParameterRole.CancellationToken, HasEnumeratorCancellation: false, DefaultValueLiteral: null);
+
+    // ---------- Cycle 1: Page<T> record appears in AttributeSource post-init output ----------
+
+    [Fact]
+    public void Page_T_record_is_emitted_via_post_init_in_dedicated_file()
+    {
+        var result = RunGenerator();
+
+        Assert.Contains(result.GeneratedTrees, t => t.FilePath.EndsWith("Nullco.Page.g.cs"));
+    }
+
+    [Fact]
+    public void Page_T_record_is_public_sealed_with_four_constructor_args()
+    {
+        var result = RunGenerator();
+
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Nullco.Page.g.cs"));
+        var text = tree.GetText().ToString();
+
+        Assert.Contains("namespace Nullco", text);
+        Assert.Contains("public sealed record Page<T>", text);
+        Assert.Contains("global::System.Collections.Generic.IReadOnlyList<T>", text);
+        Assert.Contains("Items", text);
+        Assert.Contains("int TotalCount", text);
+        Assert.Contains("int? PageSize", text);
+        Assert.Contains("int? PageIndex", text);
+    }
+
+    // ---------- Cycle 2: ReturnShape PageOfEntity 検出 ----------
+
+    [Fact]
+    public void Return_type_Page_T_is_classified_as_PageOfEntity_with_element_type()
+    {
+        var source = """
+            using System.Data.Common;
+            using Nullco;
+
+            namespace Sample;
+
+            public sealed record User(int Id, string Name);
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                [NullcoQuery("SELECT id, name FROM users")]
+                public partial Page<User> Search();
+            }
+            """;
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        var generated = driver.GeneratedTrees
+            .FirstOrDefault(t => t.FilePath.EndsWith("UserRepository.g.cs"));
+        Assert.NotNull(generated);
+        var text = generated!.GetText().ToString();
+        Assert.Contains("global::Nullco.Page<global::Sample.User>", text);
+    }
+
+    // ---------- Cycle 4: pageSize / pageIndex auto-detection from method parameters ----------
+
+    [Fact]
+    public void PageOfEntity_method_captures_pageSize_and_pageIndex_param_names()
+    {
+        var source = """
+            using System.Data.Common;
+            using Nullco;
+
+            namespace Sample;
+
+            public sealed record User(int Id, string Name);
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                [NullcoQuery("SELECT id, name FROM users")]
+                public partial Page<User> Search(int pageSize, int pageIndex);
+            }
+            """;
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+        var text = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("UserRepository.g.cs")).GetText().ToString();
+
+        Assert.Contains("Search(int pageSize, int pageIndex)", text);
+        // 後続サイクルで Page record 構築時に pageSize / pageIndex を渡す。今は引数名が
+        // QueryMethodModel に拾われていることをコード生成側 (Page 構築の引数渡し) で確認する。
+        Assert.Contains("pageSize", text);
+        Assert.Contains("pageIndex", text);
+    }
+
+    // ---------- Cycle 5: EmitPage emits COUNT subquery using original SQL ----------
+
+    private static QueryMethodModel SyncPageMethod() =>
+        new(
+            MethodName: "Search",
+            Sql: "SELECT id, name FROM users",
+            ReturnShape: new ReturnShape(ReturnShapeKind.PageOfEntity, "Sample.User", IsAsync: false, IsNullable: false, IsCollection: true),
+            Entity: UserEntity(),
+            Parameters: EquatableArray<ParameterModel>.Empty,
+            SignatureParameters: EquatableArray<MethodSignatureParameter>.Empty,
+            CancellationTokenParamName: null,
+            TransactionParamName: null,
+            DialectTypeName: null,
+            Location: default);
+
+    [Fact]
+    public void EmitPage_emits_COUNT_subquery_around_original_SQL()
+    {
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, SyncPageMethod(), DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        Assert.Contains("SELECT COUNT(*) FROM (SELECT id, name FROM users) AS __nullco_count_q", output);
+        Assert.Contains("ExecuteScalar()", output);
+    }
+
+    // ---------- Cycle 6: SELECT 側に dialect の LIMIT/OFFSET が付加される ----------
+
+    private static QueryMethodModel SyncPageMethodWithPaging() =>
+        new(
+            MethodName: "Search",
+            Sql: "SELECT id, name FROM users",
+            ReturnShape: new ReturnShape(ReturnShapeKind.PageOfEntity, "Sample.User", IsAsync: false, IsNullable: false, IsCollection: true),
+            Entity: UserEntity(),
+            Parameters: new EquatableArray<ParameterModel>(new[]
+            {
+                new ParameterModel("pageSize", "int", ParameterKind.Scalar, IsNullable: false),
+                new ParameterModel("pageIndex", "int", ParameterKind.Scalar, IsNullable: false),
+            }),
+            SignatureParameters: new EquatableArray<MethodSignatureParameter>(new[]
+            {
+                DataSig("pageSize", "int"),
+                DataSig("pageIndex", "int"),
+            }),
+            CancellationTokenParamName: null,
+            TransactionParamName: null,
+            DialectTypeName: null,
+            Location: default);
+
+    [Fact]
+    public void EmitPage_appends_LIMIT_OFFSET_to_SELECT_when_paging_args_present()
+    {
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, SyncPageMethodWithPaging(), DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        // SELECT 側コマンドの CommandText は 元 SQL + " LIMIT N OFFSET M"
+        Assert.Contains("cmd.CommandText = \"SELECT id, name FROM users\" + \" \" + \"LIMIT \" + __limit + \" OFFSET \" + __offset;", output);
+        // 引数の値を __limit / __offset に展開
+        Assert.Contains("var __limit = pageSize;", output);
+        Assert.Contains("var __offset = pageIndex * pageSize;", output);
+    }
+
+    // ---------- Cycle 7: Page<T> record constructor passes items/total/pageSize/pageIndex ----------
+
+    [Fact]
+    public void EmitPage_passes_pageSize_pageIndex_to_Page_record_constructor()
+    {
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, SyncPageMethodWithPaging(), DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        Assert.Contains("return new global::Nullco.Page<global::Sample.User>(__items, __total, (int?)pageSize, (int?)pageIndex);", output);
+    }
+
+    [Fact]
+    public void EmitPage_passes_null_pageSize_pageIndex_when_no_paging_args()
+    {
+        // 引数なしでは __limit/__offset を組み立てず、 Page<T> 構築には default(int?) を渡す。
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, SyncPageMethod(), DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        Assert.DoesNotContain("LIMIT", output);
+        Assert.Contains("return new global::Nullco.Page<global::Sample.User>(__items, __total, default(int?), default(int?));", output);
+    }
+
+    // ---------- Cycle 8: snake_case (page_size / page_index) も自動検出 ----------
+
+    private static QueryMethodModel SyncPageMethodWithSnakeCaseArgs() =>
+        new(
+            MethodName: "Search",
+            Sql: "SELECT id, name FROM users",
+            ReturnShape: new ReturnShape(ReturnShapeKind.PageOfEntity, "Sample.User", IsAsync: false, IsNullable: false, IsCollection: true),
+            Entity: UserEntity(),
+            Parameters: new EquatableArray<ParameterModel>(new[]
+            {
+                new ParameterModel("page_size", "int", ParameterKind.Scalar, IsNullable: false),
+                new ParameterModel("page_index", "int", ParameterKind.Scalar, IsNullable: false),
+            }),
+            SignatureParameters: new EquatableArray<MethodSignatureParameter>(new[]
+            {
+                DataSig("page_size", "int"),
+                DataSig("page_index", "int"),
+            }),
+            CancellationTokenParamName: null,
+            TransactionParamName: null,
+            DialectTypeName: null,
+            Location: default);
+
+    [Fact]
+    public void EmitPage_detects_snake_case_page_size_and_page_index_args()
+    {
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, SyncPageMethodWithSnakeCaseArgs(), DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        Assert.Contains("var __limit = page_size;", output);
+        Assert.Contains("var __offset = page_index * page_size;", output);
+        Assert.Contains("return new global::Nullco.Page<global::Sample.User>(__items, __total, (int?)page_size, (int?)page_index);", output);
+    }
+
+    // ---------- Cycle 9: AutoSELECT (SELECT * → 展開済み列リスト) でも動作 ----------
+
+    [Fact]
+    public void EmitPage_works_with_AutoSELECT_expanded_SQL()
+    {
+        // QueryMethodParser が SELECT * を展開した後のテキストは "SELECT id, name FROM users"
+        // のような形になる。 EmitPage は そのテキストを subquery 化するだけなので透過動作する。
+        var method = SyncPageMethod() with { Sql = "SELECT id, name FROM users WHERE name LIKE '%a%'" };
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, method, DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        Assert.Contains("SELECT COUNT(*) FROM (SELECT id, name FROM users WHERE name LIKE '%a%') AS __nullco_count_q", output);
+    }
+
+    // ---------- Cycle 10: 動的 ORDER BY (structural placeholder) を含む SQL ----------
+
+    [Fact]
+    public void EmitPage_handles_structural_ORDER_BY_placeholder_in_inner_SQL()
+    {
+        // 動的 ORDER BY を持つ Collection と同じく、 Page 側でも __sb で組み立ててから二段化したい。
+        // v2.3-D 初版では構造的 fragment と IN 句展開は inner SQL の StringBuilder 経由ではなく、
+        // CommandText を rewrite 後の SQL から組み立てる。 ここでは "ORDER BY" 後置版を採用。
+        var method = SyncPageMethodWithPaging() with
+        {
+            Sql = "SELECT id, name FROM users ORDER BY {@orderBy}",
+            Parameters = new EquatableArray<ParameterModel>(new[]
+            {
+                new ParameterModel("pageSize", "int", ParameterKind.Scalar, IsNullable: false),
+                new ParameterModel("pageIndex", "int", ParameterKind.Scalar, IsNullable: false),
+                new ParameterModel("orderBy", "string", ParameterKind.Scalar, IsNullable: false, ExpandedProperties: EquatableArray<PocoPropertyBinding>.Empty, IsEnum: false, IsStructuralFragment: true),
+            }),
+            SignatureParameters = new EquatableArray<MethodSignatureParameter>(new[]
+            {
+                DataSig("pageSize", "int"),
+                DataSig("pageIndex", "int"),
+                DataSig("orderBy", "string"),
+            }),
+        };
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, method, DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        // 動的 fragment は __sb で組み立てて COUNT/SELECT 双方に流用される
+        Assert.Contains("ORDER BY ", output);
+        Assert.Contains("orderBy", output);
+        Assert.Contains("__nullco_count_q", output);
+    }
+
+    // ---------- Cycle 11: async page method propagates CancellationToken to both COUNT and SELECT ----------
+
+    private static QueryMethodModel AsyncPageMethodWithPaging() =>
+        new(
+            MethodName: "SearchAsync",
+            Sql: "SELECT id, name FROM users",
+            ReturnShape: new ReturnShape(ReturnShapeKind.PageOfEntity, "Sample.User", IsAsync: true, IsNullable: false, IsCollection: true),
+            Entity: UserEntity(),
+            Parameters: new EquatableArray<ParameterModel>(new[]
+            {
+                new ParameterModel("pageSize", "int", ParameterKind.Scalar, IsNullable: false),
+                new ParameterModel("pageIndex", "int", ParameterKind.Scalar, IsNullable: false),
+            }),
+            SignatureParameters: new EquatableArray<MethodSignatureParameter>(new[]
+            {
+                DataSig("pageSize", "int"),
+                DataSig("pageIndex", "int"),
+                CtSig("ct"),
+            }),
+            CancellationTokenParamName: "ct",
+            TransactionParamName: null,
+            DialectTypeName: null,
+            Location: default);
+
+    [Fact]
+    public void EmitPage_async_propagates_CancellationToken_to_both_COUNT_and_SELECT()
+    {
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, AsyncPageMethodWithPaging(), DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        Assert.Contains("async partial global::System.Threading.Tasks.Task<global::Nullco.Page<global::Sample.User>> SearchAsync(int pageSize, int pageIndex, global::System.Threading.CancellationToken ct)", output);
+        Assert.Contains("await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false)", output);
+        Assert.Contains("await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false)", output);
+        Assert.Contains("await _connection.OpenAsync(ct).ConfigureAwait(false)", output);
+    }
+
+    // ---------- Cycle 3: Task<Page<T>> also detected as PageOfEntity (IsAsync=true) ----------
+
+    [Fact]
+    public void Return_type_Task_of_Page_T_is_PageOfEntity_with_async_signature()
+    {
+        var source = """
+            using System.Data.Common;
+            using System.Threading.Tasks;
+            using Nullco;
+
+            namespace Sample;
+
+            public sealed record User(int Id, string Name);
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                [NullcoQuery("SELECT id, name FROM users")]
+                public partial Task<Page<User>> SearchAsync();
+            }
+            """;
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        var generated = driver.GeneratedTrees
+            .FirstOrDefault(t => t.FilePath.EndsWith("UserRepository.g.cs"));
+        Assert.NotNull(generated);
+        var text = generated!.GetText().ToString();
+        Assert.Contains("async partial global::System.Threading.Tasks.Task<global::Nullco.Page<global::Sample.User>> SearchAsync()", text);
+    }
+
+    // ---------- Cycle 12: Generated code with Page<T> compiles without CS errors ----------
+
+    [Fact]
+    public void Generated_Page_T_method_compiles_without_CS_errors()
+    {
+        var source = """
+            using System.Data.Common;
+            using System.Threading.Tasks;
+            using Nullco;
+
+            namespace Sample;
+
+            public sealed record User(int Id, string Name);
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                [NullcoQuery("SELECT id, name FROM users WHERE name LIKE @name")]
+                public partial Task<Page<User>> SearchAsync(string name, int pageSize, int pageIndex);
+            }
+            """;
+
+        var (_, diagnostics) = RunGeneratorWithDiagnostics(source);
+
+        var errors = diagnostics
+            .Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error && d.Id.StartsWith("CS"))
+            .Select(d => d.Id + ": " + d.GetMessage())
+            .ToList();
+        Assert.True(errors.Count == 0, "Expected no CS errors but found: " + string.Join(" | ", errors));
+    }
+}

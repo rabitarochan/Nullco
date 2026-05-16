@@ -111,7 +111,8 @@ internal static class QueryMethodParser
         EntityShapeModel? entity = null;
         if (returnShape.Kind == ReturnShapeKind.SingleEntity
             || returnShape.Kind == ReturnShapeKind.Collection
-            || returnShape.Kind == ReturnShapeKind.AsyncEnumerable)
+            || returnShape.Kind == ReturnShapeKind.AsyncEnumerable
+            || returnShape.Kind == ReturnShapeKind.PageOfEntity)
         {
             var entityType = UnwrapEntityType(method.ReturnType, returnShape, compilation);
             if (entityType is not null)
@@ -296,7 +297,8 @@ internal static class QueryMethodParser
                     or "System.Collections.Generic.IReadOnlyList<T>"
                     or "System.Collections.Generic.IReadOnlyCollection<T>"
                     or "System.Collections.Generic.ICollection<T>"
-                    or "System.Collections.Generic.IAsyncEnumerable<T>")
+                    or "System.Collections.Generic.IAsyncEnumerable<T>"
+                    or "Nullco.Page<T>")
                 {
                     return named.TypeArguments[0].WithNullableAnnotation(NullableAnnotation.NotAnnotated);
                 }

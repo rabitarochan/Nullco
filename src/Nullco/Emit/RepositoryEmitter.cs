@@ -64,6 +64,7 @@ internal static class RepositoryEmitter
             case ReturnShapeKind.SingleEntity:
             case ReturnShapeKind.Collection:
             case ReturnShapeKind.AsyncEnumerable:
+            case ReturnShapeKind.PageOfEntity:
                 return method.Entity is not null;
             case ReturnShapeKind.Scalar:
             case ReturnShapeKind.Void:

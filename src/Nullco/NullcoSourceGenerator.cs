@@ -31,6 +31,9 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             ctx.AddSource(
                 AttributeSource.FileName,
                 SourceText.From(AttributeSource.Source, Encoding.UTF8));
+            ctx.AddSource(
+                AttributeSource.PageFileName,
+                SourceText.From(AttributeSource.PageSource, Encoding.UTF8));
         });
 
         var optionsProvider = context.AnalyzerConfigOptionsProvider
@@ -132,7 +135,8 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             {
                 if (m.ReturnShape.Kind is ReturnShapeKind.SingleEntity
                     or ReturnShapeKind.Collection
-                    or ReturnShapeKind.AsyncEnumerable)
+                    or ReturnShapeKind.AsyncEnumerable
+                    or ReturnShapeKind.PageOfEntity)
                 {
                     if (m.Entity is null) continue;
                     hasGeneratable = true;

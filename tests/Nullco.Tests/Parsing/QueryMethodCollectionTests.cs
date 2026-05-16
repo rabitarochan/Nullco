@@ -79,7 +79,9 @@ public class QueryMethodCollectionTests : GeneratorTestBase
 
         var result = RunGenerator(source);
 
-        Assert.DoesNotContain(result.GeneratedTrees, t => t.FilePath.EndsWith(".g.cs") && !t.FilePath.EndsWith("NullcoAttributes.g.cs"));
+        Assert.DoesNotContain(result.GeneratedTrees, t => t.FilePath.EndsWith(".g.cs")
+            && !t.FilePath.EndsWith("NullcoAttributes.g.cs")
+            && !t.FilePath.EndsWith("Nullco.Page.g.cs"));
     }
 
     [Fact]
@@ -118,7 +120,9 @@ public class QueryMethodCollectionTests : GeneratorTestBase
     {
         var result = RunGenerator(source: "");
 
-        Assert.DoesNotContain(result.GeneratedTrees, t => t.FilePath.EndsWith(".g.cs") && !t.FilePath.EndsWith("NullcoAttributes.g.cs"));
+        Assert.DoesNotContain(result.GeneratedTrees, t => t.FilePath.EndsWith(".g.cs")
+            && !t.FilePath.EndsWith("NullcoAttributes.g.cs")
+            && !t.FilePath.EndsWith("Nullco.Page.g.cs"));
     }
 
     [Fact]

@@ -10,6 +10,7 @@ internal static class ReturnShapeAnalyzer
     private const string ValueTaskMetadataName = "System.Threading.Tasks.ValueTask";
     private const string ValueTaskOfTMetadataName = "System.Threading.Tasks.ValueTask`1";
     private const string AsyncEnumerableOfTMetadataName = "System.Collections.Generic.IAsyncEnumerable`1";
+    private const string PageOfTMetadataName = "Nullco.Page`1";
 
     private static readonly SymbolDisplayFormat FullyQualifiedNoGlobal = SymbolDisplayFormat.FullyQualifiedFormat
         .WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted);
@@ -33,6 +34,17 @@ internal static class ReturnShapeAnalyzer
         {
             var innerShape = Analyze(inner!, compilation);
             return innerShape with { IsAsync = true };
+        }
+
+        // Nullco.Page<T>
+        if (TryUnwrapPage(returnType, compilation, out var pageElement))
+        {
+            return new ReturnShape(
+                ReturnShapeKind.PageOfEntity,
+                FormatType(pageElement!),
+                IsAsync: false,
+                IsNullable: false,
+                IsCollection: true);
         }
 
         // IAsyncEnumerable<T>
@@ -163,6 +175,26 @@ internal static class ReturnShapeAnalyzer
             || (valueTaskT is not null && SymbolEqualityComparer.Default.Equals(def, valueTaskT)))
         {
             inner = named.TypeArguments[0];
+            return true;
+        }
+        return false;
+    }
+
+    private static bool TryUnwrapPage(ITypeSymbol type, Compilation compilation, out ITypeSymbol? element)
+    {
+        element = null;
+        if (type is not INamedTypeSymbol named || !named.IsGenericType)
+        {
+            return false;
+        }
+        var page = compilation.GetTypeByMetadataName(PageOfTMetadataName);
+        if (page is null)
+        {
+            return false;
+        }
+        if (SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, page))
+        {
+            element = named.TypeArguments[0];
             return true;
         }
         return false;
