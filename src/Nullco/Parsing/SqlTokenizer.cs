@@ -259,8 +259,11 @@ internal static class SqlTokenizer
 
     private static bool IsKeyword(string text)
     {
-        // 必要最小限。 SELECT 先頭判定 / IN-clause 検出 / CTE スキップに使う語のみ。
+        // Minimal set used by SELECT detection, IN-clause matching, CTE skip,
+        // SELECT-list termination (FROM) and SQL clause delimiters (ORDER/BY/LIMIT/OFFSET).
         return Eq(text, "SELECT") || Eq(text, "WITH") || Eq(text, "INSERT") || Eq(text, "UPDATE")
-            || Eq(text, "DELETE") || Eq(text, "MERGE") || Eq(text, "IN") || Eq(text, "AS");
+            || Eq(text, "DELETE") || Eq(text, "MERGE") || Eq(text, "IN") || Eq(text, "AS")
+            || Eq(text, "FROM") || Eq(text, "ORDER") || Eq(text, "BY")
+            || Eq(text, "LIMIT") || Eq(text, "OFFSET");
     }
 }

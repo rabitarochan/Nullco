@@ -2,7 +2,6 @@ using Basic.Reference.Assemblies;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Nullco.Models;
-using Nullco.Naming;
 using Nullco.Parsing;
 
 namespace Nullco.Tests.Parsing;
@@ -315,7 +314,7 @@ public class ParameterBinderTests
         var (m, c) = Compile("public void M(int pageSize, int pageIndex) {}");
         var sql = "SELECT id FROM users";
 
-        var result = ParameterBinder.Bind(m, sql, c, default, namingKind: NamingConventionKind.SnakeCase, isPageReturnShape: true);
+        var result = ParameterBinder.Bind(m, sql, c, default, isPageReturnShape: true);
 
         var pageSize = result.Parameters.ToArray().Single(p => p.Name == "pageSize");
         Assert.True(pageSize.IsPageMagicArg);
@@ -326,7 +325,7 @@ public class ParameterBinderTests
     {
         var (m, c) = Compile("public void M(int pageIndex, int page_size, int page_index) {}");
 
-        var result = ParameterBinder.Bind(m, "SELECT id FROM users", c, default, namingKind: NamingConventionKind.SnakeCase, isPageReturnShape: true);
+        var result = ParameterBinder.Bind(m, "SELECT id FROM users", c, default, isPageReturnShape: true);
 
         Assert.True(result.Parameters.ToArray().Single(p => p.Name == "pageIndex").IsPageMagicArg);
         Assert.True(result.Parameters.ToArray().Single(p => p.Name == "page_size").IsPageMagicArg);
@@ -350,7 +349,7 @@ public class ParameterBinderTests
         // 型違い (long) は magic 扱いしない
         var (m, c) = Compile("public void M(long pageSize) {}");
 
-        var result = ParameterBinder.Bind(m, "SELECT id FROM users", c, default, namingKind: NamingConventionKind.SnakeCase, isPageReturnShape: true);
+        var result = ParameterBinder.Bind(m, "SELECT id FROM users", c, default, isPageReturnShape: true);
 
         Assert.False(result.Parameters[0].IsPageMagicArg);
     }
@@ -361,7 +360,7 @@ public class ParameterBinderTests
         var (m, c) = Compile("public void M(int pageSize, int pageIndex) {}");
         var sql = "SELECT id FROM users";
 
-        var result = ParameterBinder.Bind(m, sql, c, default, namingKind: NamingConventionKind.SnakeCase, isPageReturnShape: true);
+        var result = ParameterBinder.Bind(m, sql, c, default, isPageReturnShape: true);
 
         Assert.DoesNotContain(result.Diagnostics.ToArray(), d => d.Descriptor.Id == "NULL005");
     }

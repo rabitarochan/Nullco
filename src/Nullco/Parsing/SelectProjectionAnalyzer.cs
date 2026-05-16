@@ -76,10 +76,9 @@ internal static class SelectProjectionAnalyzer
 
     private static bool IsSelectListTerminator(SqlToken t)
     {
-        // FROM は SqlTokenizer の Keyword 一覧に無いため Identifier として現れる。
-        // 大文字小文字を問わず "FROM" 文字列で判定する。
-        if (t.Kind != SqlTokenKind.Identifier && t.Kind != SqlTokenKind.Keyword) return false;
-        return string.Equals(t.Text, "FROM", System.StringComparison.OrdinalIgnoreCase);
+        // FROM is registered in SqlTokenizer's keyword set, so a Kind == Keyword + text match suffices.
+        return t.Kind == SqlTokenKind.Keyword
+            && string.Equals(t.Text, "FROM", System.StringComparison.OrdinalIgnoreCase);
     }
 
     public static string ExpandSelectStar(string sql, EntityShapeModel entity)

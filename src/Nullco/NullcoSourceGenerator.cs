@@ -100,7 +100,7 @@ public class NullcoSourceGenerator : IIncrementalGenerator
 
         var connections = context.SyntaxProvider
             .CreateSyntaxProvider(
-                predicate: static (node, _) => IsCandidateRepositoryType(node),
+                predicate: static (node, _) => RepositoryCandidate.IsCandidateForGenerator(node),
                 transform: static (ctx, ct) => ResolveRepositoryConnection(ctx, ct))
             .Where(static c => c is not null)
             .Select(static (c, _) => c!.Value);
@@ -291,34 +291,6 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             configureAwait = parsed;
         }
         return new NullcoBuildOptions(defaultDialect, namingConvention, configureAwait);
-    }
-
-    private static bool IsCandidateRepositoryType(SyntaxNode node)
-    {
-        // 候補にする TypeDeclaration:
-        // 1) 属性付き method を子に含む (= [NullcoQuery] / [NullcoQueryFile] 経由のメソッド) … partial 制約なし (NULL002 発火用)
-        // 2) 属性なしの partial method を子に含む (= Query Derivation 候補メソッド) … partial 必須
-        if (node is not TypeDeclarationSyntax decl)
-        {
-            return false;
-        }
-        if (decl is not (ClassDeclarationSyntax or StructDeclarationSyntax or RecordDeclarationSyntax))
-        {
-            return false;
-        }
-        foreach (var member in decl.Members)
-        {
-            if (member is not MethodDeclarationSyntax method) continue;
-            if (method.AttributeLists.Count > 0)
-            {
-                return true;
-            }
-            if (method.Modifiers.Any(t => t.IsKind(SyntaxKind.PartialKeyword)))
-            {
-                return true;
-            }
-        }
-        return false;
     }
 
     private static RepositoryConnection? ResolveRepositoryConnection(GeneratorSyntaxContext context, System.Threading.CancellationToken cancellationToken)

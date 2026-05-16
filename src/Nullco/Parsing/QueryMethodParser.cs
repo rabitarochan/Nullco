@@ -2,7 +2,6 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Nullco.Models;
-using Nullco.Naming;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -14,13 +13,16 @@ internal static class QueryMethodParser
 {
     internal const string NullcoDialectAttributeMetadataName = "Nullco.NullcoDialectAttribute";
 
-    public static RawQueryMethod? Parse(GeneratorAttributeSyntaxContext context, CancellationToken cancellationToken, NamingConventionKind namingKind = NamingConventionKind.SnakeCase)
-        => Parse(context, cancellationToken, fromQueryFileAttribute: false, namingKind);
+    // Parsing always runs with the default SnakeCase convention. The actual MSBuild-driven
+    // convention is applied later by NamingConventionRewriter (Generator pipeline). Keeping the
+    // signature free of namingKind makes the dead path explicit.
+    public static RawQueryMethod? Parse(GeneratorAttributeSyntaxContext context, CancellationToken cancellationToken)
+        => Parse(context, cancellationToken, fromQueryFileAttribute: false);
 
-    public static RawQueryMethod? ParseQueryFile(GeneratorAttributeSyntaxContext context, CancellationToken cancellationToken, NamingConventionKind namingKind = NamingConventionKind.SnakeCase)
-        => Parse(context, cancellationToken, fromQueryFileAttribute: true, namingKind);
+    public static RawQueryMethod? ParseQueryFile(GeneratorAttributeSyntaxContext context, CancellationToken cancellationToken)
+        => Parse(context, cancellationToken, fromQueryFileAttribute: true);
 
-    private static RawQueryMethod? Parse(GeneratorAttributeSyntaxContext context, CancellationToken cancellationToken, bool fromQueryFileAttribute, NamingConventionKind namingKind)
+    private static RawQueryMethod? Parse(GeneratorAttributeSyntaxContext context, CancellationToken cancellationToken, bool fromQueryFileAttribute)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -106,7 +108,7 @@ internal static class QueryMethodParser
                 new EquatableArray<string>(new[] { method.ReturnType.ToDisplayString() })));
         }
 
-        var bind = ParameterBinder.Bind(method, sql, compilation, cancellationToken, namingKind, isPageReturnShape: returnShape.Kind == ReturnShapeKind.PageOfEntity);
+        var bind = ParameterBinder.Bind(method, sql, compilation, cancellationToken, isPageReturnShape: returnShape.Kind == ReturnShapeKind.PageOfEntity);
 
         EntityShapeModel? entity = null;
         if (returnShape.Kind == ReturnShapeKind.SingleEntity
@@ -117,7 +119,7 @@ internal static class QueryMethodParser
             var entityType = UnwrapEntityType(method.ReturnType, returnShape, compilation);
             if (entityType is not null)
             {
-                entity = EntityShapeAnalyzer.Analyze(entityType, compilation, namingKind);
+                entity = EntityShapeAnalyzer.Analyze(entityType, compilation);
             }
         }
 

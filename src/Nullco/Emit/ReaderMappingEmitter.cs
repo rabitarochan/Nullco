@@ -121,7 +121,7 @@ internal static class ReaderMappingEmitter
         if (dialect is not null)
         {
             var mapping = dialect.ResolveTypeMapping(col.MemberTypeFullName, col.IsEnum);
-            // DefaultDialect (DbType="") は v2.4 まで本実装が無いため、 既存の ReaderMethodMap にフォールバック
+            // DefaultDialect (DbType="") is unimplemented through v2.4; fall back to the existing ReaderMethodMap.
             if (!string.IsNullOrEmpty(mapping.DbType))
             {
                 var typed = TryBuildStorageKindExpression(col, oVar, reader, mapping.StorageKind);
@@ -131,7 +131,7 @@ internal static class ReaderMappingEmitter
                 }
             }
         }
-        // フォールバック: 既存マップで Get* メソッドを選択
+        // Fallback: pick a Get* method from the legacy ReaderMethodMap.
         return reader + "." + GetReaderMethod(col.MemberTypeFullName) + "(" + oVar + ")";
     }
 
@@ -140,7 +140,7 @@ internal static class ReaderMappingEmitter
         switch (kind)
         {
             case TypeStorageKind.Native:
-                // Native は既存の Get* マップを使う
+                // Native types are handled by the existing Get* map.
                 return null;
             case TypeStorageKind.IntegerStored:
                 if (col.IsEnum)
@@ -217,8 +217,8 @@ internal static class ReaderMappingEmitter
         {
             return method;
         }
-        // フォールバック: 不明型は GetValue + キャストを呼び出し側で扱う想定だが、
-        // v1 はプリミティブ + string 限定。汎用 GetValue + cast を返す。
+        // Fallback: unknown types would normally require a GetValue + cast at the call site,
+        // but v1 only supports primitives + string. Return the generic GetValue.
         return "GetValue";
     }
 }

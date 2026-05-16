@@ -18,43 +18,12 @@ namespace Nullco.Parsing;
 internal static class QueryDerivationParser
 {
     /// <summary>
-    /// Repository class 候補の判定 (TypeDeclarationSyntax 単位)。
-    /// 「partial class かつ、 (任意の属性なし partial method を持つ class) または (任意の Nullco 属性付き method を持つ class)」
-    /// を候補とする。
+    /// Repository class candidate predicate (TypeDeclarationSyntax level).
+    /// Delegates to <see cref="RepositoryCandidate.IsCandidateForDerivation"/>
+    /// (partial class/record containing at least one partial method with no attributes).
     /// </summary>
     public static bool IsCandidateContainer(SyntaxNode node)
-    {
-        if (node is not TypeDeclarationSyntax decl)
-        {
-            return false;
-        }
-        if (decl is not (ClassDeclarationSyntax or RecordDeclarationSyntax))
-        {
-            return false;
-        }
-        foreach (var member in decl.Members)
-        {
-            if (member is MethodDeclarationSyntax method
-                && method.Modifiers.Any(t => t.IsKind(SyntaxKind.PartialKeyword))
-                && !HasAnyAttribute(method))
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static bool HasAnyAttribute(MethodDeclarationSyntax method)
-    {
-        for (var i = 0; i < method.AttributeLists.Count; i++)
-        {
-            if (method.AttributeLists[i].Attributes.Count > 0)
-            {
-                return true;
-            }
-        }
-        return false;
-    }
+        => RepositoryCandidate.IsCandidateForDerivation(node);
 
     /// <summary>
     /// 候補 class からメソッド名派生で組み立てた <see cref="RawQueryMethod"/> 列を返す。
@@ -82,7 +51,7 @@ internal static class QueryDerivationParser
         {
             if (decl.Members[i] is not MethodDeclarationSyntax methodNode) continue;
             if (!methodNode.Modifiers.Any(t => t.IsKind(SyntaxKind.PartialKeyword))) continue;
-            if (HasAnyAttribute(methodNode)) continue;
+            if (RepositoryCandidate.HasAnyAttribute(methodNode)) continue;
 
             if (context.SemanticModel.GetDeclaredSymbol(methodNode, cancellationToken) is not IMethodSymbol method) continue;
             var raw = TryBuildFromMethod(method, methodNode, containingType, compilation, ns, dialectName, namingKind, cancellationToken);
@@ -200,7 +169,7 @@ internal static class QueryDerivationParser
                 new EquatableArray<string>(new[] { containingType.ToDisplayString() })));
         }
 
-        var bind = ParameterBinder.Bind(method, sql, compilation, cancellationToken, namingKind, isPageReturnShape: returnShape.Kind == ReturnShapeKind.PageOfEntity);
+        var bind = ParameterBinder.Bind(method, sql, compilation, cancellationToken, isPageReturnShape: returnShape.Kind == ReturnShapeKind.PageOfEntity);
 
         var queryMethod = new QueryMethodModel(
             MethodName: method.Name,

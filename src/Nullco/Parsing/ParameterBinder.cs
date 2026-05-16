@@ -23,7 +23,10 @@ internal static class ParameterBinder
         string? TransactionParamName,
         EquatableArray<DiagnosticInfo> Diagnostics);
 
-    public static BindResult Bind(IMethodSymbol method, string sql, Compilation compilation, CancellationToken cancellationToken, NamingConventionKind namingKind = NamingConventionKind.SnakeCase, bool isPageReturnShape = false)
+    // ParameterBinder always runs with the default SnakeCase convention; the actual MSBuild-driven
+    // convention is reapplied later by NamingConventionRewriter on the produced RawQueryMethod.
+    // Keeping namingKind out of the signature makes that contract explicit.
+    public static BindResult Bind(IMethodSymbol method, string sql, Compilation compilation, CancellationToken cancellationToken, bool isPageReturnShape = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -78,7 +81,7 @@ internal static class ParameterBinder
             var isNullable = IsNullableParameter(p.Type);
             var typeFullName = FormatType(p.Type);
             var expandedProps = (!isStructural && kind == ParameterKind.Poco)
-                ? BuildPocoExpansion(p, placeholders, namingKind)
+                ? BuildPocoExpansion(p, placeholders)
                 : EquatableArray<PocoPropertyBinding>.Empty;
             var isEnum = !isStructural && kind == ParameterKind.Scalar && IsEnumType(p.Type);
             var isPageMagic = isPageReturnShape
@@ -388,7 +391,7 @@ internal static class ParameterBinder
         return true;
     }
 
-    private static EquatableArray<PocoPropertyBinding> BuildPocoExpansion(IParameterSymbol parameter, HashSet<string> placeholders, NamingConventionKind namingKind)
+    private static EquatableArray<PocoPropertyBinding> BuildPocoExpansion(IParameterSymbol parameter, HashSet<string> placeholders)
     {
         if (parameter.Type is not INamedTypeSymbol named)
         {
@@ -415,8 +418,9 @@ internal static class ParameterBinder
                 continue;
             }
 
-            // SqlName は naming convention に従う
-            var sqlName = NamingConvention.Convert(namingKind, prop.Name);
+            // SqlName follows the default SnakeCase convention; NamingConventionRewriter reapplies the
+            // MSBuild-driven convention on the produced RawQueryMethod later.
+            var sqlName = NamingConvention.Convert(NamingConventionKind.SnakeCase, prop.Name);
 
             // SQL placeholders と一致するもののみ採用 (ただし v1 では空でも一致を信用しない:
             // E-9 で NULL004 を出すため、ここでは「placeholders に含まれている」もののみ採用する
