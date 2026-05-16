@@ -13,7 +13,8 @@ internal readonly record struct ParameterModel(
     ParameterKind Kind,
     bool IsNullable,
     EquatableArray<PocoPropertyBinding> ExpandedProperties,
-    bool IsEnum = false)
+    bool IsEnum = false,
+    bool IsStructuralFragment = false)
 {
     public ParameterModel(string Name, string TypeFullName, ParameterKind Kind, bool IsNullable)
         : this(Name, TypeFullName, Kind, IsNullable, EquatableArray<PocoPropertyBinding>.Empty)

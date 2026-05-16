@@ -449,4 +449,180 @@ public class MethodEmitterTests
         Assert.Contains("pUser_Email.Value = (object?)user.Email ?? global::System.DBNull.Value;", output);
         Assert.Contains("return cmd.ExecuteNonQuery();", output);
     }
+
+    // ---------- Structural placeholder ({@xxx}) ----------
+
+    private static QueryMethodModel SingleStructuralMethod() =>
+        new(
+            MethodName: "AllOrdered",
+            Sql: "SELECT id, name, email FROM users ORDER BY {@orderBy}",
+            ReturnShape: new ReturnShape(ReturnShapeKind.Collection, "Sample.User", IsAsync: false, IsNullable: false, IsCollection: true),
+            Entity: UserEntity(),
+            Parameters: new EquatableArray<ParameterModel>(new[]
+            {
+                new ParameterModel(
+                    "orderBy", "string", ParameterKind.Scalar, IsNullable: false,
+                    ExpandedProperties: EquatableArray<PocoPropertyBinding>.Empty,
+                    IsEnum: false,
+                    IsStructuralFragment: true),
+            }),
+            SignatureParameters: new EquatableArray<MethodSignatureParameter>(new[]
+            {
+                DataSig("orderBy", "string"),
+            }),
+            CancellationTokenParamName: null,
+            TransactionParamName: null,
+            DialectTypeName: null,
+            Location: default);
+
+    [Fact]
+    public void Method_with_structural_placeholder_concatenates_argument_into_SQL()
+    {
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, SingleStructuralMethod(), DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        // SQL は動的構築されるため StringBuilder を使う
+        Assert.Contains("new global::System.Text.StringBuilder", output);
+        // 前段の prefix (静的)
+        Assert.Contains("\"SELECT id, name, email FROM users ORDER BY \"", output);
+        // structural fragment 部分は引数値が連結される (識別子そのもの)
+        Assert.Contains("__sb.Append(orderBy);", output);
+        // 構築結果が CommandText に
+        Assert.Contains("cmd.CommandText = __sb.ToString();", output);
+        // 構造フラグメント引数は DbParameter として作られない
+        Assert.DoesNotContain("pOrderBy.ParameterName", output);
+        // {@orderBy} がリテラルに残らない
+        Assert.DoesNotContain("{@orderBy}", output);
+    }
+
+    private static QueryMethodModel StructuralWithScalarMethod() =>
+        new(
+            MethodName: "FindOrdered",
+            Sql: "SELECT id, name, email FROM users WHERE id = @id ORDER BY {@orderBy}",
+            ReturnShape: new ReturnShape(ReturnShapeKind.Collection, "Sample.User", IsAsync: false, IsNullable: false, IsCollection: true),
+            Entity: UserEntity(),
+            Parameters: new EquatableArray<ParameterModel>(new[]
+            {
+                new ParameterModel("id", "int", ParameterKind.Scalar, IsNullable: false),
+                new ParameterModel(
+                    "orderBy", "string", ParameterKind.Scalar, IsNullable: false,
+                    ExpandedProperties: EquatableArray<PocoPropertyBinding>.Empty,
+                    IsEnum: false,
+                    IsStructuralFragment: true),
+            }),
+            SignatureParameters: new EquatableArray<MethodSignatureParameter>(new[]
+            {
+                DataSig("id", "int"),
+                DataSig("orderBy", "string"),
+            }),
+            CancellationTokenParamName: null,
+            TransactionParamName: null,
+            DialectTypeName: null,
+            Location: default);
+
+    [Fact]
+    public void Method_combines_structural_placeholder_with_regular_parameter()
+    {
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, StructuralWithScalarMethod(), DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        // 通常 @id は DbParameter としてバインドされる
+        Assert.Contains("pId.ParameterName = \"@id\";", output);
+        Assert.Contains("pId.Value = id;", output);
+        // {@orderBy} は識別子断片として連結される
+        Assert.Contains("__sb.Append(orderBy);", output);
+        // orderBy は DbParameter にならない
+        Assert.DoesNotContain("pOrderBy.ParameterName", output);
+        // SQL の "ORDER BY " までは静的 prefix
+        Assert.Contains("ORDER BY \"", output);
+    }
+
+    private static QueryMethodModel TwoStructuralMethod() =>
+        new(
+            MethodName: "OrderedTop",
+            Sql: "SELECT id, name, email FROM users ORDER BY {@orderBy} LIMIT {@top}",
+            ReturnShape: new ReturnShape(ReturnShapeKind.Collection, "Sample.User", IsAsync: false, IsNullable: false, IsCollection: true),
+            Entity: UserEntity(),
+            Parameters: new EquatableArray<ParameterModel>(new[]
+            {
+                new ParameterModel("orderBy", "string", ParameterKind.Scalar, IsNullable: false,
+                    ExpandedProperties: EquatableArray<PocoPropertyBinding>.Empty, IsEnum: false, IsStructuralFragment: true),
+                new ParameterModel("top", "string", ParameterKind.Scalar, IsNullable: false,
+                    ExpandedProperties: EquatableArray<PocoPropertyBinding>.Empty, IsEnum: false, IsStructuralFragment: true),
+            }),
+            SignatureParameters: new EquatableArray<MethodSignatureParameter>(new[]
+            {
+                DataSig("orderBy", "string"),
+                DataSig("top", "string"),
+            }),
+            CancellationTokenParamName: null,
+            TransactionParamName: null,
+            DialectTypeName: null,
+            Location: default);
+
+    [Fact]
+    public void Method_with_multiple_structural_placeholders_emits_correct_concatenation()
+    {
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, TwoStructuralMethod(), DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        // 両方の引数が連結される
+        Assert.Contains("__sb.Append(orderBy);", output);
+        Assert.Contains("__sb.Append(top);", output);
+        // 順序: orderBy が先、 top が後
+        var pOrder = output.IndexOf("__sb.Append(orderBy);", System.StringComparison.Ordinal);
+        var pTop = output.IndexOf("__sb.Append(top);", System.StringComparison.Ordinal);
+        Assert.True(pOrder >= 0 && pTop >= 0);
+        Assert.True(pOrder < pTop);
+        // 中間の " LIMIT " も append される
+        Assert.Contains("\" LIMIT \"", output);
+        Assert.DoesNotContain("{@", output);
+    }
+
+    private static QueryMethodModel InClausePlusStructuralMethod() =>
+        new(
+            MethodName: "ByIdsOrdered",
+            Sql: "SELECT id, name, email FROM users WHERE id IN (@ids) ORDER BY {@orderBy}",
+            ReturnShape: new ReturnShape(ReturnShapeKind.Collection, "Sample.User", IsAsync: false, IsNullable: false, IsCollection: true),
+            Entity: UserEntity(),
+            Parameters: new EquatableArray<ParameterModel>(new[]
+            {
+                new ParameterModel("ids", "System.Collections.Generic.IEnumerable<int>", ParameterKind.InClauseCollection, IsNullable: false),
+                new ParameterModel("orderBy", "string", ParameterKind.Scalar, IsNullable: false,
+                    ExpandedProperties: EquatableArray<PocoPropertyBinding>.Empty, IsEnum: false, IsStructuralFragment: true),
+            }),
+            SignatureParameters: new EquatableArray<MethodSignatureParameter>(new[]
+            {
+                DataSig("ids", "System.Collections.Generic.IEnumerable<int>"),
+                DataSig("orderBy", "string"),
+            }),
+            CancellationTokenParamName: null,
+            TransactionParamName: null,
+            DialectTypeName: null,
+            Location: default);
+
+    [Fact]
+    public void Method_combines_structural_placeholder_with_IN_clause_expansion()
+    {
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, InClausePlusStructuralMethod(), DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        // IN 展開
+        Assert.Contains("var __ids = ids as global::System.Collections.Generic.IReadOnlyList<int>", output);
+        Assert.Contains("\"@ids_\"", output);
+        Assert.Contains("p.ParameterName = \"@ids_\" + i;", output);
+        // structural 連結
+        Assert.Contains("__sb.Append(orderBy);", output);
+        // 出力順: IN 展開 ループ → ORDER BY prefix → orderBy append
+        var pInLoop = output.IndexOf("\"@ids_\"", System.StringComparison.Ordinal);
+        var pStructAppend = output.IndexOf("__sb.Append(orderBy);", System.StringComparison.Ordinal);
+        Assert.True(pInLoop < pStructAppend);
+        // orderBy は DbParameter にならない
+        Assert.DoesNotContain("pOrderBy.ParameterName", output);
+        Assert.DoesNotContain("{@", output);
+    }
 }

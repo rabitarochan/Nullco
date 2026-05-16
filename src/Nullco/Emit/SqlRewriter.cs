@@ -10,9 +10,22 @@ internal readonly record struct InClauseExpansion(
     int Position,
     int OriginalLength);
 
+internal readonly record struct StructuralFragmentReplacement(
+    string ParamName,
+    int Position,
+    int OriginalLength);
+
 internal readonly record struct SqlRewriteResult(
     bool HasInClauseExpansion,
-    EquatableArray<InClauseExpansion> Expansions);
+    EquatableArray<InClauseExpansion> Expansions,
+    bool HasStructuralFragment,
+    EquatableArray<StructuralFragmentReplacement> StructuralFragments)
+{
+    public SqlRewriteResult(bool HasInClauseExpansion, EquatableArray<InClauseExpansion> Expansions)
+        : this(HasInClauseExpansion, Expansions, false, EquatableArray<StructuralFragmentReplacement>.Empty)
+    {
+    }
+}
 
 internal static class SqlRewriter
 {
@@ -20,38 +33,55 @@ internal static class SqlRewriter
     {
         if (string.IsNullOrEmpty(sql))
         {
-            return new SqlRewriteResult(false, EquatableArray<InClauseExpansion>.Empty);
+            return new SqlRewriteResult(false, EquatableArray<InClauseExpansion>.Empty, false, EquatableArray<StructuralFragmentReplacement>.Empty);
         }
 
         var collectionParams = new HashSet<string>(StringComparer.Ordinal);
+        var structuralParams = new HashSet<string>(StringComparer.Ordinal);
         foreach (var p in parameters)
         {
-            if (p.Kind == ParameterKind.InClauseCollection)
+            if (p.IsStructuralFragment)
+            {
+                structuralParams.Add(p.Name);
+            }
+            else if (p.Kind == ParameterKind.InClauseCollection)
             {
                 collectionParams.Add(p.Name);
             }
         }
 
-        if (collectionParams.Count == 0)
+        var inClauseList = new List<InClauseExpansion>();
+        if (collectionParams.Count > 0)
         {
-            return new SqlRewriteResult(false, EquatableArray<InClauseExpansion>.Empty);
-        }
-
-        var list = new List<InClauseExpansion>();
-        foreach (var m in SqlTokenizer.FindInClauseExpansions(sql))
-        {
-            if (!collectionParams.Contains(m.ParamName))
+            foreach (var m in SqlTokenizer.FindInClauseExpansions(sql))
             {
-                continue;
+                if (!collectionParams.Contains(m.ParamName))
+                {
+                    continue;
+                }
+                inClauseList.Add(new InClauseExpansion(m.ParamName, m.Position, m.Length));
             }
-            list.Add(new InClauseExpansion(m.ParamName, m.Position, m.Length));
         }
 
-        if (list.Count == 0)
+        var structuralList = new List<StructuralFragmentReplacement>();
+        if (structuralParams.Count > 0)
         {
-            return new SqlRewriteResult(false, EquatableArray<InClauseExpansion>.Empty);
+            foreach (var m in SqlTokenizer.FindStructuralPlaceholders(sql))
+            {
+                if (!structuralParams.Contains(m.Name))
+                {
+                    continue;
+                }
+                structuralList.Add(new StructuralFragmentReplacement(m.Name, m.Position, m.Length));
+            }
         }
 
-        return new SqlRewriteResult(true, new EquatableArray<InClauseExpansion>(list.ToArray()));
+        var hasIn = inClauseList.Count > 0;
+        var hasStruct = structuralList.Count > 0;
+        return new SqlRewriteResult(
+            hasIn,
+            hasIn ? new EquatableArray<InClauseExpansion>(inClauseList.ToArray()) : EquatableArray<InClauseExpansion>.Empty,
+            hasStruct,
+            hasStruct ? new EquatableArray<StructuralFragmentReplacement>(structuralList.ToArray()) : EquatableArray<StructuralFragmentReplacement>.Empty);
     }
 }

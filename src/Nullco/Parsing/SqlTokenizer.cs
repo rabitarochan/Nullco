@@ -20,6 +20,8 @@ internal readonly record struct SqlToken(SqlTokenKind Kind, int Position, int Le
 
 internal readonly record struct InClauseMatch(string ParamName, int Position, int Length);
 
+internal readonly record struct StructuralPlaceholderMatch(string Name, int Position, int Length);
+
 internal static class SqlTokenizer
 {
     public static IReadOnlyList<SqlToken> Tokenize(string sql)
@@ -206,6 +208,32 @@ internal static class SqlTokenizer
             var end = tokens[close].Position + tokens[close].Length;
             result.Add(new InClauseMatch(tokens[ph].Text.Substring(1), start, end - start));
             i = close;
+        }
+        return result;
+    }
+
+    public static IReadOnlyList<StructuralPlaceholderMatch> FindStructuralPlaceholders(string sql)
+    {
+        if (string.IsNullOrEmpty(sql))
+        {
+            return System.Array.Empty<StructuralPlaceholderMatch>();
+        }
+
+        var tokens = Tokenize(sql);
+        var result = new List<StructuralPlaceholderMatch>();
+        for (var i = 0; i + 2 < tokens.Count; i++)
+        {
+            var open = tokens[i];
+            if (open.Kind != SqlTokenKind.Other || open.Text != "{") continue;
+            var ph = tokens[i + 1];
+            if (ph.Kind != SqlTokenKind.Placeholder) continue;
+            var close = tokens[i + 2];
+            if (close.Kind != SqlTokenKind.Other || close.Text != "}") continue;
+
+            var start = open.Position;
+            var end = close.Position + close.Length;
+            result.Add(new StructuralPlaceholderMatch(ph.Text.Substring(1), start, end - start));
+            i += 2;
         }
         return result;
     }

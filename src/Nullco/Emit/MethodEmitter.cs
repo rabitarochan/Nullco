@@ -263,13 +263,14 @@ internal static class MethodEmitter
         }
     }
 
-    // ---------- Command 構築 (IN 句展開 + パラメータバインド + Transaction) ----------
+    // ---------- Command 構築 (IN 句展開 + 動的 SQL + パラメータバインド + Transaction) ----------
     private static void EmitCommandSetup(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, bool isAsync)
     {
         var usingPrefix = isAsync ? "await using" : "using";
         var rewrite = SqlRewriter.Analyze(method.Sql, method.Parameters);
+        var dynamic = rewrite.HasInClauseExpansion || rewrite.HasStructuralFragment;
 
-        if (rewrite.HasInClauseExpansion)
+        if (dynamic)
         {
             EmitDynamicSqlSetup(writer, method, rewrite, dialect);
             writer.Write(usingPrefix).Write(" var cmd = ").Write(connection).WriteLine(".CreateCommand();");
@@ -286,8 +287,8 @@ internal static class MethodEmitter
             writer.Write("if (").Write(txName).Write(" is not null) cmd.Transaction = ").Write(txName).WriteLine(";");
         }
 
-        // スカラーパラメータ
-        ParameterBindingEmitter.Emit(writer, method.Parameters, dialect, "cmd");
+        // スカラーパラメータ (structural fragment は除外)
+        ParameterBindingEmitter.Emit(writer, FilterBindableParameters(method.Parameters), dialect, "cmd");
 
         // IN 句展開のパラメータループ
         if (rewrite.HasInClauseExpansion)
@@ -296,9 +297,19 @@ internal static class MethodEmitter
         }
     }
 
+    private static System.Collections.Generic.IEnumerable<ParameterModel> FilterBindableParameters(EquatableArray<ParameterModel> parameters)
+    {
+        for (var i = 0; i < parameters.Length; i++)
+        {
+            var p = parameters[i];
+            if (p.IsStructuralFragment) continue;
+            yield return p;
+        }
+    }
+
     private static void EmitDynamicSqlSetup(IndentedWriter writer, QueryMethodModel method, SqlRewriteResult rewrite, IDialect dialect)
     {
-        // 各 expansion 対象パラメータについて IReadOnlyList<T> へのキャストを emit
+        // 各 IN 句 expansion 対象パラメータについて IReadOnlyList<T> へのキャストを emit
         foreach (var exp in rewrite.Expansions)
         {
             var p = FindParameter(method, exp.ParamName);
@@ -310,35 +321,65 @@ internal static class MethodEmitter
         }
 
         // StringBuilder 組み立て
-        // SQL を expansion 部分で分割して、各 expansion を動的に挿入
+        // SQL を 編集点 (IN 句 expansion + structural fragment) で分割し、それぞれを動的に挿入。
         writer.Write("var __sb = new global::System.Text.StringBuilder();");
         writer.WriteLine();
 
         var sql = method.Sql;
         var cursor = 0;
-        var sortedExpansions = SortExpansionsByPosition(rewrite.Expansions);
-        foreach (var exp in sortedExpansions)
+        var edits = BuildSortedEdits(rewrite);
+        foreach (var edit in edits)
         {
-            // expansion 直前までの prefix
-            // sortedExpansions の Position は IN ( @x ) の "IN" 開始位置だが、 SQL 出力を完全再現するため
-            // expansion の全体 (Position .. Position+OriginalLength) を置換対象とし、
-            // 開いた "IN (" だけ書き出して動的部分を挿入、最後に ")" を閉じる。
-            var prefix = sql.Substring(cursor, exp.Position - cursor);
-            writer.Write("__sb.Append(").Write(EscapeStringLiteral(prefix + "IN (")).WriteLine(");");
-            writer.Write("for (int i = 0; i < __").Write(exp.ParamName).WriteLine(".Count; i++)");
-            using (writer.BeginBlock())
+            var prefix = sql.Substring(cursor, edit.Position - cursor);
+            if (edit.Kind == DynamicEditKind.InClause)
             {
-                writer.WriteLine("if (i > 0) __sb.Append(',');");
-                writer.Write("__sb.Append(\"").Write(dialect.ParameterPrefix).Write(exp.ParamName).WriteLine("_\").Append(i);");
+                // IN (param) → IN (@param_0, @param_1, ...)
+                writer.Write("__sb.Append(").Write(EscapeStringLiteral(prefix + "IN (")).WriteLine(");");
+                writer.Write("for (int i = 0; i < __").Write(edit.ParamName).WriteLine(".Count; i++)");
+                using (writer.BeginBlock())
+                {
+                    writer.WriteLine("if (i > 0) __sb.Append(',');");
+                    writer.Write("__sb.Append(\"").Write(dialect.ParameterPrefix).Write(edit.ParamName).WriteLine("_\").Append(i);");
+                }
+                writer.WriteLine("__sb.Append(')');");
             }
-            writer.WriteLine("__sb.Append(')');");
-            cursor = exp.Position + exp.OriginalLength;
+            else
+            {
+                // {@param} → 引数値そのものを連結 (identifier 断片)
+                if (prefix.Length > 0)
+                {
+                    writer.Write("__sb.Append(").Write(EscapeStringLiteral(prefix)).WriteLine(");");
+                }
+                writer.Write("__sb.Append(").Write(edit.ParamName).WriteLine(");");
+            }
+            cursor = edit.Position + edit.OriginalLength;
         }
         if (cursor < sql.Length)
         {
             var suffix = sql.Substring(cursor);
             writer.Write("__sb.Append(").Write(EscapeStringLiteral(suffix)).WriteLine(");");
         }
+    }
+
+    private enum DynamicEditKind { InClause, Structural }
+
+    private readonly record struct DynamicEdit(DynamicEditKind Kind, string ParamName, int Position, int OriginalLength);
+
+    private static DynamicEdit[] BuildSortedEdits(SqlRewriteResult rewrite)
+    {
+        var list = new System.Collections.Generic.List<DynamicEdit>(rewrite.Expansions.Length + rewrite.StructuralFragments.Length);
+        for (var i = 0; i < rewrite.Expansions.Length; i++)
+        {
+            var e = rewrite.Expansions[i];
+            list.Add(new DynamicEdit(DynamicEditKind.InClause, e.ParamName, e.Position, e.OriginalLength));
+        }
+        for (var i = 0; i < rewrite.StructuralFragments.Length; i++)
+        {
+            var s = rewrite.StructuralFragments[i];
+            list.Add(new DynamicEdit(DynamicEditKind.Structural, s.ParamName, s.Position, s.OriginalLength));
+        }
+        list.Sort(static (a, b) => a.Position.CompareTo(b.Position));
+        return list.ToArray();
     }
 
     private static void EmitInClauseParameterLoop(IndentedWriter writer, SqlRewriteResult rewrite, IDialect dialect)
@@ -354,15 +395,6 @@ internal static class MethodEmitter
                 writer.WriteLine("cmd.Parameters.Add(p);");
             }
         }
-    }
-
-    private static InClauseExpansion[] SortExpansionsByPosition(EquatableArray<InClauseExpansion> expansions)
-    {
-        var arr = new InClauseExpansion[expansions.Length];
-        for (var i = 0; i < expansions.Length; i++) arr[i] = expansions[i];
-        // Position 昇順
-        System.Array.Sort(arr, static (a, b) => a.Position.CompareTo(b.Position));
-        return arr;
     }
 
     private static ParameterModel? FindParameter(QueryMethodModel method, string name)

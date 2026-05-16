@@ -233,4 +233,94 @@ public class SqlTokenizerTests
 
         Assert.Empty(matches);
     }
+
+    // ---------- FindStructuralPlaceholders ----------
+
+    [Fact]
+    public void FindStructuralPlaceholders_returns_empty_for_input_without_braces()
+    {
+        var sql = "SELECT * FROM users WHERE id = @id";
+
+        var matches = SqlTokenizer.FindStructuralPlaceholders(sql);
+
+        Assert.Empty(matches);
+    }
+
+    [Fact]
+    public void FindStructuralPlaceholders_returns_single_match_for_braced_at_name()
+    {
+        var sql = "SELECT * FROM users ORDER BY {@orderBy}";
+
+        var matches = SqlTokenizer.FindStructuralPlaceholders(sql);
+
+        Assert.Single(matches);
+        Assert.Equal("orderBy", matches[0].Name);
+        Assert.Equal(sql.IndexOf("{@", System.StringComparison.Ordinal), matches[0].Position);
+        Assert.Equal("{@orderBy}".Length, matches[0].Length);
+    }
+
+    [Fact]
+    public void FindStructuralPlaceholders_returns_multiple_matches_in_order()
+    {
+        var sql = "SELECT * FROM users ORDER BY {@orderBy} LIMIT {@top}";
+
+        var matches = SqlTokenizer.FindStructuralPlaceholders(sql);
+
+        Assert.Equal(2, matches.Count);
+        Assert.Equal("orderBy", matches[0].Name);
+        Assert.Equal("top", matches[1].Name);
+        Assert.True(matches[0].Position < matches[1].Position);
+    }
+
+    [Fact]
+    public void FindStructuralPlaceholders_ignores_braces_in_string_literal()
+    {
+        var sql = "SELECT * FROM t WHERE label = '{@notMe}' ORDER BY {@orderBy}";
+
+        var matches = SqlTokenizer.FindStructuralPlaceholders(sql);
+
+        Assert.Single(matches);
+        Assert.Equal("orderBy", matches[0].Name);
+    }
+
+    [Fact]
+    public void FindStructuralPlaceholders_ignores_regular_at_placeholders()
+    {
+        var sql = "SELECT * FROM users WHERE id = @id";
+
+        var matches = SqlTokenizer.FindStructuralPlaceholders(sql);
+
+        Assert.Empty(matches);
+    }
+
+    [Fact]
+    public void FindStructuralPlaceholders_rejects_whitespace_inside_braces()
+    {
+        // v2.3 では空白入りは受け付けない (厳密に {@name} のみ)
+        var sql = "SELECT * FROM users ORDER BY { @orderBy }";
+
+        var matches = SqlTokenizer.FindStructuralPlaceholders(sql);
+
+        Assert.Empty(matches);
+    }
+
+    [Fact]
+    public void FindStructuralPlaceholders_does_not_match_unclosed_brace()
+    {
+        var sql = "SELECT * FROM users ORDER BY {@orderBy";
+
+        var matches = SqlTokenizer.FindStructuralPlaceholders(sql);
+
+        Assert.Empty(matches);
+    }
+
+    [Fact]
+    public void FindStructuralPlaceholders_does_not_match_brace_without_at()
+    {
+        var sql = "SELECT * FROM users ORDER BY {orderBy}";
+
+        var matches = SqlTokenizer.FindStructuralPlaceholders(sql);
+
+        Assert.Empty(matches);
+    }
 }

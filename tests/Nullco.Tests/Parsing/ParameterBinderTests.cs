@@ -262,4 +262,47 @@ public class ParameterBinderTests
         var sqlNames = result.Parameters[0].ExpandedProperties.ToArray().Select(b => b.SqlName).ToArray();
         Assert.DoesNotContain("email", sqlNames);
     }
+
+    // ---------- Structural fragment ({@xxx}) ----------
+
+    [Fact]
+    public void Structural_fragment_parameter_is_marked_IsStructuralFragment_true()
+    {
+        var (m, c) = Compile("public void M(int id, string orderBy) {}");
+        var sql = "SELECT * FROM users WHERE id = @id ORDER BY {@orderBy}";
+
+        var result = ParameterBinder.Bind(m, sql, c, default);
+
+        Assert.Equal(2, result.Parameters.Length);
+        var idParam = result.Parameters.ToArray().Single(p => p.Name == "id");
+        var orderByParam = result.Parameters.ToArray().Single(p => p.Name == "orderBy");
+        Assert.False(idParam.IsStructuralFragment);
+        Assert.True(orderByParam.IsStructuralFragment);
+    }
+
+    [Fact]
+    public void Structural_fragment_does_not_trigger_NULL005_unused_diagnostic()
+    {
+        // orderBy は通常 @placeholder では出現しないので、 IsStructuralFragment 扱いなら
+        // NULL005 (param unused) を出してはならない
+        var (m, c) = Compile("public void M(string orderBy) {}");
+        var sql = "SELECT * FROM users ORDER BY {@orderBy}";
+
+        var result = ParameterBinder.Bind(m, sql, c, default);
+
+        Assert.DoesNotContain(result.Diagnostics.ToArray(), d => d.Descriptor.Id == "NULL005");
+    }
+
+    [Fact]
+    public void Structural_fragment_does_not_trigger_NULL004_or_NULL005_when_only_structural()
+    {
+        // 1 つの structural placeholder + matching 引数のみのケース。
+        // NULL004 (placeholder unmatched) も NULL005 (param unused) も発生してはいけない。
+        var (m, c) = Compile("public void M(string orderBy) {}");
+        var sql = "SELECT * FROM users ORDER BY {@orderBy}";
+
+        var result = ParameterBinder.Bind(m, sql, c, default);
+
+        Assert.Empty(result.Diagnostics.ToArray());
+    }
 }

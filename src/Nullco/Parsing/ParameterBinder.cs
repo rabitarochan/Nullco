@@ -32,6 +32,7 @@ internal static class ParameterBinder
         var enumeratorCancellationSymbol = compilation.GetTypeByMetadataName(EnumeratorCancellationAttributeMetadataName);
 
         var placeholders = ExtractPlaceholders(sql);
+        var structuralPlaceholders = ExtractStructuralPlaceholders(sql);
 
         string? ctName = null;
         string? txName = null;
@@ -72,20 +73,22 @@ internal static class ParameterBinder
                 continue;
             }
 
+            var isStructural = structuralPlaceholders.Contains(p.Name);
             var kind = ClassifyDataParameter(p, placeholders);
             var isNullable = IsNullableParameter(p.Type);
             var typeFullName = FormatType(p.Type);
-            var expandedProps = kind == ParameterKind.Poco
+            var expandedProps = (!isStructural && kind == ParameterKind.Poco)
                 ? BuildPocoExpansion(p, placeholders, namingKind)
                 : EquatableArray<PocoPropertyBinding>.Empty;
-            var isEnum = kind == ParameterKind.Scalar && IsEnumType(p.Type);
+            var isEnum = !isStructural && kind == ParameterKind.Scalar && IsEnumType(p.Type);
             resultParams.Add(new ParameterModel(
                 Name: p.Name,
                 TypeFullName: typeFullName,
                 Kind: kind,
                 IsNullable: isNullable,
                 ExpandedProperties: expandedProps,
-                IsEnum: isEnum));
+                IsEnum: isEnum,
+                IsStructuralFragment: isStructural));
             signatureParams.Add(new MethodSignatureParameter(
                 Name: p.Name,
                 TypeFullName: typeFullName,
@@ -294,6 +297,20 @@ internal static class ParameterBinder
         foreach (var name in SqlTokenizer.ExtractPlaceholderNames(sql))
         {
             set.Add(name);
+        }
+        return set;
+    }
+
+    internal static HashSet<string> ExtractStructuralPlaceholders(string sql)
+    {
+        var set = new HashSet<string>(System.StringComparer.Ordinal);
+        if (string.IsNullOrEmpty(sql))
+        {
+            return set;
+        }
+        foreach (var m in SqlTokenizer.FindStructuralPlaceholders(sql))
+        {
+            set.Add(m.Name);
         }
         return set;
     }

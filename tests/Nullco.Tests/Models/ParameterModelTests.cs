@@ -47,4 +47,27 @@ public class ParameterModelTests
 
         Assert.False(b.IsEnum);
     }
+
+    [Fact]
+    public void ParameterModel_IsStructuralFragment_defaults_to_false()
+    {
+        var p = new ParameterModel("id", "int", ParameterKind.Scalar, IsNullable: false);
+
+        Assert.False(p.IsStructuralFragment);
+    }
+
+    [Fact]
+    public void ParameterModel_carries_IsStructuralFragment_flag_when_set()
+    {
+        var p = new ParameterModel(
+            Name: "orderBy",
+            TypeFullName: "string",
+            Kind: ParameterKind.Scalar,
+            IsNullable: false,
+            ExpandedProperties: EquatableArray<PocoPropertyBinding>.Empty,
+            IsEnum: false,
+            IsStructuralFragment: true);
+
+        Assert.True(p.IsStructuralFragment);
+    }
 }

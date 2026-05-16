@@ -74,4 +74,37 @@ public class SqlRewriterTests
 
         Assert.True(result.Expansions[0].Position > 0);
     }
+
+    // ---------- Structural fragment ({@xxx}) ----------
+
+    private static ParameterModel Structural(string name) =>
+        new(name, "string", ParameterKind.Scalar, IsNullable: false,
+            ExpandedProperties: EquatableArray<PocoPropertyBinding>.Empty,
+            IsEnum: false,
+            IsStructuralFragment: true);
+
+    [Fact]
+    public void No_structural_placeholder_returns_empty_structural_list()
+    {
+        var sql = "SELECT * FROM users WHERE id = @id";
+
+        var result = SqlRewriter.Analyze(sql, new[] { Scalar("id") });
+
+        Assert.False(result.HasStructuralFragment);
+        Assert.Equal(0, result.StructuralFragments.Length);
+    }
+
+    [Fact]
+    public void Structural_placeholder_with_matching_param_emits_one_fragment()
+    {
+        var sql = "SELECT * FROM users ORDER BY {@orderBy}";
+
+        var result = SqlRewriter.Analyze(sql, new[] { Structural("orderBy") });
+
+        Assert.True(result.HasStructuralFragment);
+        Assert.Equal(1, result.StructuralFragments.Length);
+        Assert.Equal("orderBy", result.StructuralFragments[0].ParamName);
+        Assert.Equal(sql.IndexOf("{@", System.StringComparison.Ordinal), result.StructuralFragments[0].Position);
+        Assert.Equal("{@orderBy}".Length, result.StructuralFragments[0].OriginalLength);
+    }
 }
