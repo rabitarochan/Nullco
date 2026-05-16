@@ -170,15 +170,29 @@ v2 を **「v1 を実用 ORM 水準に引き上げる minor 弾」** と位置�
 
 ### v2.4 — Transactions & Other Dialects
 
-- H-4 `BeginTransactionAsync` スコープ API
-- H-6 (本格) `SqlServerDialect` / `PostgreSqlDialect`
-- 必要に応じて H-5 (satellite NuGet 分離)
+当初計画 (実装着手時に CTO 判断で全件 v3 へ送り、 v2.4 は Low 指摘の cleanup に充当):
+
+- ~~H-4 `BeginTransactionAsync` スコープ API~~ → v3 (WebAPI で DI/引数渡しで代替するため不採用)
+- ~~H-6 (本格) `SqlServerDialect` / `PostgreSqlDialect`~~ → v3 (H-5 satellite と同時着地予定)
+- ~~H-5 satellite NuGet 分離~~ → v3
+
+v2.4 で実際に実施した **柔軽な仕上げ** (4 件、 Low 指摘 cleanup):
+
+- `namingKind` dead path 引数削除 (`QueryMethodParser.Parse` / `ParameterBinder.Bind`)
+- `SqlTokenizer` の keyword に `FROM` / `ORDER` / `BY` / `LIMIT` / `OFFSET` 追加 + `SelectProjectionAnalyzer.IsSelectListTerminator` を `Kind` 比較化
+- `ReaderMappingEmitter.cs` の日本語コメント 4 箇所を英訳 (ファイル内スタイル統一)
+- `RepositoryCandidate` 新設で `IsCandidateForGenerator` / `IsCandidateForDerivation` の重複統一
 
 ### v3 以降に持ち越し
 
-- H-1 残り (Stored Proc, Query Derivation)
-- H-3 残り (動的 WHERE)
-- H-7, H-8 (残り), H-10, H-11, H-12, H-13
+- H-1 残り (Stored Proc)
+- H-3 残り (動的 WHERE `{{if}}`)
+- H-4 (BeginTransactionAsync、 需要が出れば再評価)
+- H-5 satellite NuGet
+- H-6 本実装 (SqlServerDialect / PostgreSqlDialect)
+- H-7 `INullcoTypeHandler<T>`
+- H-9 [NullcoGenerateInterface] (v2.2 着手時に CTO 判断で不採用)
+- H-10, H-11, H-12, H-13, H-15, H-16
 
 ---
 
@@ -201,17 +215,105 @@ v1 で固めた設計原則は v2 でも維持する。
 
 ## E. 未確定事項 (v2 着手前に決める)
 
-- **NULL012 の扱い**: 現状の条件は矛盾。 deprecate するか、 新条件で再定義するか
-- **`NullcoNamingConvention` の Custom 拡張**: 文字列ベース DI か、 `MetadataReference` 探索か (H-5 の方針と連動)
-- **`Page<T>` の API 形**: tuple か、 独立 record か。 `OFFSET/FETCH` を SQL の中に書かせるか、 メソッドメタデータで指定させるか
-- **`[NullcoGenerateInterface]` の挙動**: ユーザー定義 interface があるとき (`: IUserRepository`) と、 無いときの両対応 (自動生成 vs 既存実装) の優先順位
-- **satellite NuGet**: `Nullco.Dialect.SqlServer` 等を分離する時期 (v2.4 か、 もっと早いか)
-- **Auto-SELECT の SQL 文法**: 省略形 (`FROM users WHERE ...`) を許すか、 `SELECT *` キーワードを Generator が拾って展開する形に統一するか。 ユーザーが手書きで `SELECT id, name FROM users` と明示した場合は **手書きを尊重** (展開しない) という規約は固めておく
-- **Query Derivation のメソッド名語彙**: v2 でサポートする動詞 (`Find`/`Get`/`Count`/`Exists`/`Delete`/`First`/`Top<N>` など)、 述語 (`By<Prop>And<Prop>`、 `Between`、 `Like`、 `In`、 `IsNull`、 `Not`)、 並び (`OrderBy<Prop>Asc/Desc`) の範囲を初版で明確化する。 Spring Data 全網羅は v3 以降でも可
-- **Auto-SELECT × Query Derivation × 手書き SQL の優先順位**: 同一メソッドで複数が成立しうる場合の解決順は「手書き `[NullcoQuery]` > Query Derivation (メソッド名) > 完全自動」。 ユーザーが `[NullcoQuery]` を付けた瞬間 Query Derivation はオフ、 と明示する
+実装着手時の CTO 判断結果を [x] で併記:
+
+- [x] **NULL012 の扱い**: **v2 では保留** (descriptor のみ温存、 emit ロジック未実装)。 v3 で deprecate or 再定義を `AnalyzerReleases.Unshipped.md` に明記して確定する
+- [x] **`NullcoNamingConvention` の Custom 拡張**: **v2 では `Custom:Namespace.Type` 不採用** (snake_case / preserve / camelCase / PascalCase / UPPER_SNAKE_CASE の 5 種に絞る)。 v3 で H-5 satellite と連動して再評価
+- [x] **`Page<T>` の API 形**: **独立 record** `Page<T>(IReadOnlyList<T> Items, int TotalCount, int? PageSize, int? PageIndex)` に確定。 OFFSET/FETCH は `Dialect.FormatLimit` 経由で自動付与
+- [x] **`[NullcoGenerateInterface]` の挙動**: **不採用** (v2.2 着手時にユーザー判断、 partial class + 手書き interface で十分)
+- [x] **satellite NuGet**: **v3 へ** (H-6 本実装と同時着地)
+- [x] **Auto-SELECT の SQL 文法**: **`SELECT *` を Generator が拾って展開** に確定 (省略形 `FROM users WHERE ...` は不採用)。 手書き列リスト (`SELECT id, name FROM users`) は尊重して展開しない
+- [x] **Query Derivation のメソッド名語彙**: **中位セット** に確定 → 動詞 `Find` / `Get` / `Count` / `Delete` + `Top<N>` / `First`、 述語 `By<Prop>(And/Or<Prop>)*` (等価のみ、 `Between` / `Like` / `In` / `IsNull` / `Not` は v3)、 並び `OrderBy<Prop>(Asc|Desc)?`
+- [x] **Auto-SELECT × Query Derivation × 手書き SQL の優先順位**: **手書き `[NullcoQuery]` > Query Derivation > 完全自動 (`SELECT *` 展開)** に確定。 `[NullcoQuery]` または `[NullcoQueryFile]` が付いた瞬間 Query Derivation はオフ
+
+加えて v2 着手中に発生した CTO 判断:
+
+- [x] **enum マッピング**: **int (INTEGER 保存) デフォルト**。 `INullcoTypeHandler<T>` 機構は v3 で
+- [x] **Guid / DateTimeOffset 保存型**: **string (Sqlite では TEXT、 Guid="D" / DateTimeOffset="O")**。 SqlServer/PostgreSql は v3 で Native (uniqueidentifier / datetimeoffset / uuid / timestamptz) に切替予定
+- [x] **`NullcoConfigureAwait` デフォルト**: **false (= `.ConfigureAwait(false)` を付与)** ← ライブラリ層定石
+- [x] **`{@name}` 構造的 placeholder**: 動的 ORDER BY / identifier 用に採用。 値は parameterize しない (ユーザー責任、 将来 NULL017 で whitelist 警告余地)
+- [x] **`[NullcoQueryFile]` ファイル未発見の挙動**: 既存 NULL009 (SQL must not be empty) で代用、 専用 NULL016 は v3 候補
 
 ---
 
 ## F. 推奨される最初の 1 PR (v2 着手時)
 
 ロードマップ消化を始める最初の commit としては、 **A-4 (dead enum 値削除) + A-1 (SQL トークナイザ最小版)** が小さく独立しており、 後段の作業の足場となるので適切。 TDD で実施する。
+
+---
+
+## G. v2 完了サマリ (2026-05 時点)
+
+### 達成
+- v2.0〜v2.4 計 14 サブ項目中 **11 実装、 3 を CTO 判断で v3 へ送り**
+- テスト **212 → 489 (+277)**、 dotnet build **0 warnings 維持**
+- 16 commits (この v2 セッション中)
+
+### v2 で導入した新規語彙 (設計書本文に未記載分)
+- `[NullcoQueryFile("path.sql")]` — AdditionalFiles 経由 SQL 読み込み
+- `{@name}` — 構造的 SQL 断片 (動的 ORDER BY / identifier)
+- `Page<T>(Items, TotalCount, PageSize?, PageIndex?)` — pagination 標準型
+- `pageSize` / `pageIndex` (case-insensitive、 snake/camel 両対応) — Page<T> マジック引数
+- Query Derivation 動詞: `Find` / `Get` / `Count` / `Delete` (+ `Top<N>` / `First` / `By<P>(And|Or<P>)*` / `OrderBy<P>(Asc|Desc)?`)
+- `NullcoConfigureAwait` MSBuild プロパティ
+- `NullcoTransactionScope` (v3 H-4 で採用予定、 v2 ではまだ配布せず)
+- `TypeMapping(DbType, TypeStorageKind)` — Dialect が宣言、 Reader/Param 両側で 4-storage (Native / TextStored / IntegerStored / BlobStored) 戦略
+
+### v2 で実装した Diagnostic
+- **NULL008 真実装** (SelectProjectionAnalyzer 経由) — Error
+- **NULL013 QueryDerivationFailed** 新規追加 — Warning (AnalyzerReleases.Shipped.md 記載済)
+
+### v3 持ち越し負債 (リスク評価付き)
+
+| 項目 | リスク | 対応案 |
+|---|---|---|
+| **enum underlying narrowing** (`(T)GetInt32` 固定) | Medium: long / byte / short underlying enum で overflow/narrow 例外 | H-7 (INullcoTypeHandler) と統合、 または TypeMapping に EnumUnderlying を持たせ Reader を出し分け |
+| **NULL013 と CS8795 の二重発生** | Low: warning + partial method 未実装 error が同時表示 | NULL013 を error 昇格、 または失敗時に diagnostic-only stub method を emit |
+| **NULL012 未再定義** | Low (docs): descriptor のみ存在、 emit 条件不在 | AnalyzerReleases.Unshipped.md に deprecate or 再定義の方針を記載 |
+| **SqlTokenizer 多重走査** | Low: ホットパス外、 性能影響限定的 | TokenizeOnce + 各 helper を IEnumerator 共有に再構成 |
+| **Page<T> × subquery wrap の ORDER BY 抜き出し** | Medium-Low: 大規模クエリで COUNT 内に余分な ORDER BY を含む | SqlTokenizer に「末尾 ORDER BY 検出」を加えて抜き出し |
+| **TypeMapping.DbType を enum 化** | Low: 現状 string DbType 名、 型安全性低い | v3 で SqlServer/PostgreSql 本実装と一体で判断 |
+| **`FormatLimit` の dialect 拡張** | Low: SqlServer の `OFFSET ... ROWS FETCH NEXT ... ROWS ONLY` 等 | v3 H-6 実装時に `FormatLimitClause(limitExpr, offsetExpr)` 追加 |
+| **`SplitPredicates` LongestMatchFirst** | Low: derivation の predicate 拡張時にトークン境界事故の可能性 | 述語拡張時に Trie 化 |
+| **char 空文字時の `IndexOutOfRangeException`** | Low: edge case | TypeMapping の char に nullable-or-default 戦略 |
+
+### v3 推奨スコープ (CTO 提案、 別ドキュメント `nullco-v3.md` で起こす予定)
+
+**v3.0 Must (前提インフラ)**
+- H-13 netstandard2.0 / net48 polyfill — `IAsyncEnumerable` polyfill、 .NET Framework 案件への到達
+- H-12 `Nullco.Abstractions` 分離 — `Page<T>` を消費者プロジェクトに公開する軽量 abstractions
+- H-7 `INullcoTypeHandler<T>` — enum narrowing と TextStored 拡張 (CSV / JSON 列) を一手にカバー
+
+**v3.1 Database Reach**
+- H-6 本実装 (SqlServerDialect / PostgreSqlDialect)
+- H-5 satellite NuGet (`Nullco.Dialect.SqlServer` / `.PostgreSql`)
+
+**v3.2 Query DSL Completion**
+- H-3 残 (動的 WHERE `{{if}}`)
+- H-1 残 (Stored Procedure)
+- Query Derivation 拡張 (Between/Like/In/IsNull/Exists/Update + multi-key OrderBy + Page<T> × Derivation)
+
+**v3.3 Operations**
+- H-11 OpenTelemetry / `ILogger`
+- H-10 名前付き接続 / `Func<DbConnection>`
+- H-15 Testcontainers / BenchmarkDotNet
+- H-16 DocFX / `dotnet new` template / Roslyn CodeFix
+
+**v3.4 Polish**
+- H-4 `BeginTransactionAsync` (DI で代替可能と判断済だが、 ユーザー要望が出れば AsyncLocal 設計を再評価)
+
+### v1 → v2 の質的変化サマリ
+
+| 観点 | v1 | v2 |
+|---|---|---|
+| 型対応 | プリミティブ + string のみ | enum / Guid / DateOnly / TimeOnly / DateTimeOffset / decimal / char / byte[] (4-storage 戦略) |
+| SQL 解析 | 各所で regex 散乱 | `SqlTokenizer` 集約、 keyword 統一 |
+| SELECT 句記述 | 全列を手で書く | `SELECT *` 自動展開 + メソッド名から SELECT 自動生成 |
+| WHERE 句記述 | 全条件を SQL で書く | `FindByEmailAndStatus` でメソッド名から自動生成 |
+| ページング | 手 SQL + 自前型 | `Page<T>` + COUNT/SELECT 自動分割 + 動的 ORDER BY |
+| 接続パイプライン | メソッド数だけ symbol lookup | TypeDecl 単位 1 回 |
+| 命名規約 | snake_case ハードコード | 5 種 + Rewriter |
+| Diagnostic | 12 件中 10 件発火 | 13 件中 12 件発火 (NULL008 真実装 + NULL013 追加) |
+| Async 制御 | 常に context flow | `NullcoConfigureAwait` で opt-in (default false 化) |
+
+「単純 CRUD は SQL ゼロで動かせる」を限定的に達成 (Find/Get/Count/Delete + 等価述語 + OrderBy + Top/First)。 Sqlite では「実用 ORM 水準」 に到達。 SqlServer/PostgreSql の本実装は v3 待ち。
