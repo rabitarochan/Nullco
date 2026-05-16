@@ -76,6 +76,35 @@ public class ReaderMappingEmitterTests
         Assert.Contains("Email = reader.IsDBNull(o2) ? null : reader.GetString(o2)", output);
     }
 
+    [Fact]
+    public void Collection_loop_emits_while_Read_and_Add_for_positional_record()
+    {
+        var writer = new IndentedWriter();
+        var entity = Entity("Sample.User", EntityConstructionMode.PositionalRecord,
+            Col("id", "Id", "int"),
+            Col("name", "Name", "string"));
+
+        ReaderMappingEmitter.EmitCollectionLoop(writer, entity, readerVar: "reader", resultListVar: "__result", isAsync: false, ctVar: null);
+
+        var output = writer.ToString();
+        Assert.Contains("while (reader.Read())", output);
+        Assert.Contains("__result.Add(new global::Sample.User(reader.GetInt32(o0), reader.GetString(o1)))", output);
+    }
+
+    [Fact]
+    public void Async_collection_loop_uses_ReadAsync_with_token()
+    {
+        var writer = new IndentedWriter();
+        var entity = Entity("Sample.User", EntityConstructionMode.PositionalRecord,
+            Col("id", "Id", "int"));
+
+        ReaderMappingEmitter.EmitCollectionLoop(writer, entity, "reader", "__result", isAsync: true, ctVar: "ct");
+
+        var output = writer.ToString();
+        Assert.Contains("while (await reader.ReadAsync(ct).ConfigureAwait(false))", output);
+        Assert.Contains("__result.Add(new global::Sample.User(reader.GetInt32(o0)))", output);
+    }
+
     [Theory]
     [InlineData("int", "GetInt32")]
     [InlineData("long", "GetInt64")]

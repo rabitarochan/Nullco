@@ -40,6 +40,10 @@ public class ModelEqualitySmokeTests
             {
                 new ParameterModel("id", "int", ParameterKind.Scalar, IsNullable: false),
             }),
+            SignatureParameters: new EquatableArray<MethodSignatureParameter>(new[]
+            {
+                new MethodSignatureParameter("id", "int", IsNullable: false, MethodSignatureParameterRole.Data, HasEnumeratorCancellation: false, DefaultValueLiteral: null),
+            }),
             CancellationTokenParamName: null,
             TransactionParamName: null,
             DialectTypeName: null,

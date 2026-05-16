@@ -55,11 +55,14 @@ public class NullcoSourceGenerator : IIncrementalGenerator
                 return;
             }
 
-            // v1 で生成可能なメソッド (SingleEntity) が一つもなければ生成しない
+            // v1 で生成可能なメソッド (SingleEntity / Collection / AsyncEnumerable) が無ければ生成しない
             var hasGeneratable = false;
             foreach (var m in repo.Methods)
             {
-                if (m.ReturnShape.Kind == ReturnShapeKind.SingleEntity && m.Entity is not null)
+                if (m.Entity is null) continue;
+                if (m.ReturnShape.Kind is ReturnShapeKind.SingleEntity
+                    or ReturnShapeKind.Collection
+                    or ReturnShapeKind.AsyncEnumerable)
                 {
                     hasGeneratable = true;
                     break;
@@ -106,9 +109,14 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             var list = groups[key];
             var first = list[0];
             var methods = new QueryMethodModel[list.Count];
+            var extraDiags = new List<DiagnosticInfo>();
             for (var i = 0; i < list.Count; i++)
             {
                 methods[i] = list[i].Method;
+                for (var j = 0; j < list[i].BindDiagnostics.Length; j++)
+                {
+                    extraDiags.Add(list[i].BindDiagnostics[j]);
+                }
             }
 
             yield return RepositoryParser.Build(
@@ -116,7 +124,8 @@ public class NullcoSourceGenerator : IIncrementalGenerator
                 containingClassName: first.ContainingClassName,
                 containingAccessibility: first.ContainingAccessibility,
                 connection: first.Connection,
-                methods: new EquatableArray<QueryMethodModel>(methods));
+                methods: new EquatableArray<QueryMethodModel>(methods),
+                extraDiagnostics: extraDiags.Count == 0 ? EquatableArray<DiagnosticInfo>.Empty : new EquatableArray<DiagnosticInfo>(extraDiags.ToArray()));
         }
     }
 }

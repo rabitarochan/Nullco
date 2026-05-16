@@ -12,6 +12,7 @@ public class RepositoryParserTests
             ReturnShape: default,
             Entity: null,
             Parameters: EquatableArray<ParameterModel>.Empty,
+            SignatureParameters: EquatableArray<MethodSignatureParameter>.Empty,
             CancellationTokenParamName: null,
             TransactionParamName: null,
             DialectTypeName: null,

@@ -1,0 +1,311 @@
+using Microsoft.CodeAnalysis;
+using Nullco.Models;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading;
+
+namespace Nullco.Parsing;
+
+internal static class ParameterBinder
+{
+    internal const string CancellationTokenMetadataName = "System.Threading.CancellationToken";
+    internal const string DbTransactionMetadataName = "System.Data.Common.DbTransaction";
+    internal const string EnumeratorCancellationAttributeMetadataName = "System.Runtime.CompilerServices.EnumeratorCancellationAttribute";
+
+    private static readonly Regex PlaceholderRegex = new(@"@([A-Za-z_][A-Za-z0-9_]*)", RegexOptions.Compiled);
+
+    private static readonly SymbolDisplayFormat FullyQualifiedNoGlobal = SymbolDisplayFormat.FullyQualifiedFormat
+        .WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted);
+
+#pragma warning disable RS2008 // Enable analyzer release tracking
+    internal static readonly DiagnosticDescriptor Null007MultipleTransaction = new(
+        id: "NULL007",
+        title: "Multiple DbTransaction parameters",
+        messageFormat: "Method '{0}' declares multiple DbTransaction parameters; at most one is allowed",
+        category: "Nullco",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+#pragma warning restore RS2008
+
+    internal readonly record struct BindResult(
+        EquatableArray<ParameterModel> Parameters,
+        EquatableArray<MethodSignatureParameter> SignatureParameters,
+        string? CancellationTokenParamName,
+        string? TransactionParamName,
+        EquatableArray<DiagnosticInfo> Diagnostics);
+
+    public static BindResult Bind(IMethodSymbol method, string sql, Compilation compilation, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var ctSymbol = compilation.GetTypeByMetadataName(CancellationTokenMetadataName);
+        var txSymbol = compilation.GetTypeByMetadataName(DbTransactionMetadataName);
+        var enumeratorCancellationSymbol = compilation.GetTypeByMetadataName(EnumeratorCancellationAttributeMetadataName);
+
+        var placeholders = ExtractPlaceholders(sql);
+
+        string? ctName = null;
+        string? txName = null;
+        var txCount = 0;
+        var diagnostics = new List<DiagnosticInfo>();
+        var resultParams = new List<ParameterModel>(method.Parameters.Length);
+        var signatureParams = new List<MethodSignatureParameter>(method.Parameters.Length);
+
+        foreach (var p in method.Parameters)
+        {
+            var defaultValueLiteral = TryGetDefaultValueLiteral(p);
+
+            // CancellationToken
+            if (ctSymbol is not null && SymbolEqualityComparer.Default.Equals(p.Type, ctSymbol))
+            {
+                ctName ??= p.Name;
+                signatureParams.Add(new MethodSignatureParameter(
+                    Name: p.Name,
+                    TypeFullName: CancellationTokenMetadataName,
+                    IsNullable: false,
+                    Role: MethodSignatureParameterRole.CancellationToken,
+                    HasEnumeratorCancellation: HasEnumeratorCancellation(p, enumeratorCancellationSymbol),
+                    DefaultValueLiteral: defaultValueLiteral));
+                continue;
+            }
+            // DbTransaction (派生も許容)
+            if (txSymbol is not null && InheritsFromOrEquals(p.Type, txSymbol))
+            {
+                txCount++;
+                txName ??= p.Name;
+                signatureParams.Add(new MethodSignatureParameter(
+                    Name: p.Name,
+                    TypeFullName: DbTransactionMetadataName,
+                    IsNullable: true,
+                    Role: MethodSignatureParameterRole.Transaction,
+                    HasEnumeratorCancellation: false,
+                    DefaultValueLiteral: defaultValueLiteral));
+                continue;
+            }
+
+            var kind = ClassifyDataParameter(p, placeholders);
+            var isNullable = IsNullableParameter(p.Type);
+            var typeFullName = FormatType(p.Type);
+            resultParams.Add(new ParameterModel(
+                Name: p.Name,
+                TypeFullName: typeFullName,
+                Kind: kind,
+                IsNullable: isNullable));
+            signatureParams.Add(new MethodSignatureParameter(
+                Name: p.Name,
+                TypeFullName: typeFullName,
+                IsNullable: isNullable,
+                Role: MethodSignatureParameterRole.Data,
+                HasEnumeratorCancellation: false,
+                DefaultValueLiteral: defaultValueLiteral));
+        }
+
+        if (txCount > 1)
+        {
+            var location = method.Locations.FirstOrDefault();
+            var locationInfo = location is null ? (LocationInfo?)null : LocationInfo.CreateFrom(location);
+            diagnostics.Add(new DiagnosticInfo(
+                Null007MultipleTransaction,
+                locationInfo,
+                new EquatableArray<string>(new[] { method.Name })));
+        }
+
+        return new BindResult(
+            Parameters: new EquatableArray<ParameterModel>(resultParams.ToArray()),
+            SignatureParameters: new EquatableArray<MethodSignatureParameter>(signatureParams.ToArray()),
+            CancellationTokenParamName: ctName,
+            TransactionParamName: txName,
+            Diagnostics: diagnostics.Count == 0
+                ? EquatableArray<DiagnosticInfo>.Empty
+                : new EquatableArray<DiagnosticInfo>(diagnostics.ToArray()));
+    }
+
+    private static bool HasEnumeratorCancellation(IParameterSymbol parameter, INamedTypeSymbol? enumeratorCancellationSymbol)
+    {
+        if (enumeratorCancellationSymbol is null)
+        {
+            return false;
+        }
+        foreach (var attr in parameter.GetAttributes())
+        {
+            if (attr.AttributeClass is not null
+                && SymbolEqualityComparer.Default.Equals(attr.AttributeClass, enumeratorCancellationSymbol))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static string? TryGetDefaultValueLiteral(IParameterSymbol parameter)
+    {
+        if (!parameter.HasExplicitDefaultValue)
+        {
+            return null;
+        }
+        var v = parameter.ExplicitDefaultValue;
+        if (v is null)
+        {
+            // 参照型 = null、 値型 = default(T)
+            if (parameter.Type.IsReferenceType
+                || (parameter.Type is INamedTypeSymbol named && named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T))
+            {
+                return "null";
+            }
+            return "default";
+        }
+        return v switch
+        {
+            bool b => b ? "true" : "false",
+            string s => "\"" + EscapeForStringLiteral(s) + "\"",
+            char c => "'" + EscapeForCharLiteral(c) + "'",
+            _ => System.Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture) ?? "default",
+        };
+    }
+
+    private static string EscapeForStringLiteral(string s)
+    {
+        var sb = new System.Text.StringBuilder(s.Length);
+        foreach (var c in s)
+        {
+            switch (c)
+            {
+                case '\\': sb.Append("\\\\"); break;
+                case '"': sb.Append("\\\""); break;
+                case '\n': sb.Append("\\n"); break;
+                case '\r': sb.Append("\\r"); break;
+                case '\t': sb.Append("\\t"); break;
+                default: sb.Append(c); break;
+            }
+        }
+        return sb.ToString();
+    }
+
+    private static string EscapeForCharLiteral(char c)
+    {
+        return c switch
+        {
+            '\\' => "\\\\",
+            '\'' => "\\'",
+            '\n' => "\\n",
+            '\r' => "\\r",
+            '\t' => "\\t",
+            _ => c.ToString(),
+        };
+    }
+
+    internal static HashSet<string> ExtractPlaceholders(string sql)
+    {
+        var set = new HashSet<string>();
+        if (string.IsNullOrEmpty(sql))
+        {
+            return set;
+        }
+        foreach (Match m in PlaceholderRegex.Matches(sql))
+        {
+            set.Add(m.Groups[1].Value);
+        }
+        return set;
+    }
+
+    private static ParameterKind ClassifyDataParameter(IParameterSymbol parameter, HashSet<string> placeholders)
+    {
+        // string は IEnumerable<char> だが Scalar 扱い
+        if (parameter.Type.SpecialType == SpecialType.System_String)
+        {
+            return ParameterKind.Scalar;
+        }
+
+        if (IsIEnumerableLike(parameter.Type))
+        {
+            return ParameterKind.InClauseCollection;
+        }
+
+        // 名前一致がなくても Scalar として残しておく (E-9 で NULL004 を出す)
+        _ = placeholders;
+        return ParameterKind.Scalar;
+    }
+
+    private static bool IsIEnumerableLike(ITypeSymbol type)
+    {
+        if (type.SpecialType == SpecialType.System_String)
+        {
+            return false;
+        }
+        // 配列は IEnumerable<T> を実装する
+        if (type.TypeKind == TypeKind.Array)
+        {
+            return true;
+        }
+        // 自身が IEnumerable<T> なら true
+        if (type is INamedTypeSymbol named && named.IsGenericType
+            && named.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T)
+        {
+            return true;
+        }
+        // 実装インターフェースを走査
+        foreach (var iface in type.AllInterfaces)
+        {
+            if (iface.IsGenericType && iface.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool InheritsFromOrEquals(ITypeSymbol type, INamedTypeSymbol target)
+    {
+        for (ITypeSymbol? current = type; current is not null; current = current.BaseType)
+        {
+            if (SymbolEqualityComparer.Default.Equals(current, target))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool IsNullableParameter(ITypeSymbol type)
+    {
+        if (type is INamedTypeSymbol named && named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+        {
+            return true;
+        }
+        return type.NullableAnnotation == NullableAnnotation.Annotated && type.IsReferenceType;
+    }
+
+    private static string FormatType(ITypeSymbol type)
+    {
+        if (type is INamedTypeSymbol named && named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+        {
+            return named.TypeArguments[0].WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(FullyQualifiedNoGlobal);
+        }
+
+        var keyword = type.SpecialType switch
+        {
+            SpecialType.System_Boolean => "bool",
+            SpecialType.System_Byte => "byte",
+            SpecialType.System_SByte => "sbyte",
+            SpecialType.System_Char => "char",
+            SpecialType.System_Int16 => "short",
+            SpecialType.System_UInt16 => "ushort",
+            SpecialType.System_Int32 => "int",
+            SpecialType.System_UInt32 => "uint",
+            SpecialType.System_Int64 => "long",
+            SpecialType.System_UInt64 => "ulong",
+            SpecialType.System_Single => "float",
+            SpecialType.System_Double => "double",
+            SpecialType.System_Decimal => "decimal",
+            SpecialType.System_String => "string",
+            SpecialType.System_Object => "object",
+            _ => null,
+        };
+        if (keyword is not null)
+        {
+            return keyword;
+        }
+        return type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(FullyQualifiedNoGlobal);
+    }
+}

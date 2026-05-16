@@ -12,7 +12,7 @@ await using (var ddl = conn.CreateCommand())
 
 await using (var insert = conn.CreateCommand())
 {
-    insert.CommandText = "INSERT INTO users (id, name, email) VALUES (1, 'alice', 'alice@example.com'), (2, 'bob', NULL);";
+    insert.CommandText = "INSERT INTO users (id, name, email) VALUES (1, 'alice', 'alice@example.com'), (2, 'bob', NULL), (3, 'carol', 'carol@example.com');";
     await insert.ExecuteNonQueryAsync();
 }
 
@@ -29,3 +29,15 @@ Console.WriteLine($"sync FindById(999) -> {(missingSync is null ? "missing -> nu
 
 var missingAsync = await repo.FindByIdAsync(999, CancellationToken.None);
 Console.WriteLine($"async FindByIdAsync(999) -> {(missingAsync is null ? "missing(async) -> null" : missingAsync.ToString())}");
+
+var all = repo.All();
+Console.WriteLine($"All() -> [{string.Join(", ", all)}]");
+
+var byIds = repo.ByIds(new[] { 1, 3 });
+Console.WriteLine($"ByIds([1, 3]) -> [{string.Join(", ", byIds)}]");
+
+Console.WriteLine("StreamAll() ->");
+await foreach (var u in repo.StreamAll(CancellationToken.None))
+{
+    Console.WriteLine($"  {u}");
+}

@@ -8,4 +8,5 @@ internal readonly record struct RawQueryMethod(
     string ContainingAccessibility,
     int ContainingArity,
     ConnectionResolution Connection,
-    QueryMethodModel Method);
+    QueryMethodModel Method,
+    EquatableArray<DiagnosticInfo> BindDiagnostics);

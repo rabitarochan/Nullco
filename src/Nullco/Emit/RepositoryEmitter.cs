@@ -28,18 +28,20 @@ internal static class RepositoryEmitter
         writer.Write(repo.Accessibility).Write(" partial class ").WriteLine(repo.ClassName);
         using (writer.BeginBlock())
         {
+            var wroteAny = false;
             for (var i = 0; i < repo.Methods.Length; i++)
             {
                 var method = repo.Methods[i];
-                if (method.ReturnShape.Kind != ReturnShapeKind.SingleEntity || method.Entity is null)
+                if (!IsEmittable(method))
                 {
                     continue;
                 }
-                if (i > 0)
+                if (wroteAny)
                 {
                     writer.WriteLine();
                 }
                 MethodEmitter.Emit(writer, method, dialect, repo.ConnectionMemberName);
+                wroteAny = true;
             }
         }
 
@@ -50,5 +52,16 @@ internal static class RepositoryEmitter
         }
 
         return writer.ToString();
+    }
+
+    private static bool IsEmittable(QueryMethodModel method)
+    {
+        if (method.Entity is null)
+        {
+            return false;
+        }
+        return method.ReturnShape.Kind is ReturnShapeKind.SingleEntity
+            or ReturnShapeKind.Collection
+            or ReturnShapeKind.AsyncEnumerable;
     }
 }

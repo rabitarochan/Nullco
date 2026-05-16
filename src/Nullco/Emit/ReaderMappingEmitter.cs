@@ -24,6 +24,27 @@ internal static class ReaderMappingEmitter
         }
     }
 
+    public static void EmitCollectionLoop(
+        IndentedWriter writer,
+        EntityShapeModel entity,
+        string readerVar,
+        string resultListVar,
+        bool isAsync,
+        string? ctVar)
+    {
+        var condition = isAsync
+            ? "await " + readerVar + ".ReadAsync(" + (ctVar ?? "default(global::System.Threading.CancellationToken)") + ").ConfigureAwait(false)"
+            : readerVar + ".Read()";
+
+        writer.Write("while (").Write(condition).WriteLine(")");
+        using (writer.BeginBlock())
+        {
+            writer.Write(resultListVar).Write(".Add(");
+            Emit(writer, entity, readerVar);
+            writer.WriteLine(");");
+        }
+    }
+
     private static void EmitCtorOnly(IndentedWriter writer, EntityShapeModel entity, string reader, int argCount)
     {
         writer.Write("new global::").Write(entity.TypeFullName).Write("(");

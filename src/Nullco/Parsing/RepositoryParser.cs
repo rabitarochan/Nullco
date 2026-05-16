@@ -1,4 +1,5 @@
 using Nullco.Models;
+using System.Collections.Generic;
 
 namespace Nullco.Parsing;
 
@@ -9,11 +10,22 @@ internal static class RepositoryParser
         string containingClassName,
         string containingAccessibility,
         ConnectionResolution connection,
-        EquatableArray<QueryMethodModel> methods)
+        EquatableArray<QueryMethodModel> methods,
+        EquatableArray<DiagnosticInfo> extraDiagnostics = default)
     {
-        var diagnostics = connection.Diagnostic is { } d
-            ? new EquatableArray<DiagnosticInfo>(new[] { d })
-            : EquatableArray<DiagnosticInfo>.Empty;
+        var diags = new List<DiagnosticInfo>();
+        if (connection.Diagnostic is { } d)
+        {
+            diags.Add(d);
+        }
+        for (var i = 0; i < extraDiagnostics.Length; i++)
+        {
+            diags.Add(extraDiagnostics[i]);
+        }
+
+        var diagnostics = diags.Count == 0
+            ? EquatableArray<DiagnosticInfo>.Empty
+            : new EquatableArray<DiagnosticInfo>(diags.ToArray());
 
         return new RepositoryModel(
             Namespace: containingNamespace,

@@ -6,6 +6,7 @@ internal readonly record struct QueryMethodModel(
     ReturnShape ReturnShape,
     EntityShapeModel? Entity,
     EquatableArray<ParameterModel> Parameters,
+    EquatableArray<MethodSignatureParameter> SignatureParameters,
     string? CancellationTokenParamName,
     string? TransactionParamName,
     string? DialectTypeName,

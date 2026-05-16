@@ -9,41 +9,37 @@ internal static class MethodEmitter
 {
     public static void Emit(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connectionMemberName)
     {
-        if (method.ReturnShape.Kind != ReturnShapeKind.SingleEntity || method.Entity is null)
+        switch (method.ReturnShape.Kind)
         {
-            // v1 では SingleEntity 以外は生成しない (Scalar/Collection/Void/... は E-7/E-8 で対応)
-            return;
+            case ReturnShapeKind.SingleEntity when method.Entity is not null:
+                EmitSingleEntity(writer, method, dialect, connectionMemberName);
+                return;
+            case ReturnShapeKind.Collection when method.Entity is not null:
+                EmitCollection(writer, method, dialect, connectionMemberName);
+                return;
+            case ReturnShapeKind.AsyncEnumerable when method.Entity is not null:
+                EmitAsyncEnumerable(writer, method, dialect, connectionMemberName);
+                return;
+            default:
+                // v1 では Scalar / Void / NonQuery / Task は E-8 で対応
+                return;
         }
+    }
 
-        var entity = method.Entity.Value;
+    // ---------- SingleEntity ----------
+    private static void EmitSingleEntity(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection)
+    {
+        var entity = method.Entity!.Value;
         var isAsync = method.ReturnShape.IsAsync;
         var ctVar = method.CancellationTokenParamName ?? "default(global::System.Threading.CancellationToken)";
 
-        EmitSignature(writer, method, isAsync);
+        EmitSignature(writer, method);
 
         using (writer.BeginBlock())
         {
-            var usingPrefix = isAsync ? "await using" : "using";
-            writer.Write(usingPrefix).Write(" var cmd = ").Write(connectionMemberName).WriteLine(".CreateCommand();");
-            writer.Write("cmd.CommandText = ").Write(EscapeStringLiteral(method.Sql)).WriteLine(";");
+            EmitCommandSetup(writer, method, dialect, connection, isAsync);
+            EmitOpenConnection(writer, connection, isAsync, ctVar);
 
-            ParameterBindingEmitter.Emit(writer, method.Parameters, dialect, "cmd");
-
-            // 接続を開く
-            writer.WriteLine("if (" + connectionMemberName + ".State != global::System.Data.ConnectionState.Open)");
-            using (writer.BeginScope())
-            {
-                if (isAsync)
-                {
-                    writer.Write("await ").Write(connectionMemberName).Write(".OpenAsync(").Write(ctVar).WriteLine(").ConfigureAwait(false);");
-                }
-                else
-                {
-                    writer.Write(connectionMemberName).WriteLine(".Open();");
-                }
-            }
-
-            // reader を取得
             if (isAsync)
             {
                 writer.Write("await using var reader = await cmd.ExecuteReaderAsync(global::System.Data.CommandBehavior.SingleRow, ")
@@ -57,71 +53,352 @@ internal static class MethodEmitter
                 writer.WriteLine("if (!reader.Read()) return null;");
             }
 
-            // GetOrdinal 行
             EmitOrdinalDeclarations(writer, entity);
 
-            // 戻り値構築
             writer.Write("return ");
             ReaderMappingEmitter.Emit(writer, entity, "reader");
             writer.WriteLine(";");
         }
     }
 
-    private static void EmitSignature(IndentedWriter writer, QueryMethodModel method, bool isAsync)
+    // ---------- Collection ----------
+    private static void EmitCollection(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection)
     {
-        // Signature: <accessibility> [async] partial <ReturnType> Name(params)
-        // accessibility は public 固定 (v1)
-        var entityFullName = method.Entity!.Value.TypeFullName;
+        var entity = method.Entity!.Value;
+        var isAsync = method.ReturnShape.IsAsync;
+        var ctVar = method.CancellationTokenParamName ?? "default(global::System.Threading.CancellationToken)";
+        var entityFullName = "global::" + entity.TypeFullName;
+        var listFullName = "global::System.Collections.Generic.List<" + entityFullName + ">";
+
+        EmitSignature(writer, method);
+
+        using (writer.BeginBlock())
+        {
+            EmitCommandSetup(writer, method, dialect, connection, isAsync);
+            EmitOpenConnection(writer, connection, isAsync, ctVar);
+
+            if (isAsync)
+            {
+                writer.Write("await using var reader = await cmd.ExecuteReaderAsync(")
+                      .Write(ctVar).WriteLine(").ConfigureAwait(false);");
+            }
+            else
+            {
+                writer.WriteLine("using var reader = cmd.ExecuteReader();");
+            }
+
+            writer.Write("var __result = new ").Write(listFullName).WriteLine("();");
+            EmitOrdinalDeclarations(writer, entity);
+            ReaderMappingEmitter.EmitCollectionLoop(writer, entity, "reader", "__result", isAsync, isAsync ? ctVar : null);
+            writer.WriteLine("return __result;");
+        }
+    }
+
+    // ---------- AsyncEnumerable ----------
+    private static void EmitAsyncEnumerable(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection)
+    {
+        var entity = method.Entity!.Value;
+        var ctVar = method.CancellationTokenParamName ?? "default(global::System.Threading.CancellationToken)";
+
+        EmitSignature(writer, method);
+
+        using (writer.BeginBlock())
+        {
+            EmitCommandSetup(writer, method, dialect, connection, isAsync: true);
+            EmitOpenConnection(writer, connection, isAsync: true, ctVar);
+
+            writer.Write("await using var reader = await cmd.ExecuteReaderAsync(")
+                  .Write(ctVar).WriteLine(").ConfigureAwait(false);");
+
+            EmitOrdinalDeclarations(writer, entity);
+
+            writer.Write("while (await reader.ReadAsync(").Write(ctVar).WriteLine(").ConfigureAwait(false))");
+            using (writer.BeginBlock())
+            {
+                writer.Write("yield return ");
+                ReaderMappingEmitter.Emit(writer, entity, "reader");
+                writer.WriteLine(";");
+            }
+        }
+    }
+
+    // ---------- Command 構築 (IN 句展開 + パラメータバインド + Transaction) ----------
+    private static void EmitCommandSetup(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, bool isAsync)
+    {
+        var usingPrefix = isAsync ? "await using" : "using";
+        var rewrite = SqlRewriter.Analyze(method.Sql, method.Parameters);
+
+        if (rewrite.HasInClauseExpansion)
+        {
+            EmitDynamicSqlSetup(writer, method, rewrite, dialect);
+            writer.Write(usingPrefix).Write(" var cmd = ").Write(connection).WriteLine(".CreateCommand();");
+            writer.WriteLine("cmd.CommandText = __sb.ToString();");
+        }
+        else
+        {
+            writer.Write(usingPrefix).Write(" var cmd = ").Write(connection).WriteLine(".CreateCommand();");
+            writer.Write("cmd.CommandText = ").Write(EscapeStringLiteral(method.Sql)).WriteLine(";");
+        }
+
+        if (method.TransactionParamName is { } txName)
+        {
+            writer.Write("if (").Write(txName).Write(" is not null) cmd.Transaction = ").Write(txName).WriteLine(";");
+        }
+
+        // スカラーパラメータ
+        ParameterBindingEmitter.Emit(writer, method.Parameters, dialect, "cmd");
+
+        // IN 句展開のパラメータループ
+        if (rewrite.HasInClauseExpansion)
+        {
+            EmitInClauseParameterLoop(writer, rewrite, dialect);
+        }
+    }
+
+    private static void EmitDynamicSqlSetup(IndentedWriter writer, QueryMethodModel method, SqlRewriteResult rewrite, IDialect dialect)
+    {
+        // 各 expansion 対象パラメータについて IReadOnlyList<T> へのキャストを emit
+        foreach (var exp in rewrite.Expansions)
+        {
+            var p = FindParameter(method, exp.ParamName);
+            if (p is null) continue;
+            var elementType = ExtractElementType(p.Value.TypeFullName);
+            var head = "global::" + p.Value.TypeFullName;
+            writer.Write("var __").Write(exp.ParamName).Write(" = ").Write(exp.ParamName)
+                  .Write(" as global::System.Collections.Generic.IReadOnlyList<").Write(elementType).Write(">")
+                  .Write(" ?? global::System.Linq.Enumerable.ToList(").Write(exp.ParamName).WriteLine(");");
+        }
+
+        // StringBuilder 組み立て
+        // SQL を expansion 部分で分割して、各 expansion を動的に挿入
+        writer.Write("var __sb = new global::System.Text.StringBuilder();");
+        writer.WriteLine();
+
+        var sql = method.Sql;
+        var cursor = 0;
+        var sortedExpansions = SortExpansionsByPosition(rewrite.Expansions);
+        foreach (var exp in sortedExpansions)
+        {
+            // expansion 直前までの prefix
+            // sortedExpansions の Position は IN ( @x ) の "IN" 開始位置だが、 SQL 出力を完全再現するため
+            // expansion の全体 (Position .. Position+OriginalLength) を置換対象とし、
+            // 開いた "IN (" だけ書き出して動的部分を挿入、最後に ")" を閉じる。
+            var prefix = sql.Substring(cursor, exp.Position - cursor);
+            writer.Write("__sb.Append(").Write(EscapeStringLiteral(prefix + "IN (")).WriteLine(");");
+            writer.Write("for (int i = 0; i < __").Write(exp.ParamName).WriteLine(".Count; i++)");
+            using (writer.BeginBlock())
+            {
+                writer.WriteLine("if (i > 0) __sb.Append(',');");
+                writer.Write("__sb.Append(\"").Write(dialect.ParameterPrefix).Write(exp.ParamName).WriteLine("_\").Append(i);");
+            }
+            writer.WriteLine("__sb.Append(')');");
+            cursor = exp.Position + exp.OriginalLength;
+        }
+        if (cursor < sql.Length)
+        {
+            var suffix = sql.Substring(cursor);
+            writer.Write("__sb.Append(").Write(EscapeStringLiteral(suffix)).WriteLine(");");
+        }
+    }
+
+    private static void EmitInClauseParameterLoop(IndentedWriter writer, SqlRewriteResult rewrite, IDialect dialect)
+    {
+        foreach (var exp in rewrite.Expansions)
+        {
+            writer.Write("for (int i = 0; i < __").Write(exp.ParamName).WriteLine(".Count; i++)");
+            using (writer.BeginBlock())
+            {
+                writer.WriteLine("var p = cmd.CreateParameter();");
+                writer.Write("p.ParameterName = \"").Write(dialect.ParameterPrefix).Write(exp.ParamName).WriteLine("_\" + i;");
+                writer.Write("p.Value = (object?)__").Write(exp.ParamName).WriteLine("[i] ?? global::System.DBNull.Value;");
+                writer.WriteLine("cmd.Parameters.Add(p);");
+            }
+        }
+    }
+
+    private static InClauseExpansion[] SortExpansionsByPosition(EquatableArray<InClauseExpansion> expansions)
+    {
+        var arr = new InClauseExpansion[expansions.Length];
+        for (var i = 0; i < expansions.Length; i++) arr[i] = expansions[i];
+        // Position 昇順
+        System.Array.Sort(arr, static (a, b) => a.Position.CompareTo(b.Position));
+        return arr;
+    }
+
+    private static ParameterModel? FindParameter(QueryMethodModel method, string name)
+    {
+        for (var i = 0; i < method.Parameters.Length; i++)
+        {
+            if (method.Parameters[i].Name == name)
+            {
+                return method.Parameters[i];
+            }
+        }
+        return null;
+    }
+
+    private static string ExtractElementType(string collectionTypeFullName)
+    {
+        // "System.Collections.Generic.IEnumerable<int>" → "int"
+        // "System.Collections.Generic.List<global::Sample.User>" → "global::Sample.User"
+        var open = collectionTypeFullName.IndexOf('<');
+        var close = collectionTypeFullName.LastIndexOf('>');
+        if (open > 0 && close > open)
+        {
+            var inner = collectionTypeFullName.Substring(open + 1, close - open - 1).Trim();
+            // プリミティブはそのまま、それ以外は global:: をつけてもよい
+            if (IsPrimitiveTypeKeyword(inner))
+            {
+                return inner;
+            }
+            if (inner.StartsWith("global::", System.StringComparison.Ordinal))
+            {
+                return inner;
+            }
+            return "global::" + inner;
+        }
+        return "object";
+    }
+
+    private static bool IsPrimitiveTypeKeyword(string s) => s is "int" or "long" or "short" or "byte" or "bool"
+        or "string" or "decimal" or "double" or "float" or "char" or "sbyte" or "ushort" or "uint" or "ulong" or "object";
+
+    private static void EmitOpenConnection(IndentedWriter writer, string connection, bool isAsync, string ctVar)
+    {
+        writer.WriteLine("if (" + connection + ".State != global::System.Data.ConnectionState.Open)");
+        using (writer.BeginScope())
+        {
+            if (isAsync)
+            {
+                writer.Write("await ").Write(connection).Write(".OpenAsync(").Write(ctVar).WriteLine(").ConfigureAwait(false);");
+            }
+            else
+            {
+                writer.Write(connection).WriteLine(".Open();");
+            }
+        }
+    }
+
+    // ---------- Signature ----------
+    private static void EmitSignature(IndentedWriter writer, QueryMethodModel method)
+    {
+        var entityFullName = "global::" + method.Entity!.Value.TypeFullName;
+        var isAsync = method.ReturnShape.IsAsync;
         var nullableMark = method.ReturnShape.IsNullable ? "?" : string.Empty;
+        var isAsyncEnumerable = method.ReturnShape.Kind == ReturnShapeKind.AsyncEnumerable;
+
         var sb = new StringBuilder();
         sb.Append("public ");
-        if (isAsync)
+        if (isAsync || isAsyncEnumerable)
         {
             sb.Append("async ");
         }
         sb.Append("partial ");
-        if (isAsync)
+
+        switch (method.ReturnShape.Kind)
         {
-            sb.Append("global::System.Threading.Tasks.Task<global::").Append(entityFullName).Append(nullableMark).Append(">");
+            case ReturnShapeKind.SingleEntity:
+                if (isAsync)
+                {
+                    sb.Append("global::System.Threading.Tasks.Task<").Append(entityFullName).Append(nullableMark).Append('>');
+                }
+                else
+                {
+                    sb.Append(entityFullName).Append(nullableMark);
+                }
+                break;
+            case ReturnShapeKind.Collection:
+                {
+                    var list = "global::System.Collections.Generic.List<" + entityFullName + ">";
+                    if (isAsync)
+                    {
+                        sb.Append("global::System.Threading.Tasks.Task<").Append(list).Append('>');
+                    }
+                    else
+                    {
+                        sb.Append(list);
+                    }
+                }
+                break;
+            case ReturnShapeKind.AsyncEnumerable:
+                sb.Append("global::System.Collections.Generic.IAsyncEnumerable<").Append(entityFullName).Append('>');
+                break;
         }
-        else
-        {
-            sb.Append("global::").Append(entityFullName).Append(nullableMark);
-        }
+
         sb.Append(' ').Append(method.MethodName).Append('(');
 
-        // パラメータ: CancellationToken / Transaction も含めて宣言を出す
+        var dataLookup = BuildDataParameterLookup(method.Parameters);
         var first = true;
-        foreach (var p in method.Parameters)
+        foreach (var sp in method.SignatureParameters)
         {
-            if (!first)
-            {
-                sb.Append(", ");
-            }
+            if (!first) sb.Append(", ");
             first = false;
-            switch (p.Kind)
-            {
-                case ParameterKind.CancellationToken:
-                    sb.Append("global::System.Threading.CancellationToken ").Append(p.Name);
-                    break;
-                case ParameterKind.Transaction:
-                    sb.Append("global::System.Data.Common.DbTransaction").Append(p.IsNullable ? "?" : string.Empty)
-                      .Append(' ').Append(p.Name);
-                    break;
-                default:
-                    sb.Append(FormatScalarType(p)).Append(' ').Append(p.Name);
-                    break;
-            }
+            AppendSignatureParameter(sb, sp, dataLookup, isAsyncEnumerable);
         }
         sb.Append(')');
         writer.WriteLine(sb.ToString());
     }
 
+    private static System.Collections.Generic.Dictionary<string, ParameterModel> BuildDataParameterLookup(EquatableArray<ParameterModel> parameters)
+    {
+        var map = new System.Collections.Generic.Dictionary<string, ParameterModel>(parameters.Length, System.StringComparer.Ordinal);
+        for (var i = 0; i < parameters.Length; i++)
+        {
+            map[parameters[i].Name] = parameters[i];
+        }
+        return map;
+    }
+
+    private static void AppendSignatureParameter(
+        StringBuilder sb,
+        MethodSignatureParameter sp,
+        System.Collections.Generic.Dictionary<string, ParameterModel> dataLookup,
+        bool isAsyncEnumerable)
+    {
+        switch (sp.Role)
+        {
+            case MethodSignatureParameterRole.CancellationToken:
+                if (isAsyncEnumerable && !sp.HasEnumeratorCancellation)
+                {
+                    sb.Append("[global::System.Runtime.CompilerServices.EnumeratorCancellation] ");
+                }
+                sb.Append("global::System.Threading.CancellationToken ").Append(sp.Name);
+                break;
+            case MethodSignatureParameterRole.Transaction:
+                sb.Append("global::System.Data.Common.DbTransaction? ").Append(sp.Name);
+                break;
+            case MethodSignatureParameterRole.Data:
+                if (dataLookup.TryGetValue(sp.Name, out var data))
+                {
+                    sb.Append(FormatParameterType(data));
+                }
+                else
+                {
+                    var head = IsPrimitiveTypeKeyword(sp.TypeFullName) ? sp.TypeFullName : "global::" + sp.TypeFullName;
+                    sb.Append(sp.IsNullable ? head + "?" : head);
+                }
+                sb.Append(' ').Append(sp.Name);
+                break;
+        }
+        if (sp.DefaultValueLiteral is not null)
+        {
+            sb.Append(" = ").Append(sp.DefaultValueLiteral);
+        }
+    }
+
+    private static string FormatParameterType(ParameterModel p)
+    {
+        if (p.Kind == ParameterKind.InClauseCollection)
+        {
+            var head = "global::" + p.TypeFullName;
+            return p.IsNullable ? head + "?" : head;
+        }
+        return FormatScalarType(p);
+    }
+
     private static string FormatScalarType(ParameterModel p)
     {
-        // primitives are kept as-is (e.g. "int"); ref types may be nullable
         var t = p.TypeFullName;
-        // primitive keywords don't need global::
         var isPrimitive = t is "int" or "long" or "short" or "byte" or "bool" or "string" or "decimal" or "double" or "float" or "char" or "sbyte" or "ushort" or "uint" or "ulong";
         var head = isPrimitive ? t : "global::" + t;
         return p.IsNullable ? head + "?" : head;

@@ -146,6 +146,150 @@ public class QueryMethodCollectionTests : GeneratorTestBase
     }
 
     [Fact]
+    public void Collection_return_emits_partial_method_and_compiles()
+    {
+        var source = $$"""
+            using System.Collections.Generic;
+            using System.Data.Common;
+            using Nullco;
+
+            {{UserPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                [NullcoQuery("SELECT id, name, email FROM users")]
+                public partial List<User> All();
+            }
+            """;
+
+        var (driver, diagnostics) = RunGeneratorWithDiagnostics(source);
+
+        var tree = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        var text = tree.GetText().ToString();
+        Assert.Contains("public partial global::System.Collections.Generic.List<global::Sample.User> All()", text);
+        Assert.Contains("var __result = new global::System.Collections.Generic.List<global::Sample.User>();", text);
+        Assert.Contains("while (reader.Read())", text);
+
+        var errors = diagnostics.Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error && d.Id.StartsWith("CS")).ToList();
+        Assert.True(errors.Count == 0, "CS errors: " + string.Join(" | ", errors.Select(e => e.Id + ":" + e.GetMessage())));
+    }
+
+    [Fact]
+    public void IN_clause_with_IEnumerable_param_emits_StringBuilder_and_compiles()
+    {
+        var source = $$"""
+            using System.Collections.Generic;
+            using System.Data.Common;
+            using Nullco;
+
+            {{UserPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                [NullcoQuery("SELECT id, name, email FROM users WHERE id IN (@ids)")]
+                public partial List<User> ByIds(IEnumerable<int> ids);
+            }
+            """;
+
+        var (driver, diagnostics) = RunGeneratorWithDiagnostics(source);
+
+        var tree = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        var text = tree.GetText().ToString();
+        Assert.Contains("new global::System.Text.StringBuilder()", text);
+        Assert.Contains("__sb.Append(\"@ids_\").Append(i);", text);
+
+        var errors = diagnostics.Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error && d.Id.StartsWith("CS")).ToList();
+        Assert.True(errors.Count == 0, "CS errors: " + string.Join(" | ", errors.Select(e => e.Id + ":" + e.GetMessage())));
+    }
+
+    [Fact]
+    public void AsyncEnumerable_return_with_CancellationToken_emits_yield_and_compiles()
+    {
+        var source = $$"""
+            using System.Collections.Generic;
+            using System.Data.Common;
+            using System.Threading;
+            using Nullco;
+
+            {{UserPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                [NullcoQuery("SELECT id, name, email FROM users")]
+                public partial IAsyncEnumerable<User> StreamAll(CancellationToken cancellationToken);
+            }
+            """;
+
+        var (driver, diagnostics) = RunGeneratorWithDiagnostics(source);
+
+        var tree = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        var text = tree.GetText().ToString();
+        Assert.Contains("public async partial global::System.Collections.Generic.IAsyncEnumerable<global::Sample.User> StreamAll(", text);
+        Assert.Contains("yield return new global::Sample.User(", text);
+
+        var errors = diagnostics.Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error && d.Id.StartsWith("CS")).ToList();
+        Assert.True(errors.Count == 0, "CS errors: " + string.Join(" | ", errors.Select(e => e.Id + ":" + e.GetMessage())));
+    }
+
+    [Fact]
+    public void DbTransaction_param_emits_cmd_Transaction_assignment_and_compiles()
+    {
+        var source = $$"""
+            using System.Data.Common;
+            using System.Threading.Tasks;
+            using Nullco;
+
+            {{UserPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                [NullcoQuery("SELECT id, name, email FROM users WHERE id = @id")]
+                public partial User? Find(int id, DbTransaction? tx);
+            }
+            """;
+
+        var (driver, diagnostics) = RunGeneratorWithDiagnostics(source);
+
+        var tree = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        var text = tree.GetText().ToString();
+        Assert.Contains("if (tx is not null) cmd.Transaction = tx;", text);
+
+        var errors = diagnostics.Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error && d.Id.StartsWith("CS")).ToList();
+        Assert.True(errors.Count == 0, "CS errors: " + string.Join(" | ", errors.Select(e => e.Id + ":" + e.GetMessage())));
+    }
+
+    [Fact]
+    public void Multiple_DbTransaction_emits_NULL007_diagnostic()
+    {
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{UserPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                [NullcoQuery("SELECT id, name, email FROM users WHERE id = @id")]
+                public partial User? Find(int id, DbTransaction? a, DbTransaction? b);
+            }
+            """;
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL007");
+    }
+
+    [Fact]
     public void Generated_source_compiles_without_CS_errors()
     {
         var source = $$"""
