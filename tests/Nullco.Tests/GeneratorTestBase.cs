@@ -16,7 +16,8 @@ public abstract class GeneratorTestBase
 
     protected static (GeneratorDriverRunResult Driver, IReadOnlyList<Diagnostic> CompileDiagnostics) RunGeneratorWithDiagnostics(
         string source,
-        IReadOnlyDictionary<string, string>? globalBuildProperties = null)
+        IReadOnlyDictionary<string, string>? globalBuildProperties = null,
+        IReadOnlyDictionary<string, string>? additionalFiles = null)
     {
         var syntaxTree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Latest));
 
@@ -33,17 +34,38 @@ public abstract class GeneratorTestBase
             ? (AnalyzerConfigOptionsProvider?)null
             : new TestAnalyzerConfigOptionsProvider(globalBuildProperties);
 
-        GeneratorDriver driver = optionsProvider is null
+        var additionalTexts = additionalFiles is null || additionalFiles.Count == 0
+            ? ImmutableArray<AdditionalText>.Empty
+            : additionalFiles
+                .Select(kv => (AdditionalText)new TestAdditionalText(kv.Key, kv.Value))
+                .ToImmutableArray();
+
+        GeneratorDriver driver = optionsProvider is null && additionalTexts.IsEmpty
             ? CSharpGeneratorDriver.Create(generator)
             : CSharpGeneratorDriver.Create(
                 generators: new[] { generator.AsSourceGenerator() },
-                additionalTexts: ImmutableArray<AdditionalText>.Empty,
+                additionalTexts: additionalTexts,
                 parseOptions: (CSharpParseOptions)syntaxTree.Options,
                 optionsProvider: optionsProvider);
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var updatedCompilation, out _);
 
         var compileDiagnostics = updatedCompilation.GetDiagnostics();
         return (driver.GetRunResult(), compileDiagnostics);
+    }
+
+    private sealed class TestAdditionalText : AdditionalText
+    {
+        private readonly Microsoft.CodeAnalysis.Text.SourceText _text;
+
+        public TestAdditionalText(string path, string content)
+        {
+            Path = path;
+            _text = Microsoft.CodeAnalysis.Text.SourceText.From(content, System.Text.Encoding.UTF8);
+        }
+
+        public override string Path { get; }
+
+        public override Microsoft.CodeAnalysis.Text.SourceText GetText(System.Threading.CancellationToken cancellationToken = default) => _text;
     }
 
     private sealed class TestAnalyzerConfigOptionsProvider : AnalyzerConfigOptionsProvider

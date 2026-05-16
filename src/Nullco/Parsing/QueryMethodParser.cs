@@ -15,6 +15,12 @@ internal static class QueryMethodParser
     internal const string NullcoDialectAttributeMetadataName = "Nullco.NullcoDialectAttribute";
 
     public static RawQueryMethod? Parse(GeneratorAttributeSyntaxContext context, CancellationToken cancellationToken, NamingConventionKind namingKind = NamingConventionKind.SnakeCase)
+        => Parse(context, cancellationToken, fromQueryFileAttribute: false, namingKind);
+
+    public static RawQueryMethod? ParseQueryFile(GeneratorAttributeSyntaxContext context, CancellationToken cancellationToken, NamingConventionKind namingKind = NamingConventionKind.SnakeCase)
+        => Parse(context, cancellationToken, fromQueryFileAttribute: true, namingKind);
+
+    private static RawQueryMethod? Parse(GeneratorAttributeSyntaxContext context, CancellationToken cancellationToken, bool fromQueryFileAttribute, NamingConventionKind namingKind)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -38,10 +44,24 @@ internal static class QueryMethodParser
             return null;
         }
 
-        var sql = attributeData.ConstructorArguments.Length > 0
+        string sql;
+        string? queryFilePath = null;
+        if (fromQueryFileAttribute)
+        {
+            // [NullcoQueryFile("path")] only carries the file path; SQL is resolved later from AdditionalTexts.
+            queryFilePath = attributeData.ConstructorArguments.Length > 0
+                            && attributeData.ConstructorArguments[0].Value is string p
+                ? p
+                : null;
+            sql = string.Empty;
+        }
+        else
+        {
+            sql = attributeData.ConstructorArguments.Length > 0
                   && attributeData.ConstructorArguments[0].Value is string s
-            ? s
-            : string.Empty;
+                ? s
+                : string.Empty;
+        }
 
         var location = LocationInfo.CreateFrom(methodNode) ?? default;
 
@@ -69,8 +89,9 @@ internal static class QueryMethodParser
                 new EquatableArray<string>(new[] { containingType.ToDisplayString() })));
         }
 
-        if (string.IsNullOrWhiteSpace(sql))
+        if (string.IsNullOrWhiteSpace(sql) && queryFilePath is null)
         {
+            // When [NullcoQueryFile] is in play, SQL emptiness is re-evaluated after AdditionalTexts resolution.
             preDiagnostics.Add(new DiagnosticInfo(
                 NullcoDiagnostics.Null009EmptyQuery,
                 location,
@@ -133,7 +154,8 @@ internal static class QueryMethodParser
             Method: queryMethod,
             BindDiagnostics: combinedDiagnostics,
             HasMethodLevelError: hasMethodLevelError,
-            ContainingDialectName: dialectName);
+            ContainingDialectName: dialectName,
+            QueryFilePath: queryFilePath);
     }
 
     private static void AppendSelectProjectionDiagnostics(

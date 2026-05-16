@@ -19,6 +19,7 @@ namespace Nullco;
 public class NullcoSourceGenerator : IIncrementalGenerator
 {
     internal const string NullcoQueryAttributeMetadataName = "Nullco.NullcoQueryAttribute";
+    internal const string NullcoQueryFileAttributeMetadataName = "Nullco.NullcoQueryFileAttribute";
     internal const string BuildPropertyDefaultDialect = "build_property.NullcoDialect";
     internal const string BuildPropertyNamingConvention = "build_property.NullcoNamingConvention";
     internal const string BuildPropertyConfigureAwait = "build_property.NullcoConfigureAwait";
@@ -38,13 +39,42 @@ public class NullcoSourceGenerator : IIncrementalGenerator
         var namingKindProvider = optionsProvider
             .Select(static (options, _) => options.NamingConventionKind);
 
-        var rawMethodsDefault = context.SyntaxProvider
+        var rawMethodsFromQuery = context.SyntaxProvider
             .ForAttributeWithMetadataName(
                 NullcoQueryAttributeMetadataName,
                 predicate: static (node, _) => node is MethodDeclarationSyntax,
                 transform: static (ctx, ct) => QueryMethodParser.Parse(ctx, ct))
             .Where(static m => m is not null)
             .Select(static (m, _) => m!.Value);
+
+        // [NullcoQueryFile] が単独で付いている method を別 pipeline で拾う。
+        // [NullcoQuery] と [NullcoQueryFile] が両方付いている場合は rawMethodsFromQuery 側が
+        // 採用される (inline SQL 勝ち) ようにマージ段階で de-dup する。
+        var rawMethodsFromQueryFile = context.SyntaxProvider
+            .ForAttributeWithMetadataName(
+                NullcoQueryFileAttributeMetadataName,
+                predicate: static (node, _) => node is MethodDeclarationSyntax,
+                transform: static (ctx, ct) => QueryMethodParser.ParseQueryFile(ctx, ct))
+            .Where(static m => m is not null)
+            .Select(static (m, _) => m!.Value);
+
+        // AdditionalTexts: .sql ファイルのみ抽出 (cache: (Path, Content) string pair)
+        var queryFiles = context.AdditionalTextsProvider
+            .Where(static text => text.Path.EndsWith(".sql", System.StringComparison.OrdinalIgnoreCase))
+            .Select(static (text, ct) => (Path: text.Path, Content: text.GetText(ct)?.ToString() ?? string.Empty))
+            .Collect();
+
+        // [NullcoQueryFile] 側に AdditionalTexts から SQL を流し込む
+        var rawMethodsFromQueryFileResolved = rawMethodsFromQueryFile
+            .Combine(queryFiles)
+            .Select(static (pair, _) => ResolveQueryFileSql(pair.Left, pair.Right));
+
+        // [NullcoQuery] と [NullcoQueryFile] が同一 method に両方付いている場合の de-dup:
+        // inline SQL (rawMethodsFromQuery) を優先する。 method 識別は (Ns, Class, Arity, MethodName) で行う。
+        var rawMethodsDefault = rawMethodsFromQuery
+            .Collect()
+            .Combine(rawMethodsFromQueryFileResolved.Collect())
+            .SelectMany(static (pair, _) => MergeRawMethods(pair.Left, pair.Right));
 
         // 命名規約は MSBuild プロパティに依存するため、 ForAttributeWithMetadataName の transform 内では
         // 注入できない (transform は context only)。 ここで Combine + Rewrite し、 デフォルトの snake_case
@@ -128,6 +158,78 @@ public class NullcoSourceGenerator : IIncrementalGenerator
                 : $"{repo.Namespace}.{repo.ClassName}.g.cs";
             spc.AddSource(hintName, SourceText.From(source, Encoding.UTF8));
         });
+    }
+
+    private static RawQueryMethod ResolveQueryFileSql(
+        RawQueryMethod raw,
+        ImmutableArray<(string Path, string Content)> files)
+    {
+        if (string.IsNullOrEmpty(raw.QueryFilePath))
+        {
+            return raw;
+        }
+
+        // suffix match (case insensitive). attribute 側は csproj-relative ("Queries/X.sql") を想定し、
+        // AdditionalText.Path (通常は絶対) に対する末尾マッチで解決する。
+        var attrPath = raw.QueryFilePath!.Replace('\\', '/');
+        string? resolvedSql = null;
+        for (var i = 0; i < files.Length; i++)
+        {
+            var normalized = files[i].Path.Replace('\\', '/');
+            if (normalized.EndsWith(attrPath, System.StringComparison.OrdinalIgnoreCase))
+            {
+                resolvedSql = files[i].Content;
+                break;
+            }
+        }
+
+        if (resolvedSql is null)
+        {
+            // ファイル未発見: NULL009 (empty SQL) を後付けで載せ、 HasMethodLevelError を立てる
+            var emptyDiag = new DiagnosticInfo(
+                NullcoDiagnostics.Null009EmptyQuery,
+                raw.Method.Location,
+                new EquatableArray<string>(new[] { raw.Method.MethodName }));
+            var merged = AppendDiagnostic(raw.BindDiagnostics, emptyDiag);
+            return raw with { BindDiagnostics = merged, HasMethodLevelError = true };
+        }
+
+        var newMethod = raw.Method with { Sql = resolvedSql };
+        return raw with { Method = newMethod };
+    }
+
+    private static EquatableArray<DiagnosticInfo> AppendDiagnostic(EquatableArray<DiagnosticInfo> existing, DiagnosticInfo extra)
+    {
+        var arr = new DiagnosticInfo[existing.Length + 1];
+        for (var i = 0; i < existing.Length; i++)
+        {
+            arr[i] = existing[i];
+        }
+        arr[existing.Length] = extra;
+        return new EquatableArray<DiagnosticInfo>(arr);
+    }
+
+    private static IEnumerable<RawQueryMethod> MergeRawMethods(
+        ImmutableArray<RawQueryMethod> inlineQueries,
+        ImmutableArray<RawQueryMethod> fileQueries)
+    {
+        // 同一 method (Ns, Class, Arity, MethodName) について
+        // inline SQL ([NullcoQuery]) が勝つ。 file 側は捨てる。
+        var inlineKeys = new HashSet<(string Ns, string Class, int Arity, string Method)>();
+        foreach (var m in inlineQueries)
+        {
+            inlineKeys.Add((m.ContainingNamespace, m.ContainingClassName, m.ContainingArity, m.Method.MethodName));
+            yield return m;
+        }
+        foreach (var m in fileQueries)
+        {
+            var key = (m.ContainingNamespace, m.ContainingClassName, m.ContainingArity, m.Method.MethodName);
+            if (inlineKeys.Contains(key))
+            {
+                continue;
+            }
+            yield return m;
+        }
     }
 
     internal static NullcoBuildOptions ReadBuildOptions(Microsoft.CodeAnalysis.Diagnostics.AnalyzerConfigOptionsProvider provider)

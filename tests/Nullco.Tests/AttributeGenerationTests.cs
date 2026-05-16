@@ -124,6 +124,20 @@ public class AttributeGenerationTests : GeneratorTestBase
     }
 
     [Fact]
+    public void Generated_NullcoQueryFileAttribute_is_internal_sealed_with_filePath_constructor()
+    {
+        var result = RunGenerator();
+
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("NullcoAttributes.g.cs"));
+        var text = tree.GetText().ToString();
+
+        Assert.Contains("internal sealed class NullcoQueryFileAttribute", text);
+        Assert.Contains("AttributeTargets.Method", text);
+        Assert.Contains("public NullcoQueryFileAttribute(string filePath)", text);
+        Assert.Contains("public string FilePath { get; }", text);
+    }
+
+    [Fact]
     public void User_code_using_NullcoTable_NullcoColumn_NullcoDialect_does_not_raise_undefined_type_errors()
     {
         var source = """

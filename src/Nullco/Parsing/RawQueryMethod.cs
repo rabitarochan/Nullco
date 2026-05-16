@@ -10,4 +10,5 @@ internal readonly record struct RawQueryMethod(
     QueryMethodModel Method,
     EquatableArray<DiagnosticInfo> BindDiagnostics,
     bool HasMethodLevelError,
-    string? ContainingDialectName = null);
+    string? ContainingDialectName = null,
+    string? QueryFilePath = null);
