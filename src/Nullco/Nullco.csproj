@@ -31,6 +31,10 @@
     </ItemGroup>
 
     <ItemGroup>
+        <InternalsVisibleTo Include="Nullco.Tests" />
+    </ItemGroup>
+
+    <ItemGroup>
         <!-- NuGet Analyzer Package 設定 -->
         <None Include="$(OutputPath)\$(AssemblyName).dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
     </ItemGroup>
