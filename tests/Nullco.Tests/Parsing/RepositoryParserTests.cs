@@ -65,6 +65,23 @@ public class RepositoryParserTests
     }
 
     [Fact]
+    public void Build_with_dialect_name_records_it_on_RepositoryModel()
+    {
+        var connection = new ConnectionResolution("_connection", "Field", Diagnostic: null);
+        var methods = new EquatableArray<QueryMethodModel>(new[] { MakeMethod("Get") });
+
+        var repo = RepositoryParser.Build(
+            containingNamespace: "Sample",
+            containingClassName: "UserRepository",
+            containingAccessibility: "public",
+            connection: connection,
+            methods: methods,
+            dialectName: "Sqlite");
+
+        Assert.Equal("Sqlite", repo.DialectTypeName);
+    }
+
+    [Fact]
     public void Build_preserves_multiple_methods()
     {
         var connection = new ConnectionResolution("_connection", "Field", Diagnostic: null);

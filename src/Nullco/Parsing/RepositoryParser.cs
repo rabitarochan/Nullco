@@ -11,7 +11,8 @@ internal static class RepositoryParser
         string containingAccessibility,
         ConnectionResolution connection,
         EquatableArray<QueryMethodModel> methods,
-        EquatableArray<DiagnosticInfo> extraDiagnostics = default)
+        EquatableArray<DiagnosticInfo> extraDiagnostics = default,
+        string? dialectName = null)
     {
         var diags = new List<DiagnosticInfo>();
         if (connection.Diagnostic is { } d)
@@ -33,7 +34,7 @@ internal static class RepositoryParser
             Accessibility: containingAccessibility,
             ConnectionMemberName: connection.MemberName,
             ConnectionMemberKind: connection.MemberKind,
-            DialectTypeName: null,
+            DialectTypeName: string.IsNullOrEmpty(dialectName) ? null : dialectName,
             Methods: methods,
             Diagnostics: diagnostics);
     }

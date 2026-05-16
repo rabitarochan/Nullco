@@ -19,6 +19,8 @@ namespace Nullco;
 public class NullcoSourceGenerator : IIncrementalGenerator
 {
     internal const string NullcoQueryAttributeMetadataName = "Nullco.NullcoQueryAttribute";
+    internal const string BuildPropertyDefaultDialect = "build_property.NullcoDialect";
+    internal const string BuildPropertyNamingConvention = "build_property.NullcoNamingConvention";
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
@@ -41,8 +43,15 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             .Collect()
             .SelectMany(static (items, _) => GroupIntoRepositories(items));
 
-        context.RegisterSourceOutput(repositories, static (spc, repo) =>
+        var optionsProvider = context.AnalyzerConfigOptionsProvider
+            .Select(static (provider, _) => ReadBuildOptions(provider));
+
+        var repositoriesWithOptions = repositories.Combine(optionsProvider);
+
+        context.RegisterSourceOutput(repositoriesWithOptions, static (spc, pair) =>
         {
+            var (repo, options) = pair;
+
             foreach (var diag in repo.Diagnostics)
             {
                 spc.ReportDiagnostic(diag.ToDiagnostic());
@@ -54,14 +63,15 @@ public class NullcoSourceGenerator : IIncrementalGenerator
                 return;
             }
 
-            // Dialect 解決失敗 (NULL011) → 発火だけして生成スキップ
-            var dialect = DialectRegistry.Resolve(repo.DialectTypeName);
+            // dialect 解決優先順位: Repository class の [NullcoDialect] > MSBuild プロパティ NullcoDialect > DefaultDialect
+            var effectiveDialectName = repo.DialectTypeName ?? options.DefaultDialect;
+            var dialect = DialectRegistry.Resolve(effectiveDialectName);
             if (dialect is null)
             {
                 spc.ReportDiagnostic(new DiagnosticInfo(
                     NullcoDiagnostics.Null011DialectNotRegistered,
                     Location: null,
-                    new EquatableArray<string>(new[] { repo.DialectTypeName ?? string.Empty })).ToDiagnostic());
+                    new EquatableArray<string>(new[] { effectiveDialectName ?? string.Empty })).ToDiagnostic());
                 return;
             }
 
@@ -97,6 +107,22 @@ public class NullcoSourceGenerator : IIncrementalGenerator
                 : $"{repo.Namespace}.{repo.ClassName}.g.cs";
             spc.AddSource(hintName, SourceText.From(source, Encoding.UTF8));
         });
+    }
+
+    internal static NullcoBuildOptions ReadBuildOptions(Microsoft.CodeAnalysis.Diagnostics.AnalyzerConfigOptionsProvider provider)
+    {
+        var global = provider.GlobalOptions;
+        string? defaultDialect = null;
+        string? namingConvention = null;
+        if (global.TryGetValue(BuildPropertyDefaultDialect, out var d) && !string.IsNullOrWhiteSpace(d))
+        {
+            defaultDialect = d;
+        }
+        if (global.TryGetValue(BuildPropertyNamingConvention, out var n) && !string.IsNullOrWhiteSpace(n))
+        {
+            namingConvention = n;
+        }
+        return new NullcoBuildOptions(defaultDialect, namingConvention);
     }
 
     private static IEnumerable<RepositoryModel> GroupIntoRepositories(ImmutableArray<RawQueryMethod> items)
@@ -146,7 +172,8 @@ public class NullcoSourceGenerator : IIncrementalGenerator
                 methods: methods.Count == 0
                     ? EquatableArray<QueryMethodModel>.Empty
                     : new EquatableArray<QueryMethodModel>(methods.ToArray()),
-                extraDiagnostics: extraDiags.Count == 0 ? EquatableArray<DiagnosticInfo>.Empty : new EquatableArray<DiagnosticInfo>(extraDiags.ToArray()));
+                extraDiagnostics: extraDiags.Count == 0 ? EquatableArray<DiagnosticInfo>.Empty : new EquatableArray<DiagnosticInfo>(extraDiags.ToArray()),
+                dialectName: first.ContainingDialectName);
         }
     }
 }

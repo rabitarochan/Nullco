@@ -11,6 +11,8 @@ namespace Nullco.Parsing;
 
 internal static class QueryMethodParser
 {
+    internal const string NullcoDialectAttributeMetadataName = "Nullco.NullcoDialectAttribute";
+
     public static RawQueryMethod? Parse(GeneratorAttributeSyntaxContext context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -116,6 +118,8 @@ internal static class QueryMethodParser
         var combinedDiagnostics = MergeDiagnostics(preDiagnostics, bind.Diagnostics);
         var hasMethodLevelError = HasFatalMethodLevelDiagnostic(combinedDiagnostics);
 
+        var dialectName = TryGetNullcoDialectName(containingType);
+
         return new RawQueryMethod(
             ContainingNamespace: ns,
             ContainingClassName: containingType.Name,
@@ -124,7 +128,24 @@ internal static class QueryMethodParser
             Connection: connection,
             Method: queryMethod,
             BindDiagnostics: combinedDiagnostics,
-            HasMethodLevelError: hasMethodLevelError);
+            HasMethodLevelError: hasMethodLevelError,
+            ContainingDialectName: dialectName);
+    }
+
+    private static string? TryGetNullcoDialectName(INamedTypeSymbol type)
+    {
+        foreach (var attr in type.GetAttributes())
+        {
+            var fullName = attr.AttributeClass?.ToDisplayString();
+            if (fullName == NullcoDialectAttributeMetadataName
+                && attr.ConstructorArguments.Length > 0
+                && attr.ConstructorArguments[0].Value is string name
+                && !string.IsNullOrEmpty(name))
+            {
+                return name;
+            }
+        }
+        return null;
     }
 
     private static EquatableArray<DiagnosticInfo> MergeDiagnostics(List<DiagnosticInfo> head, EquatableArray<DiagnosticInfo> tail)

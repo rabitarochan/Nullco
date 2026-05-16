@@ -8,6 +8,9 @@ namespace Nullco.Parsing;
 
 internal static class EntityShapeAnalyzer
 {
+    private const string NullcoColumnAttributeMetadataName = "Nullco.NullcoColumnAttribute";
+    private const string NullcoTableAttributeMetadataName = "Nullco.NullcoTableAttribute";
+
     private static readonly SymbolDisplayFormat FullyQualifiedNoGlobal = SymbolDisplayFormat.FullyQualifiedFormat
         .WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted);
 
@@ -18,20 +21,29 @@ internal static class EntityShapeAnalyzer
 
         if (entityType is not INamedTypeSymbol named)
         {
-            return new EntityShapeModel(typeFullName, EntityConstructionMode.InitProperties, EquatableArray<EntityColumnBinding>.Empty);
+            return new EntityShapeModel(typeFullName, EntityConstructionMode.InitProperties, EquatableArray<EntityColumnBinding>.Empty, TableName: null);
         }
+
+        var tableName = TryGetExplicitTableName(named);
 
         // 1) positional record: primary constructor parameters drive columns
         if (named.IsRecord && TryGetPositionalRecord(named, out var primaryCtor))
         {
+            var allProps = named.GetMembers().OfType<IPropertySymbol>().ToList();
             var columns = primaryCtor!.Parameters
-                .Select(static p => new EntityColumnBinding(
-                    ColumnName: NamingConvention.ToSnakeCase(p.Name.Length > 0 ? char.ToUpperInvariant(p.Name[0]) + p.Name.Substring(1) : p.Name),
-                    MemberName: p.Name.Length > 0 ? char.ToUpperInvariant(p.Name[0]) + p.Name.Substring(1) : p.Name,
-                    MemberTypeFullName: FormatType(p.Type),
-                    IsNullable: IsNullableMember(p.Type)))
+                .Select(p =>
+                {
+                    var memberName = p.Name.Length > 0 ? char.ToUpperInvariant(p.Name[0]) + p.Name.Substring(1) : p.Name;
+                    var matchingProp = allProps.FirstOrDefault(prop => string.Equals(prop.Name, memberName, System.StringComparison.Ordinal));
+                    var explicitColumn = TryGetExplicitColumnName(p) ?? (matchingProp is null ? null : TryGetExplicitColumnName(matchingProp));
+                    return new EntityColumnBinding(
+                        ColumnName: explicitColumn ?? NamingConvention.ToSnakeCase(memberName),
+                        MemberName: memberName,
+                        MemberTypeFullName: FormatType(p.Type),
+                        IsNullable: IsNullableMember(p.Type));
+                })
                 .ToArray();
-            return new EntityShapeModel(typeFullName, EntityConstructionMode.PositionalRecord, new EquatableArray<EntityColumnBinding>(columns));
+            return new EntityShapeModel(typeFullName, EntityConstructionMode.PositionalRecord, new EquatableArray<EntityColumnBinding>(columns), tableName);
         }
 
         var properties = named.GetMembers()
@@ -63,27 +75,59 @@ internal static class EntityShapeAnalyzer
             }
 
             var columns = ordered
-                .Select(static p => new EntityColumnBinding(
-                    ColumnName: NamingConvention.ToSnakeCase(p.Name),
+                .Select(p => new EntityColumnBinding(
+                    ColumnName: TryGetExplicitColumnName(p) ?? NamingConvention.ToSnakeCase(p.Name),
                     MemberName: p.Name,
                     MemberTypeFullName: FormatType(p.Type),
                     IsNullable: IsNullableMember(p.Type)))
                 .ToArray();
-            return new EntityShapeModel(typeFullName, EntityConstructionMode.CtorAndProps, new EquatableArray<EntityColumnBinding>(columns));
+            return new EntityShapeModel(typeFullName, EntityConstructionMode.CtorAndProps, new EquatableArray<EntityColumnBinding>(columns), tableName);
         }
 
         // 3) init/set properties: parameterless ctor (or implicit), all init/set
         {
             var columns = properties
                 .Where(static p => p.SetMethod is { DeclaredAccessibility: Accessibility.Public })
-                .Select(static p => new EntityColumnBinding(
-                    ColumnName: NamingConvention.ToSnakeCase(p.Name),
+                .Select(p => new EntityColumnBinding(
+                    ColumnName: TryGetExplicitColumnName(p) ?? NamingConvention.ToSnakeCase(p.Name),
                     MemberName: p.Name,
                     MemberTypeFullName: FormatType(p.Type),
                     IsNullable: IsNullableMember(p.Type)))
                 .ToArray();
-            return new EntityShapeModel(typeFullName, EntityConstructionMode.InitProperties, new EquatableArray<EntityColumnBinding>(columns));
+            return new EntityShapeModel(typeFullName, EntityConstructionMode.InitProperties, new EquatableArray<EntityColumnBinding>(columns), tableName);
         }
+    }
+
+    private static string? TryGetExplicitTableName(INamedTypeSymbol type)
+    {
+        foreach (var attr in type.GetAttributes())
+        {
+            var fullName = attr.AttributeClass?.ToDisplayString();
+            if (fullName == NullcoTableAttributeMetadataName
+                && attr.ConstructorArguments.Length > 0
+                && attr.ConstructorArguments[0].Value is string name
+                && !string.IsNullOrEmpty(name))
+            {
+                return name;
+            }
+        }
+        return null;
+    }
+
+    private static string? TryGetExplicitColumnName(ISymbol symbol)
+    {
+        foreach (var attr in symbol.GetAttributes())
+        {
+            var fullName = attr.AttributeClass?.ToDisplayString();
+            if (fullName == NullcoColumnAttributeMetadataName
+                && attr.ConstructorArguments.Length > 0
+                && attr.ConstructorArguments[0].Value is string name
+                && !string.IsNullOrEmpty(name))
+            {
+                return name;
+            }
+        }
+        return null;
     }
 
     private static bool TryGetPositionalRecord(INamedTypeSymbol type, out IMethodSymbol? primaryCtor)

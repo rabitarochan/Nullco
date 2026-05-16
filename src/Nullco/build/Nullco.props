@@ -1,0 +1,6 @@
+<Project>
+    <ItemGroup>
+        <CompilerVisibleProperty Include="NullcoDialect" />
+        <CompilerVisibleProperty Include="NullcoNamingConvention" />
+    </ItemGroup>
+</Project>

@@ -16,4 +16,5 @@ internal readonly record struct EntityColumnBinding(
 internal readonly record struct EntityShapeModel(
     string TypeFullName,
     EntityConstructionMode ConstructionMode,
-    EquatableArray<EntityColumnBinding> Columns);
+    EquatableArray<EntityColumnBinding> Columns,
+    string? TableName = null);

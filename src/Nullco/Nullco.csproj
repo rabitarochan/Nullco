@@ -37,6 +37,8 @@
     <ItemGroup>
         <!-- NuGet Analyzer Package 設定 -->
         <None Include="$(OutputPath)\$(AssemblyName).dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+        <!-- MSBuild プロパティ (NullcoDialect / NullcoNamingConvention) を CompilerVisibleProperty として伝搬 -->
+        <None Include="build/Nullco.props" Pack="true" PackagePath="build/Nullco.props" Visible="false" />
     </ItemGroup>
 
     <ItemGroup>

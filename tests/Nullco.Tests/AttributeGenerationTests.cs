@@ -82,4 +82,71 @@ public class AttributeGenerationTests : GeneratorTestBase
             (d.Id == "CS0246" || d.Id == "CS0234" || d.Id == "CS0103") &&
             d.GetMessage().Contains("NullcoQuery"));
     }
+
+    [Fact]
+    public void Generated_NullcoTableAttribute_targets_class_or_struct_with_name_property()
+    {
+        var result = RunGenerator();
+
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("NullcoAttributes.g.cs"));
+        var text = tree.GetText().ToString();
+
+        Assert.Contains("internal sealed class NullcoTableAttribute", text);
+        Assert.Contains("AttributeTargets.Class | global::System.AttributeTargets.Struct", text);
+        Assert.Contains("public NullcoTableAttribute(string name)", text);
+        Assert.Contains("public string Name { get; }", text);
+    }
+
+    [Fact]
+    public void Generated_NullcoColumnAttribute_targets_property_or_field_with_name_property()
+    {
+        var result = RunGenerator();
+
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("NullcoAttributes.g.cs"));
+        var text = tree.GetText().ToString();
+
+        Assert.Contains("internal sealed class NullcoColumnAttribute", text);
+        Assert.Contains("AttributeTargets.Property | global::System.AttributeTargets.Field", text);
+        Assert.Contains("public NullcoColumnAttribute(string name)", text);
+    }
+
+    [Fact]
+    public void Generated_NullcoDialectAttribute_targets_class_with_name_property()
+    {
+        var result = RunGenerator();
+
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("NullcoAttributes.g.cs"));
+        var text = tree.GetText().ToString();
+
+        Assert.Contains("internal sealed class NullcoDialectAttribute", text);
+        Assert.Contains("AttributeTargets.Class", text);
+        Assert.Contains("public NullcoDialectAttribute(string name)", text);
+    }
+
+    [Fact]
+    public void User_code_using_NullcoTable_NullcoColumn_NullcoDialect_does_not_raise_undefined_type_errors()
+    {
+        var source = """
+            using Nullco;
+
+            namespace Sample;
+
+            [NullcoTable("users")]
+            [NullcoDialect("Sqlite")]
+            public partial class UserRepository
+            {
+                [NullcoColumn("email")]
+                public string? Email { get; init; }
+            }
+            """;
+
+        var (_, diagnostics) = RunGeneratorWithDiagnostics(source);
+
+        Assert.DoesNotContain(diagnostics, d =>
+            d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error &&
+            (d.Id == "CS0246" || d.Id == "CS0234" || d.Id == "CS0103") &&
+            (d.GetMessage().Contains("NullcoTable")
+             || d.GetMessage().Contains("NullcoColumn")
+             || d.GetMessage().Contains("NullcoDialect")));
+    }
 }

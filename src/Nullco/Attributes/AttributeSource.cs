@@ -25,6 +25,39 @@ internal static class AttributeSource
             internal sealed class NullcoConnectionAttribute : global::System.Attribute
             {
             }
+
+            [global::System.AttributeUsage(global::System.AttributeTargets.Class | global::System.AttributeTargets.Struct, AllowMultiple = false, Inherited = false)]
+            internal sealed class NullcoTableAttribute : global::System.Attribute
+            {
+                public NullcoTableAttribute(string name)
+                {
+                    Name = name;
+                }
+
+                public string Name { get; }
+            }
+
+            [global::System.AttributeUsage(global::System.AttributeTargets.Property | global::System.AttributeTargets.Field, AllowMultiple = false, Inherited = false)]
+            internal sealed class NullcoColumnAttribute : global::System.Attribute
+            {
+                public NullcoColumnAttribute(string name)
+                {
+                    Name = name;
+                }
+
+                public string Name { get; }
+            }
+
+            [global::System.AttributeUsage(global::System.AttributeTargets.Class, AllowMultiple = false, Inherited = false)]
+            internal sealed class NullcoDialectAttribute : global::System.Attribute
+            {
+                public NullcoDialectAttribute(string name)
+                {
+                    Name = name;
+                }
+
+                public string Name { get; }
+            }
         }
         """;
 }
