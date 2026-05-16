@@ -10,27 +10,43 @@ internal static class ParameterBindingEmitter
     {
         foreach (var p in parameters)
         {
-            if (p.Kind != ParameterKind.Scalar)
+            if (p.Kind == ParameterKind.Scalar)
             {
-                // CancellationToken / Transaction / Poco / InClauseCollection は別 Emitter (v1 では Scalar 以外未対応)
+                EmitScalar(writer, dialect, cmdVarName, p.Name, p.Name, p.IsNullable, localSuffix: Capitalize(p.Name));
                 continue;
             }
 
-            var local = "p" + Capitalize(p.Name);
-            var placeholder = dialect.ParameterPrefix + p.Name;
+            if (p.Kind == ParameterKind.Poco)
+            {
+                for (var i = 0; i < p.ExpandedProperties.Length; i++)
+                {
+                    var prop = p.ExpandedProperties[i];
+                    var localSuffix = Capitalize(p.Name) + "_" + Capitalize(prop.SqlName);
+                    EmitScalar(writer, dialect, cmdVarName, prop.SqlName, prop.AccessExpression, prop.IsNullable, localSuffix);
+                }
+                continue;
+            }
 
-            writer.Write("var ").Write(local).Write(" = ").Write(cmdVarName).WriteLine(".CreateParameter();");
-            writer.Write(local).Write(".ParameterName = \"").Write(placeholder).WriteLine("\";");
-            if (p.IsNullable)
-            {
-                writer.Write(local).Write(".Value = (object?)").Write(p.Name).WriteLine(" ?? global::System.DBNull.Value;");
-            }
-            else
-            {
-                writer.Write(local).Write(".Value = ").Write(p.Name).WriteLine(";");
-            }
-            writer.Write(cmdVarName).Write(".Parameters.Add(").Write(local).WriteLine(");");
+            // CancellationToken / Transaction / InClauseCollection は別経路
         }
+    }
+
+    private static void EmitScalar(IndentedWriter writer, IDialect dialect, string cmdVarName, string sqlName, string valueExpression, bool isNullable, string localSuffix)
+    {
+        var local = "p" + localSuffix;
+        var placeholder = dialect.ParameterPrefix + sqlName;
+
+        writer.Write("var ").Write(local).Write(" = ").Write(cmdVarName).WriteLine(".CreateParameter();");
+        writer.Write(local).Write(".ParameterName = \"").Write(placeholder).WriteLine("\";");
+        if (isNullable)
+        {
+            writer.Write(local).Write(".Value = (object?)").Write(valueExpression).WriteLine(" ?? global::System.DBNull.Value;");
+        }
+        else
+        {
+            writer.Write(local).Write(".Value = ").Write(valueExpression).WriteLine(";");
+        }
+        writer.Write(cmdVarName).Write(".Parameters.Add(").Write(local).WriteLine(");");
     }
 
     private static string Capitalize(string s)

@@ -1,5 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Nullco.Models;
+using Nullco.Naming;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -87,11 +88,15 @@ internal static class ParameterBinder
             var kind = ClassifyDataParameter(p, placeholders);
             var isNullable = IsNullableParameter(p.Type);
             var typeFullName = FormatType(p.Type);
+            var expandedProps = kind == ParameterKind.Poco
+                ? BuildPocoExpansion(p, placeholders)
+                : EquatableArray<PocoPropertyBinding>.Empty;
             resultParams.Add(new ParameterModel(
                 Name: p.Name,
                 TypeFullName: typeFullName,
                 Kind: kind,
-                IsNullable: isNullable));
+                IsNullable: isNullable,
+                ExpandedProperties: expandedProps));
             signatureParams.Add(new MethodSignatureParameter(
                 Name: p.Name,
                 TypeFullName: typeFullName,
@@ -222,9 +227,107 @@ internal static class ParameterBinder
             return ParameterKind.InClauseCollection;
         }
 
-        // 名前一致がなくても Scalar として残しておく (E-9 で NULL004 を出す)
-        _ = placeholders;
+        if (IsPocoCandidate(parameter.Type))
+        {
+            // 名前一致するスカラー引数として扱える ─ ただし SQL プレースホルダが
+            // 引数名と一致しない場合に限り POCO 展開対象とする
+            var nameMatches = placeholders.Contains(parameter.Name);
+            if (!nameMatches)
+            {
+                return ParameterKind.Poco;
+            }
+        }
+
         return ParameterKind.Scalar;
+    }
+
+    private static bool IsPocoCandidate(ITypeSymbol type)
+    {
+        if (type.SpecialType != SpecialType.None)
+        {
+            return false;
+        }
+        if (type is INamedTypeSymbol named
+            && named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+        {
+            return false;
+        }
+        if (type.TypeKind != TypeKind.Class
+            && type.TypeKind != TypeKind.Struct
+            && !(type is INamedTypeSymbol n && n.IsRecord))
+        {
+            return false;
+        }
+        // 名前空間で明らかな除外
+        var ns = type.ContainingNamespace?.ToDisplayString() ?? string.Empty;
+        if (ns is "System" or "System.Threading" or "System.Threading.Tasks" or "System.Data" or "System.Data.Common")
+        {
+            return false;
+        }
+        // 一応既知名で弾く
+        var fq = type.ToDisplayString(FullyQualifiedNoGlobal);
+        if (fq is "System.DateTime" or "System.DateTimeOffset" or "System.Guid" or "System.TimeSpan"
+            or "System.DateOnly" or "System.TimeOnly")
+        {
+            return false;
+        }
+        return true;
+    }
+
+    private static EquatableArray<PocoPropertyBinding> BuildPocoExpansion(IParameterSymbol parameter, HashSet<string> placeholders)
+    {
+        if (parameter.Type is not INamedTypeSymbol named)
+        {
+            return EquatableArray<PocoPropertyBinding>.Empty;
+        }
+
+        var bindings = new List<PocoPropertyBinding>();
+        foreach (var member in named.GetMembers())
+        {
+            if (member is not IPropertySymbol prop)
+            {
+                continue;
+            }
+            if (prop.IsStatic || prop.IsImplicitlyDeclared)
+            {
+                continue;
+            }
+            if (prop.DeclaredAccessibility != Accessibility.Public)
+            {
+                continue;
+            }
+            if (prop.GetMethod is null || prop.GetMethod.DeclaredAccessibility != Accessibility.Public)
+            {
+                continue;
+            }
+
+            // SqlName は snake_case 化
+            var sqlName = NamingConvention.ToSnakeCase(prop.Name);
+
+            // SQL placeholders と一致するもののみ採用 (ただし v1 では空でも一致を信用しない:
+            // E-9 で NULL004 を出すため、ここでは「placeholders に含まれている」もののみ採用する
+            // が、 placeholders が空 (= SQL を解析できなかった) ケースでは全件採用する)
+            if (placeholders.Count > 0 && !placeholders.Contains(sqlName) && !placeholders.Contains(prop.Name))
+            {
+                continue;
+            }
+
+            // 一致したらキー名は placeholders 側のものに揃える
+            string keySqlName = sqlName;
+            if (placeholders.Contains(prop.Name) && !placeholders.Contains(sqlName))
+            {
+                keySqlName = prop.Name;
+            }
+
+            var access = parameter.Name + "." + prop.Name;
+            var typeFullName = FormatType(prop.Type);
+            var isNullable = IsNullableParameter(prop.Type);
+            bindings.Add(new PocoPropertyBinding(keySqlName, access, typeFullName, isNullable));
+        }
+
+        return bindings.Count == 0
+            ? EquatableArray<PocoPropertyBinding>.Empty
+            : new EquatableArray<PocoPropertyBinding>(bindings.ToArray());
     }
 
     private static bool IsIEnumerableLike(ITypeSymbol type)

@@ -276,12 +276,177 @@ public class MethodEmitterTests
         var writer = new IndentedWriter();
         var method = SyncSingleEntityMethod() with
         {
-            ReturnShape = new ReturnShape(ReturnShapeKind.Scalar, "int", IsAsync: false, IsNullable: false, IsCollection: false),
+            ReturnShape = new ReturnShape(ReturnShapeKind.Unknown, string.Empty, IsAsync: false, IsNullable: false, IsCollection: false),
             Entity = null,
         };
 
         MethodEmitter.Emit(writer, method, DefaultDialect.Instance, "_connection");
 
         Assert.Equal(string.Empty, writer.ToString());
+    }
+
+    private static QueryMethodModel ScalarCountMethod() =>
+        new(
+            MethodName: "Count",
+            Sql: "SELECT COUNT(*) FROM users",
+            ReturnShape: new ReturnShape(ReturnShapeKind.Scalar, "int", IsAsync: false, IsNullable: false, IsCollection: false),
+            Entity: null,
+            Parameters: EquatableArray<ParameterModel>.Empty,
+            SignatureParameters: EquatableArray<MethodSignatureParameter>.Empty,
+            CancellationTokenParamName: null,
+            TransactionParamName: null,
+            DialectTypeName: null,
+            Location: default);
+
+    private static QueryMethodModel NonQueryDeleteMethod() =>
+        new(
+            MethodName: "Delete",
+            Sql: "DELETE FROM users WHERE id = @id",
+            ReturnShape: new ReturnShape(ReturnShapeKind.Scalar, "int", IsAsync: false, IsNullable: false, IsCollection: false),
+            Entity: null,
+            Parameters: new EquatableArray<ParameterModel>(new[]
+            {
+                new ParameterModel("id", "int", ParameterKind.Scalar, IsNullable: false),
+            }),
+            SignatureParameters: new EquatableArray<MethodSignatureParameter>(new[]
+            {
+                DataSig("id", "int"),
+            }),
+            CancellationTokenParamName: null,
+            TransactionParamName: null,
+            DialectTypeName: null,
+            Location: default);
+
+    private static QueryMethodModel AsyncTaskUpdateMethod() =>
+        new(
+            MethodName: "UpdateNameAsync",
+            Sql: "UPDATE users SET name = @name WHERE id = @id",
+            ReturnShape: new ReturnShape(ReturnShapeKind.Task, string.Empty, IsAsync: true, IsNullable: false, IsCollection: false),
+            Entity: null,
+            Parameters: new EquatableArray<ParameterModel>(new[]
+            {
+                new ParameterModel("id", "int", ParameterKind.Scalar, IsNullable: false),
+                new ParameterModel("name", "string", ParameterKind.Scalar, IsNullable: false),
+            }),
+            SignatureParameters: new EquatableArray<MethodSignatureParameter>(new[]
+            {
+                DataSig("id", "int"),
+                DataSig("name", "string"),
+                CtSig("ct"),
+            }),
+            CancellationTokenParamName: "ct",
+            TransactionParamName: null,
+            DialectTypeName: null,
+            Location: default);
+
+    private static QueryMethodModel PocoInsertMethod() =>
+        new(
+            MethodName: "Insert",
+            Sql: "INSERT INTO users (id, name, email) VALUES (@id, @name, @email)",
+            ReturnShape: new ReturnShape(ReturnShapeKind.Scalar, "int", IsAsync: false, IsNullable: false, IsCollection: false),
+            Entity: null,
+            Parameters: new EquatableArray<ParameterModel>(new[]
+            {
+                new ParameterModel(
+                    "user",
+                    "Sample.User",
+                    ParameterKind.Poco,
+                    IsNullable: false,
+                    ExpandedProperties: new EquatableArray<PocoPropertyBinding>(new[]
+                    {
+                        new PocoPropertyBinding("id", "user.Id", "int", IsNullable: false),
+                        new PocoPropertyBinding("name", "user.Name", "string", IsNullable: false),
+                        new PocoPropertyBinding("email", "user.Email", "string", IsNullable: true),
+                    })),
+            }),
+            SignatureParameters: new EquatableArray<MethodSignatureParameter>(new[]
+            {
+                DataSig("user", "Sample.User"),
+            }),
+            CancellationTokenParamName: null,
+            TransactionParamName: null,
+            DialectTypeName: null,
+            Location: default);
+
+    [Fact]
+    public void Scalar_select_emits_ExecuteScalar_with_cast()
+    {
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, ScalarCountMethod(), DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        Assert.Contains("public partial int Count()", output);
+        Assert.Contains("cmd.CommandText = \"SELECT COUNT(*) FROM users\";", output);
+        Assert.Contains("var __result = cmd.ExecuteScalar();", output);
+        Assert.Contains("if (__result is null or global::System.DBNull) throw new global::System.InvalidOperationException(", output);
+        Assert.Contains("return (int)global::System.Convert.ChangeType(__result, typeof(int), global::System.Globalization.CultureInfo.InvariantCulture);", output);
+    }
+
+    [Fact]
+    public void Scalar_nullable_string_returns_null_on_DBNull()
+    {
+        var writer = new IndentedWriter();
+        var method = ScalarCountMethod() with
+        {
+            MethodName = "FindName",
+            Sql = "SELECT name FROM users WHERE id = @id",
+            ReturnShape = new ReturnShape(ReturnShapeKind.Scalar, "string", IsAsync: false, IsNullable: true, IsCollection: false),
+            Parameters = new EquatableArray<ParameterModel>(new[]
+            {
+                new ParameterModel("id", "int", ParameterKind.Scalar, IsNullable: false),
+            }),
+            SignatureParameters = new EquatableArray<MethodSignatureParameter>(new[]
+            {
+                DataSig("id", "int"),
+            }),
+        };
+
+        MethodEmitter.Emit(writer, method, DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        Assert.Contains("public partial string? FindName(int id)", output);
+        Assert.Contains("var __result = cmd.ExecuteScalar();", output);
+        Assert.Contains("if (__result is null or global::System.DBNull) return default(string?);", output);
+        Assert.Contains("return (string)__result;", output);
+        Assert.DoesNotContain("ChangeType(__result, typeof(string)", output);
+    }
+
+    [Fact]
+    public void Int_returning_method_with_non_select_sql_emits_ExecuteNonQuery()
+    {
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, NonQueryDeleteMethod(), DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        Assert.Contains("public partial int Delete(int id)", output);
+        Assert.Contains("cmd.CommandText = \"DELETE FROM users WHERE id = @id\";", output);
+        Assert.Contains("return cmd.ExecuteNonQuery();", output);
+        Assert.DoesNotContain("ExecuteScalar", output);
+    }
+
+    [Fact]
+    public void Async_Task_returning_method_emits_ExecuteNonQueryAsync_without_return()
+    {
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, AsyncTaskUpdateMethod(), DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        Assert.Contains("public async partial global::System.Threading.Tasks.Task UpdateNameAsync(int id, string name, global::System.Threading.CancellationToken ct)", output);
+        Assert.Contains("await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);", output);
+        Assert.DoesNotContain("return ", output);
+    }
+
+    [Fact]
+    public void Poco_parameter_expanded_into_separate_bindings_in_generated_code()
+    {
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, PocoInsertMethod(), DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        Assert.Contains("public partial int Insert(global::Sample.User user)", output);
+        Assert.Contains("pUser_Id.ParameterName = \"@id\";", output);
+        Assert.Contains("pUser_Id.Value = user.Id;", output);
+        Assert.Contains("pUser_Email.Value = (object?)user.Email ?? global::System.DBNull.Value;", output);
+        Assert.Contains("return cmd.ExecuteNonQuery();", output);
     }
 }

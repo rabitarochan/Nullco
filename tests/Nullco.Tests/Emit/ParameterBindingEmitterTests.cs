@@ -59,6 +59,37 @@ public class ParameterBindingEmitterTests
     }
 
     [Fact]
+    public void Poco_parameter_emits_one_create_block_per_expanded_property()
+    {
+        var writer = new IndentedWriter();
+        var parameters = new[]
+        {
+            new ParameterModel(
+                "user",
+                "Sample.User",
+                ParameterKind.Poco,
+                IsNullable: false,
+                ExpandedProperties: new EquatableArray<PocoPropertyBinding>(new[]
+                {
+                    new PocoPropertyBinding("id", "user.Id", "int", IsNullable: false),
+                    new PocoPropertyBinding("name", "user.Name", "string", IsNullable: false),
+                    new PocoPropertyBinding("email", "user.Email", "string", IsNullable: true),
+                })),
+        };
+
+        ParameterBindingEmitter.Emit(writer, parameters, DefaultDialect.Instance, "cmd");
+
+        var output = writer.ToString();
+        Assert.Contains("pUser_Id.ParameterName = \"@id\";", output);
+        Assert.Contains("pUser_Id.Value = user.Id;", output);
+        Assert.Contains("pUser_Name.ParameterName = \"@name\";", output);
+        Assert.Contains("pUser_Name.Value = user.Name;", output);
+        Assert.Contains("pUser_Email.ParameterName = \"@email\";", output);
+        Assert.Contains("pUser_Email.Value = (object?)user.Email ?? global::System.DBNull.Value;", output);
+        Assert.Contains("cmd.Parameters.Add(pUser_Id);", output);
+    }
+
+    [Fact]
     public void Multiple_scalar_parameters_are_emitted_in_order()
     {
         var writer = new IndentedWriter();

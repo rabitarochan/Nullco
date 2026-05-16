@@ -56,12 +56,18 @@ internal static class RepositoryEmitter
 
     private static bool IsEmittable(QueryMethodModel method)
     {
-        if (method.Entity is null)
+        switch (method.ReturnShape.Kind)
         {
-            return false;
+            case ReturnShapeKind.SingleEntity:
+            case ReturnShapeKind.Collection:
+            case ReturnShapeKind.AsyncEnumerable:
+                return method.Entity is not null;
+            case ReturnShapeKind.Scalar:
+            case ReturnShapeKind.Void:
+            case ReturnShapeKind.Task:
+                return true;
+            default:
+                return false;
         }
-        return method.ReturnShape.Kind is ReturnShapeKind.SingleEntity
-            or ReturnShapeKind.Collection
-            or ReturnShapeKind.AsyncEnumerable;
     }
 }

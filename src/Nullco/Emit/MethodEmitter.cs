@@ -20,10 +20,161 @@ internal static class MethodEmitter
             case ReturnShapeKind.AsyncEnumerable when method.Entity is not null:
                 EmitAsyncEnumerable(writer, method, dialect, connectionMemberName);
                 return;
+            case ReturnShapeKind.Scalar:
+                if (IsRowCountScalar(method))
+                {
+                    EmitNonQuery(writer, method, dialect, connectionMemberName, hasReturn: true);
+                }
+                else
+                {
+                    EmitScalar(writer, method, dialect, connectionMemberName);
+                }
+                return;
+            case ReturnShapeKind.Void:
+            case ReturnShapeKind.Task:
+                EmitNonQuery(writer, method, dialect, connectionMemberName, hasReturn: false);
+                return;
             default:
-                // v1 では Scalar / Void / NonQuery / Task は E-8 で対応
                 return;
         }
+    }
+
+    private static bool IsRowCountScalar(QueryMethodModel method)
+    {
+        if (method.ReturnShape.Kind != ReturnShapeKind.Scalar)
+        {
+            return false;
+        }
+        if (method.ReturnShape.IsNullable)
+        {
+            return false;
+        }
+        // 整数系のみ rowcount 候補とする
+        var et = method.ReturnShape.ElementType;
+        if (et is not ("int" or "long"))
+        {
+            return false;
+        }
+        return !SqlStartsWithSelect(method.Sql);
+    }
+
+    internal static bool SqlStartsWithSelect(string sql)
+    {
+        if (string.IsNullOrWhiteSpace(sql))
+        {
+            return false;
+        }
+        var trimmed = sql.TrimStart();
+        return trimmed.Length >= 6
+            && char.ToUpperInvariant(trimmed[0]) == 'S'
+            && char.ToUpperInvariant(trimmed[1]) == 'E'
+            && char.ToUpperInvariant(trimmed[2]) == 'L'
+            && char.ToUpperInvariant(trimmed[3]) == 'E'
+            && char.ToUpperInvariant(trimmed[4]) == 'C'
+            && char.ToUpperInvariant(trimmed[5]) == 'T'
+            && (trimmed.Length == 6 || char.IsWhiteSpace(trimmed[6]));
+    }
+
+    // ---------- Scalar (ExecuteScalar) ----------
+    private static void EmitScalar(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection)
+    {
+        var isAsync = method.ReturnShape.IsAsync;
+        var ctVar = method.CancellationTokenParamName ?? "default(global::System.Threading.CancellationToken)";
+        var elementType = FormatScalarReturnType(method.ReturnShape.ElementType);
+        var isNullable = method.ReturnShape.IsNullable;
+
+        EmitSignature(writer, method);
+        using (writer.BeginBlock())
+        {
+            EmitCommandSetup(writer, method, dialect, connection, isAsync);
+            EmitOpenConnection(writer, connection, isAsync, ctVar);
+
+            if (isAsync)
+            {
+                writer.Write("var __result = await cmd.ExecuteScalarAsync(").Write(ctVar).WriteLine(").ConfigureAwait(false);");
+            }
+            else
+            {
+                writer.WriteLine("var __result = cmd.ExecuteScalar();");
+            }
+
+            if (isNullable)
+            {
+                writer.Write("if (__result is null or global::System.DBNull) return ").Write(DefaultLiteralForNullable(elementType)).WriteLine(";");
+                writer.Write("return ").Write(BuildScalarConversion(elementType, "__result")).WriteLine(";");
+            }
+            else
+            {
+                writer.WriteLine("if (__result is null or global::System.DBNull) throw new global::System.InvalidOperationException(\"Sequence contains no elements.\");");
+                writer.Write("return ").Write(BuildScalarConversion(elementType, "__result")).WriteLine(";");
+            }
+        }
+    }
+
+    private static string BuildScalarConversion(string elementType, string source)
+    {
+        // 数値系は ADO.NET ドライバによって型が揺れる (SQLite COUNT(*) は Int64 など)。
+        // 数値系・bool・decimal は Convert.ChangeType で揃える。それ以外は素直にキャスト。
+        if (IsConvertibleNumericOrBool(elementType))
+        {
+            return "(" + elementType + ")global::System.Convert.ChangeType(" + source + ", typeof(" + elementType + "), global::System.Globalization.CultureInfo.InvariantCulture)";
+        }
+        return "(" + elementType + ")" + source;
+    }
+
+    private static bool IsConvertibleNumericOrBool(string elementType) => elementType is
+        "bool" or "byte" or "sbyte" or "short" or "ushort" or "int" or "uint" or "long" or "ulong"
+        or "float" or "double" or "decimal" or "char";
+
+    private static string DefaultLiteralForNullable(string elementType)
+    {
+        // value type は default(T?) でなく default で良い (Nullable<T>)、参照型なら null
+        return "default(" + elementType + "?)";
+    }
+
+    // ---------- NonQuery (ExecuteNonQuery) ----------
+    private static void EmitNonQuery(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, bool hasReturn)
+    {
+        var isAsync = method.ReturnShape.IsAsync;
+        var ctVar = method.CancellationTokenParamName ?? "default(global::System.Threading.CancellationToken)";
+
+        EmitSignature(writer, method);
+        using (writer.BeginBlock())
+        {
+            EmitCommandSetup(writer, method, dialect, connection, isAsync);
+            EmitOpenConnection(writer, connection, isAsync, ctVar);
+
+            if (isAsync)
+            {
+                if (hasReturn)
+                {
+                    var elementType = FormatScalarReturnType(method.ReturnShape.ElementType);
+                    writer.Write("var __result = await cmd.ExecuteNonQueryAsync(").Write(ctVar).WriteLine(").ConfigureAwait(false);");
+                    writer.Write("return (").Write(elementType).WriteLine(")__result;");
+                }
+                else
+                {
+                    writer.Write("await cmd.ExecuteNonQueryAsync(").Write(ctVar).WriteLine(").ConfigureAwait(false);");
+                }
+            }
+            else
+            {
+                if (hasReturn)
+                {
+                    writer.WriteLine("return cmd.ExecuteNonQuery();");
+                }
+                else
+                {
+                    writer.WriteLine("cmd.ExecuteNonQuery();");
+                }
+            }
+        }
+    }
+
+    private static string FormatScalarReturnType(string elementType)
+    {
+        // ElementType は ReturnShapeAnalyzer の FormatType によって "int" / "string" / "Sample.Foo" のいずれか
+        return IsPrimitiveTypeKeyword(elementType) ? elementType : "global::" + elementType;
     }
 
     // ---------- SingleEntity ----------
@@ -163,7 +314,6 @@ internal static class MethodEmitter
             var p = FindParameter(method, exp.ParamName);
             if (p is null) continue;
             var elementType = ExtractElementType(p.Value.TypeFullName);
-            var head = "global::" + p.Value.TypeFullName;
             writer.Write("var __").Write(exp.ParamName).Write(" = ").Write(exp.ParamName)
                   .Write(" as global::System.Collections.Generic.IReadOnlyList<").Write(elementType).Write(">")
                   .Write(" ?? global::System.Linq.Enumerable.ToList(").Write(exp.ParamName).WriteLine(");");
@@ -282,7 +432,6 @@ internal static class MethodEmitter
     // ---------- Signature ----------
     private static void EmitSignature(IndentedWriter writer, QueryMethodModel method)
     {
-        var entityFullName = "global::" + method.Entity!.Value.TypeFullName;
         var isAsync = method.ReturnShape.IsAsync;
         var nullableMark = method.ReturnShape.IsNullable ? "?" : string.Empty;
         var isAsyncEnumerable = method.ReturnShape.Kind == ReturnShapeKind.AsyncEnumerable;
@@ -298,17 +447,21 @@ internal static class MethodEmitter
         switch (method.ReturnShape.Kind)
         {
             case ReturnShapeKind.SingleEntity:
-                if (isAsync)
                 {
-                    sb.Append("global::System.Threading.Tasks.Task<").Append(entityFullName).Append(nullableMark).Append('>');
-                }
-                else
-                {
-                    sb.Append(entityFullName).Append(nullableMark);
+                    var entityFullName = "global::" + method.Entity!.Value.TypeFullName;
+                    if (isAsync)
+                    {
+                        sb.Append("global::System.Threading.Tasks.Task<").Append(entityFullName).Append(nullableMark).Append('>');
+                    }
+                    else
+                    {
+                        sb.Append(entityFullName).Append(nullableMark);
+                    }
                 }
                 break;
             case ReturnShapeKind.Collection:
                 {
+                    var entityFullName = "global::" + method.Entity!.Value.TypeFullName;
                     var list = "global::System.Collections.Generic.List<" + entityFullName + ">";
                     if (isAsync)
                     {
@@ -321,7 +474,29 @@ internal static class MethodEmitter
                 }
                 break;
             case ReturnShapeKind.AsyncEnumerable:
-                sb.Append("global::System.Collections.Generic.IAsyncEnumerable<").Append(entityFullName).Append('>');
+                {
+                    var entityFullName = "global::" + method.Entity!.Value.TypeFullName;
+                    sb.Append("global::System.Collections.Generic.IAsyncEnumerable<").Append(entityFullName).Append('>');
+                }
+                break;
+            case ReturnShapeKind.Scalar:
+                {
+                    var et = FormatScalarReturnType(method.ReturnShape.ElementType);
+                    if (isAsync)
+                    {
+                        sb.Append("global::System.Threading.Tasks.Task<").Append(et).Append(nullableMark).Append('>');
+                    }
+                    else
+                    {
+                        sb.Append(et).Append(nullableMark);
+                    }
+                }
+                break;
+            case ReturnShapeKind.Void:
+                sb.Append("void");
+                break;
+            case ReturnShapeKind.Task:
+                sb.Append("global::System.Threading.Tasks.Task");
                 break;
         }
 

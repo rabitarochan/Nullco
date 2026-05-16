@@ -55,14 +55,21 @@ public class NullcoSourceGenerator : IIncrementalGenerator
                 return;
             }
 
-            // v1 で生成可能なメソッド (SingleEntity / Collection / AsyncEnumerable) が無ければ生成しない
+            // v1 で生成可能なメソッドが少なくとも 1 つ無ければ生成しない
             var hasGeneratable = false;
             foreach (var m in repo.Methods)
             {
-                if (m.Entity is null) continue;
                 if (m.ReturnShape.Kind is ReturnShapeKind.SingleEntity
                     or ReturnShapeKind.Collection
                     or ReturnShapeKind.AsyncEnumerable)
+                {
+                    if (m.Entity is null) continue;
+                    hasGeneratable = true;
+                    break;
+                }
+                if (m.ReturnShape.Kind is ReturnShapeKind.Scalar
+                    or ReturnShapeKind.Void
+                    or ReturnShapeKind.Task)
                 {
                     hasGeneratable = true;
                     break;

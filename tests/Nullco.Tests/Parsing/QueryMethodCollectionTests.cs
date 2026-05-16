@@ -122,7 +122,7 @@ public class QueryMethodCollectionTests : GeneratorTestBase
     }
 
     [Fact]
-    public void Method_with_unsupported_return_shape_is_skipped()
+    public void Scalar_int_select_method_emits_ExecuteScalar_path()
     {
         var source = """
             using System.Data.Common;
@@ -134,14 +134,138 @@ public class QueryMethodCollectionTests : GeneratorTestBase
             {
                 private readonly DbConnection _connection = null!;
 
-                [NullcoQuery("SELECT 1")]
-                public partial int Get();
+                [NullcoQuery("SELECT COUNT(*) FROM users")]
+                public partial int Count();
+            }
+            """;
+
+        var (driver, diagnostics) = RunGeneratorWithDiagnostics(source);
+
+        var tree = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        var text = tree.GetText().ToString();
+        Assert.Contains("public partial int Count()", text);
+        Assert.Contains("var __result = cmd.ExecuteScalar();", text);
+        Assert.Contains("(int)global::System.Convert.ChangeType(__result", text);
+
+        var errors = diagnostics.Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error && d.Id.StartsWith("CS")).ToList();
+        Assert.True(errors.Count == 0, "CS errors: " + string.Join(" | ", errors.Select(e => e.Id + ":" + e.GetMessage())));
+    }
+
+    [Fact]
+    public void Int_returning_non_select_sql_emits_ExecuteNonQuery_path()
+    {
+        var source = """
+            using System.Data.Common;
+            using Nullco;
+
+            namespace Sample;
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                [NullcoQuery("DELETE FROM users WHERE id = @id")]
+                public partial int Delete(int id);
+            }
+            """;
+
+        var (driver, diagnostics) = RunGeneratorWithDiagnostics(source);
+
+        var tree = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        var text = tree.GetText().ToString();
+        Assert.Contains("public partial int Delete(int id)", text);
+        Assert.Contains("return cmd.ExecuteNonQuery();", text);
+        Assert.DoesNotContain("ExecuteScalar", text);
+
+        var errors = diagnostics.Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error && d.Id.StartsWith("CS")).ToList();
+        Assert.True(errors.Count == 0, "CS errors: " + string.Join(" | ", errors.Select(e => e.Id + ":" + e.GetMessage())));
+    }
+
+    [Fact]
+    public void Task_returning_async_update_emits_ExecuteNonQueryAsync_without_return()
+    {
+        var source = """
+            using System.Data.Common;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Nullco;
+
+            namespace Sample;
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                [NullcoQuery("UPDATE users SET name = @name WHERE id = @id")]
+                public partial Task UpdateNameAsync(int id, string name, CancellationToken ct);
+            }
+            """;
+
+        var (driver, diagnostics) = RunGeneratorWithDiagnostics(source);
+
+        var tree = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        var text = tree.GetText().ToString();
+        Assert.Contains("public async partial global::System.Threading.Tasks.Task UpdateNameAsync(int id, string name, global::System.Threading.CancellationToken ct)", text);
+        Assert.Contains("await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);", text);
+
+        var errors = diagnostics.Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error && d.Id.StartsWith("CS")).ToList();
+        Assert.True(errors.Count == 0, "CS errors: " + string.Join(" | ", errors.Select(e => e.Id + ":" + e.GetMessage())));
+    }
+
+    [Fact]
+    public void Poco_parameter_is_expanded_into_property_bindings_and_compiles()
+    {
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{UserPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                [NullcoQuery("INSERT INTO users (id, name, email) VALUES (@id, @name, @email)")]
+                public partial int Insert(User user);
+            }
+            """;
+
+        var (driver, diagnostics) = RunGeneratorWithDiagnostics(source);
+
+        var tree = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        var text = tree.GetText().ToString();
+        Assert.Contains("public partial int Insert(global::Sample.User user)", text);
+        Assert.Contains("pUser_Id.ParameterName = \"@id\";", text);
+        Assert.Contains("pUser_Id.Value = user.Id;", text);
+        Assert.Contains("pUser_Email.Value = (object?)user.Email ?? global::System.DBNull.Value;", text);
+        Assert.Contains("return cmd.ExecuteNonQuery();", text);
+
+        var errors = diagnostics.Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error && d.Id.StartsWith("CS")).ToList();
+        Assert.True(errors.Count == 0, "CS errors: " + string.Join(" | ", errors.Select(e => e.Id + ":" + e.GetMessage())));
+    }
+
+    [Fact]
+    public void Method_with_truly_unsupported_return_shape_is_skipped()
+    {
+        var source = """
+            using System.Collections.Generic;
+            using System.Data.Common;
+            using Nullco;
+
+            namespace Sample;
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                [NullcoQuery("SELECT 1, 2")]
+                public partial Dictionary<int, string> Get();
             }
             """;
 
         var result = RunGenerator(source);
 
-        // Scalar 戻り値 (int) は v1 未対応 → 生成スキップ
+        // Unknown shape は v1 で未対応 → 生成スキップ
         Assert.DoesNotContain(result.GeneratedTrees, t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
     }
 

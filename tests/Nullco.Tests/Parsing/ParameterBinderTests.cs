@@ -115,4 +115,86 @@ public class ParameterBinderTests
         Assert.Single(result.Parameters);
         Assert.Equal(ParameterKind.Scalar, result.Parameters[0].Kind);
     }
+
+    private static (IMethodSymbol Method, Compilation Compilation) CompileWithUserType(string body)
+    {
+        var source = $$"""
+            using System.Collections.Generic;
+            using System.Data.Common;
+            using System.Threading;
+            using System.Threading.Tasks;
+
+            public sealed record User(int Id, string Name, string? Email);
+
+            public class C
+            {
+                {{body}}
+            }
+            """;
+        var tree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Latest));
+        var compilation = CSharpCompilation.Create(
+            "P",
+            new[] { tree },
+            Net80.References.All,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+
+        var type = (INamedTypeSymbol)compilation.GetSymbolsWithName("C").Single();
+        var method = type.GetMembers().OfType<IMethodSymbol>().First(m => m.MethodKind == MethodKind.Ordinary);
+        return (method, compilation);
+    }
+
+    [Fact]
+    public void POCO_parameter_is_classified_Poco_and_expanded_into_properties()
+    {
+        var (m, c) = CompileWithUserType("public void M(User user) {}");
+        var sql = "INSERT INTO users (id, name, email) VALUES (@id, @name, @email)";
+
+        var result = ParameterBinder.Bind(m, sql, c, default);
+
+        Assert.Single(result.Parameters);
+        var p = result.Parameters[0];
+        Assert.Equal(ParameterKind.Poco, p.Kind);
+        Assert.Equal("user", p.Name);
+        Assert.Equal(3, p.ExpandedProperties.Length);
+
+        var sqlNames = p.ExpandedProperties.ToArray().Select(b => b.SqlName).ToArray();
+        Assert.Contains("id", sqlNames);
+        Assert.Contains("name", sqlNames);
+        Assert.Contains("email", sqlNames);
+
+        var id = p.ExpandedProperties.ToArray().Single(b => b.SqlName == "id");
+        Assert.Equal("user.Id", id.AccessExpression);
+        Assert.Equal("int", id.TypeFullName);
+        Assert.False(id.IsNullable);
+
+        var email = p.ExpandedProperties.ToArray().Single(b => b.SqlName == "email");
+        Assert.True(email.IsNullable);
+    }
+
+    [Fact]
+    public void POCO_with_name_matching_placeholder_is_treated_as_scalar_not_poco()
+    {
+        var (m, c) = CompileWithUserType("public void M(User user) {}");
+        var sql = "SELECT 1 FROM t WHERE k = @user";
+
+        var result = ParameterBinder.Bind(m, sql, c, default);
+
+        Assert.Single(result.Parameters);
+        Assert.Equal(ParameterKind.Scalar, result.Parameters[0].Kind);
+        Assert.True(result.Parameters[0].ExpandedProperties.Length == 0);
+    }
+
+    [Fact]
+    public void POCO_expansion_filters_to_properties_present_in_sql()
+    {
+        var (m, c) = CompileWithUserType("public void M(User user) {}");
+        var sql = "UPDATE users SET name = @name WHERE id = @id";
+
+        var result = ParameterBinder.Bind(m, sql, c, default);
+
+        Assert.Equal(ParameterKind.Poco, result.Parameters[0].Kind);
+        Assert.Equal(2, result.Parameters[0].ExpandedProperties.Length);
+        var sqlNames = result.Parameters[0].ExpandedProperties.ToArray().Select(b => b.SqlName).ToArray();
+        Assert.DoesNotContain("email", sqlNames);
+    }
 }

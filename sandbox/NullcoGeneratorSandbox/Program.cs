@@ -41,3 +41,18 @@ await foreach (var u in repo.StreamAll(CancellationToken.None))
 {
     Console.WriteLine($"  {u}");
 }
+
+Console.WriteLine($"Count() -> {repo.Count()}");
+Console.WriteLine($"FindName(1) -> {repo.FindName(1)}");
+Console.WriteLine($"FindName(999) -> {(repo.FindName(999) is null ? "null" : repo.FindName(999))}");
+
+var inserted = repo.Insert(new User(4, "dave", "dave@example.com"));
+Console.WriteLine($"Insert(dave) -> {inserted} row(s)");
+
+var deleted = repo.Delete(2);
+Console.WriteLine($"Delete(2) -> {deleted} row(s)");
+
+await repo.UpdateNameAsync(1, "alice2", CancellationToken.None);
+Console.WriteLine($"UpdateNameAsync(1, 'alice2') -> name now '{repo.FindName(1)}'");
+
+Console.WriteLine($"Count() after mods -> {repo.Count()}");
