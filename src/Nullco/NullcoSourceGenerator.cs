@@ -21,6 +21,7 @@ public class NullcoSourceGenerator : IIncrementalGenerator
     internal const string NullcoQueryAttributeMetadataName = "Nullco.NullcoQueryAttribute";
     internal const string BuildPropertyDefaultDialect = "build_property.NullcoDialect";
     internal const string BuildPropertyNamingConvention = "build_property.NullcoNamingConvention";
+    internal const string BuildPropertyConfigureAwait = "build_property.NullcoConfigureAwait";
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
@@ -120,7 +121,7 @@ public class NullcoSourceGenerator : IIncrementalGenerator
                 return;
             }
 
-            var source = RepositoryEmitter.Emit(repo, dialect);
+            var source = RepositoryEmitter.Emit(repo, dialect, options);
 
             var hintName = string.IsNullOrEmpty(repo.Namespace)
                 ? $"{repo.ClassName}.g.cs"
@@ -134,6 +135,7 @@ public class NullcoSourceGenerator : IIncrementalGenerator
         var global = provider.GlobalOptions;
         string? defaultDialect = null;
         string? namingConvention = null;
+        var configureAwait = false;
         if (global.TryGetValue(BuildPropertyDefaultDialect, out var d) && !string.IsNullOrWhiteSpace(d))
         {
             defaultDialect = d;
@@ -142,7 +144,12 @@ public class NullcoSourceGenerator : IIncrementalGenerator
         {
             namingConvention = n;
         }
-        return new NullcoBuildOptions(defaultDialect, namingConvention);
+        if (global.TryGetValue(BuildPropertyConfigureAwait, out var c)
+            && bool.TryParse(c, out var parsed))
+        {
+            configureAwait = parsed;
+        }
+        return new NullcoBuildOptions(defaultDialect, namingConvention, configureAwait);
     }
 
     private static bool IsCandidateRepositoryType(SyntaxNode node)

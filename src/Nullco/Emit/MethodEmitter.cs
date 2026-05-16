@@ -9,31 +9,37 @@ namespace Nullco.Emit;
 internal static class MethodEmitter
 {
     public static void Emit(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connectionMemberName)
+        => Emit(writer, method, dialect, connectionMemberName, NullcoBuildOptions.Empty);
+
+    public static void Emit(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connectionMemberName, NullcoBuildOptions options)
     {
+        // options.ConfigureAwait == true → user は context を保持したい → .ConfigureAwait(false) を付与しない
+        // options.ConfigureAwait == false (default) → ライブラリ層なので .ConfigureAwait(false) を全 await に付与
+        var suffix = options.ConfigureAwait ? string.Empty : ".ConfigureAwait(false)";
         switch (method.ReturnShape.Kind)
         {
             case ReturnShapeKind.SingleEntity when method.Entity is not null:
-                EmitSingleEntity(writer, method, dialect, connectionMemberName);
+                EmitSingleEntity(writer, method, dialect, connectionMemberName, suffix);
                 return;
             case ReturnShapeKind.Collection when method.Entity is not null:
-                EmitCollection(writer, method, dialect, connectionMemberName);
+                EmitCollection(writer, method, dialect, connectionMemberName, suffix);
                 return;
             case ReturnShapeKind.AsyncEnumerable when method.Entity is not null:
-                EmitAsyncEnumerable(writer, method, dialect, connectionMemberName);
+                EmitAsyncEnumerable(writer, method, dialect, connectionMemberName, suffix);
                 return;
             case ReturnShapeKind.Scalar:
                 if (IsRowCountScalar(method))
                 {
-                    EmitNonQuery(writer, method, dialect, connectionMemberName, hasReturn: true);
+                    EmitNonQuery(writer, method, dialect, connectionMemberName, hasReturn: true, suffix);
                 }
                 else
                 {
-                    EmitScalar(writer, method, dialect, connectionMemberName);
+                    EmitScalar(writer, method, dialect, connectionMemberName, suffix);
                 }
                 return;
             case ReturnShapeKind.Void:
             case ReturnShapeKind.Task:
-                EmitNonQuery(writer, method, dialect, connectionMemberName, hasReturn: false);
+                EmitNonQuery(writer, method, dialect, connectionMemberName, hasReturn: false, suffix);
                 return;
             default:
                 return;
@@ -60,7 +66,7 @@ internal static class MethodEmitter
     }
 
     // ---------- Scalar (ExecuteScalar) ----------
-    private static void EmitScalar(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection)
+    private static void EmitScalar(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string awaitSuffix)
     {
         var isAsync = method.ReturnShape.IsAsync;
         var ctVar = method.CancellationTokenParamName ?? "default(global::System.Threading.CancellationToken)";
@@ -71,11 +77,11 @@ internal static class MethodEmitter
         using (writer.BeginBlock())
         {
             EmitCommandSetup(writer, method, dialect, connection, isAsync);
-            EmitOpenConnection(writer, connection, isAsync, ctVar);
+            EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
 
             if (isAsync)
             {
-                writer.Write("var __result = await cmd.ExecuteScalarAsync(").Write(ctVar).WriteLine(").ConfigureAwait(false);");
+                writer.Write("var __result = await cmd.ExecuteScalarAsync(").Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
             }
             else
             {
@@ -117,7 +123,7 @@ internal static class MethodEmitter
     }
 
     // ---------- NonQuery (ExecuteNonQuery) ----------
-    private static void EmitNonQuery(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, bool hasReturn)
+    private static void EmitNonQuery(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, bool hasReturn, string awaitSuffix)
     {
         var isAsync = method.ReturnShape.IsAsync;
         var ctVar = method.CancellationTokenParamName ?? "default(global::System.Threading.CancellationToken)";
@@ -126,19 +132,19 @@ internal static class MethodEmitter
         using (writer.BeginBlock())
         {
             EmitCommandSetup(writer, method, dialect, connection, isAsync);
-            EmitOpenConnection(writer, connection, isAsync, ctVar);
+            EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
 
             if (isAsync)
             {
                 if (hasReturn)
                 {
                     var elementType = FormatScalarReturnType(method.ReturnShape.ElementType);
-                    writer.Write("var __result = await cmd.ExecuteNonQueryAsync(").Write(ctVar).WriteLine(").ConfigureAwait(false);");
+                    writer.Write("var __result = await cmd.ExecuteNonQueryAsync(").Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
                     writer.Write("return (").Write(elementType).WriteLine(")__result;");
                 }
                 else
                 {
-                    writer.Write("await cmd.ExecuteNonQueryAsync(").Write(ctVar).WriteLine(").ConfigureAwait(false);");
+                    writer.Write("await cmd.ExecuteNonQueryAsync(").Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
                 }
             }
             else
@@ -162,7 +168,7 @@ internal static class MethodEmitter
     }
 
     // ---------- SingleEntity ----------
-    private static void EmitSingleEntity(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection)
+    private static void EmitSingleEntity(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string awaitSuffix)
     {
         var entity = method.Entity!.Value;
         var isAsync = method.ReturnShape.IsAsync;
@@ -173,14 +179,14 @@ internal static class MethodEmitter
         using (writer.BeginBlock())
         {
             EmitCommandSetup(writer, method, dialect, connection, isAsync);
-            EmitOpenConnection(writer, connection, isAsync, ctVar);
+            EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
 
             if (isAsync)
             {
                 writer.Write("await using var reader = await cmd.ExecuteReaderAsync(global::System.Data.CommandBehavior.SingleRow, ")
                       .Write(ctVar)
-                      .WriteLine(").ConfigureAwait(false);");
-                writer.Write("if (!await reader.ReadAsync(").Write(ctVar).WriteLine(").ConfigureAwait(false)) return null;");
+                      .Write(")").Write(awaitSuffix).WriteLine(";");
+                writer.Write("if (!await reader.ReadAsync(").Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(") return null;");
             }
             else
             {
@@ -197,7 +203,7 @@ internal static class MethodEmitter
     }
 
     // ---------- Collection ----------
-    private static void EmitCollection(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection)
+    private static void EmitCollection(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string awaitSuffix)
     {
         var entity = method.Entity!.Value;
         var isAsync = method.ReturnShape.IsAsync;
@@ -210,12 +216,12 @@ internal static class MethodEmitter
         using (writer.BeginBlock())
         {
             EmitCommandSetup(writer, method, dialect, connection, isAsync);
-            EmitOpenConnection(writer, connection, isAsync, ctVar);
+            EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
 
             if (isAsync)
             {
                 writer.Write("await using var reader = await cmd.ExecuteReaderAsync(")
-                      .Write(ctVar).WriteLine(").ConfigureAwait(false);");
+                      .Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
             }
             else
             {
@@ -224,13 +230,13 @@ internal static class MethodEmitter
 
             writer.Write("var __result = new ").Write(listFullName).WriteLine("();");
             EmitOrdinalDeclarations(writer, entity);
-            ReaderMappingEmitter.EmitCollectionLoop(writer, entity, "reader", "__result", isAsync, isAsync ? ctVar : null, dialect);
+            ReaderMappingEmitter.EmitCollectionLoop(writer, entity, "reader", "__result", isAsync, isAsync ? ctVar : null, dialect, awaitSuffix);
             writer.WriteLine("return __result;");
         }
     }
 
     // ---------- AsyncEnumerable ----------
-    private static void EmitAsyncEnumerable(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection)
+    private static void EmitAsyncEnumerable(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string awaitSuffix)
     {
         var entity = method.Entity!.Value;
         var ctVar = method.CancellationTokenParamName ?? "default(global::System.Threading.CancellationToken)";
@@ -240,14 +246,14 @@ internal static class MethodEmitter
         using (writer.BeginBlock())
         {
             EmitCommandSetup(writer, method, dialect, connection, isAsync: true);
-            EmitOpenConnection(writer, connection, isAsync: true, ctVar);
+            EmitOpenConnection(writer, connection, isAsync: true, ctVar, awaitSuffix);
 
             writer.Write("await using var reader = await cmd.ExecuteReaderAsync(")
-                  .Write(ctVar).WriteLine(").ConfigureAwait(false);");
+                  .Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
 
             EmitOrdinalDeclarations(writer, entity);
 
-            writer.Write("while (await reader.ReadAsync(").Write(ctVar).WriteLine(").ConfigureAwait(false))");
+            writer.Write("while (await reader.ReadAsync(").Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(")");
             using (writer.BeginBlock())
             {
                 writer.Write("yield return ");
@@ -397,14 +403,14 @@ internal static class MethodEmitter
     private static bool IsPrimitiveTypeKeyword(string s) => s is "int" or "long" or "short" or "byte" or "bool"
         or "string" or "decimal" or "double" or "float" or "char" or "sbyte" or "ushort" or "uint" or "ulong" or "object";
 
-    private static void EmitOpenConnection(IndentedWriter writer, string connection, bool isAsync, string ctVar)
+    private static void EmitOpenConnection(IndentedWriter writer, string connection, bool isAsync, string ctVar, string awaitSuffix)
     {
         writer.WriteLine("if (" + connection + ".State != global::System.Data.ConnectionState.Open)");
         using (writer.BeginScope())
         {
             if (isAsync)
             {
-                writer.Write("await ").Write(connection).Write(".OpenAsync(").Write(ctVar).WriteLine(").ConfigureAwait(false);");
+                writer.Write("await ").Write(connection).Write(".OpenAsync(").Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
             }
             else
             {

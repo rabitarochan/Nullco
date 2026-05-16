@@ -4,7 +4,8 @@ namespace Nullco.Models;
 
 internal readonly record struct NullcoBuildOptions(
     string? DefaultDialect,
-    string? NamingConvention)
+    string? NamingConvention,
+    bool ConfigureAwait = false)
 {
     public static NullcoBuildOptions Empty => new(null, null);
 

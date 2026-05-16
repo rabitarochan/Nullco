@@ -31,4 +31,11 @@ public class NullcoBuildOptionsTests
 
         Assert.NotEqual(a, b);
     }
+
+    [Fact]
+    public void Empty_ConfigureAwait_defaults_to_false()
+    {
+        // Default = false → 生成コードでは .ConfigureAwait(false) を付与する
+        Assert.False(NullcoBuildOptions.Empty.ConfigureAwait);
+    }
 }

@@ -31,10 +31,11 @@ internal static class ReaderMappingEmitter
         string resultListVar,
         bool isAsync,
         string? ctVar,
-        IDialect? dialect = null)
+        IDialect? dialect = null,
+        string awaitSuffix = ".ConfigureAwait(false)")
     {
         var condition = isAsync
-            ? "await " + readerVar + ".ReadAsync(" + (ctVar ?? "default(global::System.Threading.CancellationToken)") + ").ConfigureAwait(false)"
+            ? "await " + readerVar + ".ReadAsync(" + (ctVar ?? "default(global::System.Threading.CancellationToken)") + ")" + awaitSuffix
             : readerVar + ".Read()";
 
         writer.Write("while (").Write(condition).WriteLine(")");

@@ -103,6 +103,108 @@ public class BuildOptionsIntegrationTests : GeneratorTestBase
         Assert.Null(options.NamingConvention);
     }
 
+    [Fact]
+    public void ReadBuildOptions_reads_ConfigureAwait_true_from_MSBuild()
+    {
+        var provider = new InlineProvider(new Dictionary<string, string>
+        {
+            ["build_property.NullcoConfigureAwait"] = "true",
+        });
+
+        var options = NullcoSourceGenerator.ReadBuildOptions(provider);
+
+        Assert.True(options.ConfigureAwait);
+    }
+
+    [Fact]
+    public void ReadBuildOptions_reads_ConfigureAwait_false_from_MSBuild()
+    {
+        var provider = new InlineProvider(new Dictionary<string, string>
+        {
+            ["build_property.NullcoConfigureAwait"] = "false",
+        });
+
+        var options = NullcoSourceGenerator.ReadBuildOptions(provider);
+
+        Assert.False(options.ConfigureAwait);
+    }
+
+    [Fact]
+    public void ReadBuildOptions_unknown_ConfigureAwait_value_defaults_to_false()
+    {
+        var provider = new InlineProvider(new Dictionary<string, string>
+        {
+            ["build_property.NullcoConfigureAwait"] = "garbage",
+        });
+
+        var options = NullcoSourceGenerator.ReadBuildOptions(provider);
+
+        // 不正値は false (= ConfigureAwait(false) を付与) 扱い
+        Assert.False(options.ConfigureAwait);
+    }
+
+    private const string AsyncRepositorySource = """
+        using System.Data.Common;
+        using System.Threading;
+        using System.Threading.Tasks;
+        using System.Collections.Generic;
+        using Nullco;
+
+        namespace Sample;
+
+        public class User
+        {
+            public int Id { get; init; }
+            public string Name { get; init; } = "";
+        }
+
+        public partial class UserRepository
+        {
+            private DbConnection _connection = null!;
+
+            [NullcoQuery("SELECT id, name FROM users")]
+            public partial Task<List<User>> AllAsync(CancellationToken ct);
+        }
+        """;
+
+    [Fact]
+    public void Default_MSBuild_emits_ConfigureAwait_false_in_generated_source()
+    {
+        var props = new Dictionary<string, string>
+        {
+            ["build_property.NullcoDialect"] = "Sqlite",
+        };
+
+        var (driver, _) = RunGeneratorWithDiagnostics(AsyncRepositorySource, props);
+
+        var text = driver.GeneratedTrees
+            .First(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"))
+            .ToString();
+
+        Assert.Contains(".ConfigureAwait(false)", text);
+    }
+
+    [Fact]
+    public void NullcoConfigureAwait_true_MSBuild_omits_ConfigureAwait_in_generated_source()
+    {
+        var props = new Dictionary<string, string>
+        {
+            ["build_property.NullcoDialect"] = "Sqlite",
+            ["build_property.NullcoConfigureAwait"] = "true",
+        };
+
+        var (driver, _) = RunGeneratorWithDiagnostics(AsyncRepositorySource, props);
+
+        var text = driver.GeneratedTrees
+            .First(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"))
+            .ToString();
+
+        Assert.DoesNotContain(".ConfigureAwait(false)", text);
+        // ただし await 自体は残る
+        Assert.Contains("await _connection.OpenAsync(ct);", text);
+        Assert.Contains("await using var reader = await cmd.ExecuteReaderAsync(ct);", text);
+    }
+
     private const string RepositoryWithEntitySource = """
         using System.Data.Common;
         using System.Collections.Generic;
