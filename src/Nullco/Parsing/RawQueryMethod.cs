@@ -7,7 +7,6 @@ internal readonly record struct RawQueryMethod(
     string ContainingClassName,
     string ContainingAccessibility,
     int ContainingArity,
-    ConnectionResolution Connection,
     QueryMethodModel Method,
     EquatableArray<DiagnosticInfo> BindDiagnostics,
     bool HasMethodLevelError,

@@ -2,6 +2,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Nullco.Models;
+using Nullco.Naming;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -13,7 +14,7 @@ internal static class QueryMethodParser
 {
     internal const string NullcoDialectAttributeMetadataName = "Nullco.NullcoDialectAttribute";
 
-    public static RawQueryMethod? Parse(GeneratorAttributeSyntaxContext context, CancellationToken cancellationToken)
+    public static RawQueryMethod? Parse(GeneratorAttributeSyntaxContext context, CancellationToken cancellationToken, NamingConventionKind namingKind = NamingConventionKind.SnakeCase)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -46,7 +47,6 @@ internal static class QueryMethodParser
 
         var compilation = context.SemanticModel.Compilation;
         var returnShape = ReturnShapeAnalyzer.Analyze(method.ReturnType, compilation);
-        var connection = ConnectionResolver.Resolve(containingType, compilation);
 
         var preDiagnostics = new List<DiagnosticInfo>();
 
@@ -85,7 +85,7 @@ internal static class QueryMethodParser
                 new EquatableArray<string>(new[] { method.ReturnType.ToDisplayString() })));
         }
 
-        var bind = ParameterBinder.Bind(method, sql, compilation, cancellationToken);
+        var bind = ParameterBinder.Bind(method, sql, compilation, cancellationToken, namingKind);
 
         EntityShapeModel? entity = null;
         if (returnShape.Kind == ReturnShapeKind.SingleEntity
@@ -95,8 +95,13 @@ internal static class QueryMethodParser
             var entityType = UnwrapEntityType(method.ReturnType, returnShape, compilation);
             if (entityType is not null)
             {
-                entity = EntityShapeAnalyzer.Analyze(entityType, compilation);
+                entity = EntityShapeAnalyzer.Analyze(entityType, compilation, namingKind);
             }
+        }
+
+        if (entity is { } shape && !string.IsNullOrWhiteSpace(sql))
+        {
+            AppendSelectProjectionDiagnostics(shape, sql, location, preDiagnostics);
         }
 
         var queryMethod = new QueryMethodModel(
@@ -125,11 +130,41 @@ internal static class QueryMethodParser
             ContainingClassName: containingType.Name,
             ContainingAccessibility: containingType.DeclaredAccessibility.ToString().ToLowerInvariant(),
             ContainingArity: containingType.Arity,
-            Connection: connection,
             Method: queryMethod,
             BindDiagnostics: combinedDiagnostics,
             HasMethodLevelError: hasMethodLevelError,
             ContainingDialectName: dialectName);
+    }
+
+    private static void AppendSelectProjectionDiagnostics(
+        EntityShapeModel entity,
+        string sql,
+        LocationInfo? location,
+        List<DiagnosticInfo> diagnostics)
+    {
+        var projection = SelectProjectionAnalyzer.Analyze(sql);
+        if (projection.IsSelectStar || projection.ColumnNames.Count == 0)
+        {
+            return;
+        }
+
+        var known = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < entity.Columns.Length; i++)
+        {
+            known.Add(entity.Columns[i].ColumnName);
+            // member 名直接ヒット (alias が CLR プロパティ名のままのケース) も許容
+            known.Add(entity.Columns[i].MemberName);
+        }
+
+        for (var i = 0; i < projection.ColumnNames.Count; i++)
+        {
+            var col = projection.ColumnNames[i];
+            if (known.Contains(col)) continue;
+            diagnostics.Add(new DiagnosticInfo(
+                NullcoDiagnostics.Null008EntityColumnUnresolved,
+                location,
+                new EquatableArray<string>(new[] { entity.TypeFullName, col })));
+        }
     }
 
     private static string? TryGetNullcoDialectName(INamedTypeSymbol type)

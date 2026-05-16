@@ -23,7 +23,7 @@ internal static class ParameterBinder
         string? TransactionParamName,
         EquatableArray<DiagnosticInfo> Diagnostics);
 
-    public static BindResult Bind(IMethodSymbol method, string sql, Compilation compilation, CancellationToken cancellationToken)
+    public static BindResult Bind(IMethodSymbol method, string sql, Compilation compilation, CancellationToken cancellationToken, NamingConventionKind namingKind = NamingConventionKind.SnakeCase)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -76,7 +76,7 @@ internal static class ParameterBinder
             var isNullable = IsNullableParameter(p.Type);
             var typeFullName = FormatType(p.Type);
             var expandedProps = kind == ParameterKind.Poco
-                ? BuildPocoExpansion(p, placeholders)
+                ? BuildPocoExpansion(p, placeholders, namingKind)
                 : EquatableArray<PocoPropertyBinding>.Empty;
             resultParams.Add(new ParameterModel(
                 Name: p.Name,
@@ -356,7 +356,7 @@ internal static class ParameterBinder
         return true;
     }
 
-    private static EquatableArray<PocoPropertyBinding> BuildPocoExpansion(IParameterSymbol parameter, HashSet<string> placeholders)
+    private static EquatableArray<PocoPropertyBinding> BuildPocoExpansion(IParameterSymbol parameter, HashSet<string> placeholders, NamingConventionKind namingKind)
     {
         if (parameter.Type is not INamedTypeSymbol named)
         {
@@ -383,8 +383,8 @@ internal static class ParameterBinder
                 continue;
             }
 
-            // SqlName は snake_case 化
-            var sqlName = NamingConvention.ToSnakeCase(prop.Name);
+            // SqlName は naming convention に従う
+            var sqlName = NamingConvention.Convert(namingKind, prop.Name);
 
             // SQL placeholders と一致するもののみ採用 (ただし v1 では空でも一致を信用しない:
             // E-9 で NULL004 を出すため、ここでは「placeholders に含まれている」もののみ採用する
@@ -404,7 +404,7 @@ internal static class ParameterBinder
             var access = parameter.Name + "." + prop.Name;
             var typeFullName = FormatType(prop.Type);
             var isNullable = IsNullableParameter(prop.Type);
-            bindings.Add(new PocoPropertyBinding(keySqlName, access, typeFullName, isNullable));
+            bindings.Add(new PocoPropertyBinding(keySqlName, access, typeFullName, isNullable, prop.Name));
         }
 
         return bindings.Count == 0

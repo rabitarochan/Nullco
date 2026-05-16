@@ -14,7 +14,7 @@ internal static class EntityShapeAnalyzer
     private static readonly SymbolDisplayFormat FullyQualifiedNoGlobal = SymbolDisplayFormat.FullyQualifiedFormat
         .WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted);
 
-    public static EntityShapeModel Analyze(ITypeSymbol entityType, Compilation compilation)
+    public static EntityShapeModel Analyze(ITypeSymbol entityType, Compilation compilation, NamingConventionKind namingKind = NamingConventionKind.SnakeCase)
     {
         var typeFullName = entityType.WithNullableAnnotation(NullableAnnotation.NotAnnotated)
             .ToDisplayString(FullyQualifiedNoGlobal);
@@ -37,10 +37,11 @@ internal static class EntityShapeAnalyzer
                     var matchingProp = allProps.FirstOrDefault(prop => string.Equals(prop.Name, memberName, System.StringComparison.Ordinal));
                     var explicitColumn = TryGetExplicitColumnName(p) ?? (matchingProp is null ? null : TryGetExplicitColumnName(matchingProp));
                     return new EntityColumnBinding(
-                        ColumnName: explicitColumn ?? NamingConvention.ToSnakeCase(memberName),
+                        ColumnName: explicitColumn ?? NamingConvention.Convert(namingKind, memberName),
                         MemberName: memberName,
                         MemberTypeFullName: FormatType(p.Type),
-                        IsNullable: IsNullableMember(p.Type));
+                        IsNullable: IsNullableMember(p.Type),
+                        ExplicitColumnName: explicitColumn);
                 })
                 .ToArray();
             return new EntityShapeModel(typeFullName, EntityConstructionMode.PositionalRecord, new EquatableArray<EntityColumnBinding>(columns), tableName);
@@ -75,11 +76,16 @@ internal static class EntityShapeAnalyzer
             }
 
             var columns = ordered
-                .Select(p => new EntityColumnBinding(
-                    ColumnName: TryGetExplicitColumnName(p) ?? NamingConvention.ToSnakeCase(p.Name),
-                    MemberName: p.Name,
-                    MemberTypeFullName: FormatType(p.Type),
-                    IsNullable: IsNullableMember(p.Type)))
+                .Select(p =>
+                {
+                    var explicitColumn = TryGetExplicitColumnName(p);
+                    return new EntityColumnBinding(
+                        ColumnName: explicitColumn ?? NamingConvention.Convert(namingKind, p.Name),
+                        MemberName: p.Name,
+                        MemberTypeFullName: FormatType(p.Type),
+                        IsNullable: IsNullableMember(p.Type),
+                        ExplicitColumnName: explicitColumn);
+                })
                 .ToArray();
             return new EntityShapeModel(typeFullName, EntityConstructionMode.CtorAndProps, new EquatableArray<EntityColumnBinding>(columns), tableName);
         }
@@ -88,11 +94,16 @@ internal static class EntityShapeAnalyzer
         {
             var columns = properties
                 .Where(static p => p.SetMethod is { DeclaredAccessibility: Accessibility.Public })
-                .Select(p => new EntityColumnBinding(
-                    ColumnName: TryGetExplicitColumnName(p) ?? NamingConvention.ToSnakeCase(p.Name),
-                    MemberName: p.Name,
-                    MemberTypeFullName: FormatType(p.Type),
-                    IsNullable: IsNullableMember(p.Type)))
+                .Select(p =>
+                {
+                    var explicitColumn = TryGetExplicitColumnName(p);
+                    return new EntityColumnBinding(
+                        ColumnName: explicitColumn ?? NamingConvention.Convert(namingKind, p.Name),
+                        MemberName: p.Name,
+                        MemberTypeFullName: FormatType(p.Type),
+                        IsNullable: IsNullableMember(p.Type),
+                        ExplicitColumnName: explicitColumn);
+                })
                 .ToArray();
             return new EntityShapeModel(typeFullName, EntityConstructionMode.InitProperties, new EquatableArray<EntityColumnBinding>(columns), tableName);
         }

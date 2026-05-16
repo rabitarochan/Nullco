@@ -4,4 +4,5 @@ internal readonly record struct PocoPropertyBinding(
     string SqlName,
     string AccessExpression,
     string TypeFullName,
-    bool IsNullable);
+    bool IsNullable,
+    string PropertyName = "");

@@ -103,6 +103,118 @@ public class BuildOptionsIntegrationTests : GeneratorTestBase
         Assert.Null(options.NamingConvention);
     }
 
+    private const string RepositoryWithEntitySource = """
+        using System.Data.Common;
+        using System.Collections.Generic;
+        using Nullco;
+
+        namespace Sample;
+
+        public class User
+        {
+            public int Id { get; init; }
+            public string UserName { get; init; } = "";
+            public System.DateTime CreatedAt { get; init; }
+        }
+
+        public partial class UserRepository
+        {
+            private DbConnection _connection = null!;
+
+            [NullcoQuery("SELECT id, user_name, created_at FROM users")]
+            public partial IEnumerable<User> All();
+        }
+        """;
+
+    [Theory]
+    [InlineData("snake_case", "user_name")]
+    [InlineData("preserve", "UserName")]
+    [InlineData("camelCase", "userName")]
+    [InlineData("PascalCase", "UserName")]
+    [InlineData("UPPER_SNAKE_CASE", "USER_NAME")]
+    public void NamingConvention_MSBuild_property_drives_column_name_used_in_GetOrdinal(string convention, string expectedColumn)
+    {
+        var props = new Dictionary<string, string>
+        {
+            ["build_property.NullcoDialect"] = "Sqlite",
+            ["build_property.NullcoNamingConvention"] = convention,
+        };
+
+        var (driver, _) = RunGeneratorWithDiagnostics(RepositoryWithEntitySource, props);
+
+        var generated = driver.GeneratedTrees
+            .FirstOrDefault(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        Assert.NotNull(generated);
+        var text = generated!.ToString();
+
+        // GetOrdinal(\"<column>\") の文字列が convention に従って生成されていることを確認
+        Assert.Contains("GetOrdinal(\"" + expectedColumn + "\")", text);
+    }
+
+    [Fact]
+    public void Unknown_naming_convention_value_falls_back_to_snake_case()
+    {
+        var props = new Dictionary<string, string>
+        {
+            ["build_property.NullcoDialect"] = "Sqlite",
+            ["build_property.NullcoNamingConvention"] = "kebab-case",
+        };
+
+        var (driver, _) = RunGeneratorWithDiagnostics(RepositoryWithEntitySource, props);
+
+        var generated = driver.GeneratedTrees
+            .First(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        var text = generated.ToString();
+
+        // 未知の規約は default = snake_case にフォールバック
+        Assert.Contains("GetOrdinal(\"user_name\")", text);
+    }
+
+    [Fact]
+    public void NullcoColumn_attribute_overrides_naming_convention()
+    {
+        // [NullcoColumn("custom")] は MSBuild プロパティでの規約より優先される
+        var source = """
+            using System.Data.Common;
+            using System.Collections.Generic;
+            using Nullco;
+
+            namespace Sample;
+
+            public class User
+            {
+                public int Id { get; init; }
+                [NullcoColumn("login_name")]
+                public string UserName { get; init; } = "";
+            }
+
+            public partial class UserRepository
+            {
+                private DbConnection _connection = null!;
+
+                [NullcoQuery("SELECT id, login_name FROM users")]
+                public partial IEnumerable<User> All();
+            }
+            """;
+
+        var props = new Dictionary<string, string>
+        {
+            ["build_property.NullcoDialect"] = "Sqlite",
+            ["build_property.NullcoNamingConvention"] = "PascalCase",
+        };
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source, props);
+
+        var generated = driver.GeneratedTrees
+            .First(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        var text = generated.ToString();
+
+        // [NullcoColumn] で指定した名前が PascalCase より優先される
+        Assert.Contains("GetOrdinal(\"login_name\")", text);
+        // PascalCase の変換結果である "UserName" が GetOrdinal で使われていないことを確認
+        Assert.DoesNotContain("GetOrdinal(\"UserName\")", text);
+    }
+
     private sealed class InlineProvider : Microsoft.CodeAnalysis.Diagnostics.AnalyzerConfigOptionsProvider
     {
         private readonly InlineOptions _global;

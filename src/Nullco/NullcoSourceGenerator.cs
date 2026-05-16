@@ -31,7 +31,13 @@ public class NullcoSourceGenerator : IIncrementalGenerator
                 SourceText.From(AttributeSource.Source, Encoding.UTF8));
         });
 
-        var rawMethods = context.SyntaxProvider
+        var optionsProvider = context.AnalyzerConfigOptionsProvider
+            .Select(static (provider, _) => ReadBuildOptions(provider));
+
+        var namingKindProvider = optionsProvider
+            .Select(static (options, _) => options.NamingConventionKind);
+
+        var rawMethodsDefault = context.SyntaxProvider
             .ForAttributeWithMetadataName(
                 NullcoQueryAttributeMetadataName,
                 predicate: static (node, _) => node is MethodDeclarationSyntax,
@@ -39,12 +45,26 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             .Where(static m => m is not null)
             .Select(static (m, _) => m!.Value);
 
+        // 命名規約は MSBuild プロパティに依存するため、 ForAttributeWithMetadataName の transform 内では
+        // 注入できない (transform は context only)。 ここで Combine + Rewrite し、 デフォルトの snake_case
+        // で解析済みの RawQueryMethod を実際の規約に書き換える。 規約が SnakeCase の場合は no-op。
+        var rawMethods = rawMethodsDefault
+            .Combine(namingKindProvider)
+            .Select(static (pair, _) => NamingConventionRewriter.Rewrite(pair.Left, pair.Right));
+
+        var connections = context.SyntaxProvider
+            .CreateSyntaxProvider(
+                predicate: static (node, _) => IsCandidateRepositoryType(node),
+                transform: static (ctx, ct) => ResolveRepositoryConnection(ctx, ct))
+            .Where(static c => c is not null)
+            .Select(static (c, _) => c!.Value);
+
+        var connectionsCollected = connections.Collect();
+
         var repositories = rawMethods
             .Collect()
-            .SelectMany(static (items, _) => GroupIntoRepositories(items));
-
-        var optionsProvider = context.AnalyzerConfigOptionsProvider
-            .Select(static (provider, _) => ReadBuildOptions(provider));
+            .Combine(connectionsCollected)
+            .SelectMany(static (pair, _) => GroupIntoRepositories(pair.Left, pair.Right));
 
         var repositoriesWithOptions = repositories.Combine(optionsProvider);
 
@@ -125,11 +145,72 @@ public class NullcoSourceGenerator : IIncrementalGenerator
         return new NullcoBuildOptions(defaultDialect, namingConvention);
     }
 
-    private static IEnumerable<RepositoryModel> GroupIntoRepositories(ImmutableArray<RawQueryMethod> items)
+    private static bool IsCandidateRepositoryType(SyntaxNode node)
+    {
+        // [NullcoQuery] が付いた MethodDeclarationSyntax を子に含む TypeDeclaration のみ候補にする。
+        // partial 未指定でも NULL002 を発火させたいので partial 制約は付けない。
+        if (node is not TypeDeclarationSyntax decl)
+        {
+            return false;
+        }
+        if (decl is not (ClassDeclarationSyntax or StructDeclarationSyntax or RecordDeclarationSyntax))
+        {
+            return false;
+        }
+        foreach (var member in decl.Members)
+        {
+            if (member is MethodDeclarationSyntax method && method.AttributeLists.Count > 0)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static RepositoryConnection? ResolveRepositoryConnection(GeneratorSyntaxContext context, System.Threading.CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (context.Node is not TypeDeclarationSyntax decl)
+        {
+            return null;
+        }
+        if (context.SemanticModel.GetDeclaredSymbol(decl, cancellationToken) is not INamedTypeSymbol type)
+        {
+            return null;
+        }
+        var resolution = ConnectionResolver.Resolve(type, context.SemanticModel.Compilation);
+        var ns = type.ContainingNamespace is { IsGlobalNamespace: false } nsSym
+            ? nsSym.ToDisplayString()
+            : string.Empty;
+        return new RepositoryConnection(ns, type.Name, type.Arity, resolution);
+    }
+
+    private static IEnumerable<RepositoryModel> GroupIntoRepositories(
+        ImmutableArray<RawQueryMethod> items,
+        ImmutableArray<RepositoryConnection> connections)
     {
         if (items.IsDefaultOrEmpty)
         {
             yield break;
+        }
+
+        var connectionMap = new Dictionary<(string Ns, string Name, int Arity), ConnectionResolution>();
+        if (!connections.IsDefaultOrEmpty)
+        {
+            for (var i = 0; i < connections.Length; i++)
+            {
+                var c = connections[i];
+                var ckey = (c.ContainingNamespace, c.ContainingClassName, c.ContainingArity);
+                // partial class は複数 syntax 宣言から重複して入る。最初に Diagnostic なしを優先採用
+                if (!connectionMap.TryGetValue(ckey, out var existing))
+                {
+                    connectionMap.Add(ckey, c.Resolution);
+                }
+                else if (existing.Diagnostic is not null && c.Resolution.Diagnostic is null)
+                {
+                    connectionMap[ckey] = c.Resolution;
+                }
+            }
         }
 
         var groups = new Dictionary<(string Ns, string Name, int Arity), List<RawQueryMethod>>();
@@ -164,11 +245,18 @@ public class NullcoSourceGenerator : IIncrementalGenerator
                 }
             }
 
+            // connection pipeline で解決済の Resolution を引く。
+            // 不一致時 (predicate が partial を要求しているため partial 抜けクラスなど) はフォールバックで欠落扱い
+            if (!connectionMap.TryGetValue(key, out var connection))
+            {
+                connection = new ConnectionResolution(string.Empty, string.Empty, Diagnostic: null);
+            }
+
             yield return RepositoryParser.Build(
                 containingNamespace: first.ContainingNamespace,
                 containingClassName: first.ContainingClassName,
                 containingAccessibility: first.ContainingAccessibility,
-                connection: first.Connection,
+                connection: connection,
                 methods: methods.Count == 0
                     ? EquatableArray<QueryMethodModel>.Empty
                     : new EquatableArray<QueryMethodModel>(methods.ToArray()),

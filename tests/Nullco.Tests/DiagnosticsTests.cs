@@ -259,4 +259,78 @@ public class DiagnosticsTests : GeneratorTestBase
         Assert.Equal("NULL008", Nullco.Diagnostics.Diagnostics.Null008EntityColumnUnresolved.Id);
         Assert.Equal(DiagnosticSeverity.Error, Nullco.Diagnostics.Diagnostics.Null008EntityColumnUnresolved.DefaultSeverity);
     }
+
+    [Fact]
+    public void NULL008_emits_when_select_column_does_not_match_entity_member()
+    {
+        // SELECT に存在しない列 "nonexistent" を投影 → NULL008
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{UserPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                [NullcoQuery("SELECT id, name, email, nonexistent FROM users WHERE id = @id")]
+                public partial User? Find(int id);
+            }
+            """;
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        var diag = driver.Diagnostics.FirstOrDefault(d => d.Id == "NULL008");
+        Assert.NotNull(diag);
+        Assert.Contains("nonexistent", diag!.GetMessage());
+    }
+
+    [Fact]
+    public void NULL008_does_not_emit_for_select_star()
+    {
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{UserPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                [NullcoQuery("SELECT * FROM users WHERE id = @id")]
+                public partial User? Find(int id);
+            }
+            """;
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NULL008");
+    }
+
+    [Fact]
+    public void NULL008_does_not_emit_when_alias_matches_entity_member()
+    {
+        // 列名 user_id は entity に無いが、 alias name → name (Entity の Name) で一致
+        // (User は snake_case 変換で id/name/email になる)
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{UserPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                [NullcoQuery("SELECT u.id, u.full_name AS name, u.email FROM users u WHERE u.id = @id")]
+                public partial User? Find(int id);
+            }
+            """;
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NULL008");
+    }
 }
