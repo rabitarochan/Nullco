@@ -18,6 +18,10 @@
       <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="8.0.0" />
       <PackageReference Include="System.Memory" Version="4.5.5" />
       <PackageReference Include="System.Threading.Tasks.Extensions" Version="4.5.4" />
+      <!-- v3.3 PR#17 H-11: System.Diagnostics.ActivitySource / System.Diagnostics.Metrics.Meter (netstandard2.0 ターゲットでも提供) -->
+      <PackageReference Include="System.Diagnostics.DiagnosticSource" Version="8.0.1" />
+      <!-- v3.3 PR#17 H-11: [NullcoLogger] field/property に貼る ILogger 用 abstractions。 生成コードが ILogger / LoggerMessage を参照するため transitively に必要。 -->
+      <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.0" />
     </ItemGroup>
 
     <!-- internal polyfill shim (Polyfills/) は Nullco.Tests からの構造検証用に公開する。 -->

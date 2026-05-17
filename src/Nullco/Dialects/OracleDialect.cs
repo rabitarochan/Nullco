@@ -22,6 +22,8 @@ internal sealed class OracleDialect : IDialect
 
     public string ParameterPrefix => ":";
 
+    public string SystemName => "oracle";
+
     public string QuoteIdentifier(string identifier) => "\"" + identifier + "\"";
 
     public string FormatLimitClause(string limitExpression, string offsetExpression) =>

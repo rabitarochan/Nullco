@@ -69,6 +69,33 @@ internal static class RepositoryEmitter
             // v3.3 PR#16 H-10: named 接続マップを構築し、 method ごとに接続情報を解決する。
             var namedMap = BuildNamedConnectionMap(repo);
 
+            // v3.3 PR#17 H-11: [NullcoLogger] field がある場合、 各 emittable method ごとに
+            // LoggerMessage source-gen partial method 宣言を 1 個 emit する (各 method の finally で呼び出される)。
+            // 仕様: EventId は 1 から方法インデックス + 1、 LogLevel = Debug、 Message = "Nullco {Repo}.{Method}: {ElapsedMs:F1}ms"。
+            var emitLogger = options.EmitObservability && repo.LoggerFieldName is not null;
+            var loggableMethods = emitLogger
+                ? CollectEmittableMethods(repo)
+                : System.Array.Empty<QueryMethodModel>();
+            if (emitLogger)
+            {
+                for (var i = 0; i < loggableMethods.Length; i++)
+                {
+                    var m = loggableMethods[i];
+                    writer.Write("[global::Microsoft.Extensions.Logging.LoggerMessage(EventId = ")
+                          .Write((i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture))
+                          .Write(", Level = global::Microsoft.Extensions.Logging.LogLevel.Debug, Message = \"Nullco {Repo}.{Method}: {ElapsedMs:F1}ms\")]")
+                          .WriteLine();
+                    writer.Write("private static partial void __NullcoLog_")
+                          .Write(SanitizeIdent(m.MethodName))
+                          .Write("(global::Microsoft.Extensions.Logging.ILogger logger, string Repo, string Method, double ElapsedMs);")
+                          .WriteLine();
+                }
+                if (loggableMethods.Length > 0)
+                {
+                    writer.WriteLine();
+                }
+            }
+
             var wroteAny = false;
             for (var i = 0; i < repo.Methods.Length; i++)
             {
@@ -83,7 +110,14 @@ internal static class RepositoryEmitter
                 }
 
                 var binding = ResolveConnectionBinding(method, repo, namedMap);
-                MethodEmitter.Emit(writer, method, dialect, binding, options);
+                MethodEmitter.Emit(
+                    writer,
+                    method,
+                    dialect,
+                    binding,
+                    options,
+                    containingClassName: repo.ClassName,
+                    loggerFieldName: emitLogger ? repo.LoggerFieldName : null);
                 wroteAny = true;
             }
         }
@@ -155,6 +189,23 @@ internal static class RepositoryEmitter
             map[repo.NamedConnections[i].Name] = repo.NamedConnections[i];
         }
         return map;
+    }
+
+    /// <summary>
+    /// LoggerMessage partial method を emit する対象 (= IsEmittable な method 群) を取り出す。
+    /// 順序は repo.Methods のソース順 (EventId 割り当て安定化のため)。
+    /// </summary>
+    private static QueryMethodModel[] CollectEmittableMethods(RepositoryModel repo)
+    {
+        var list = new System.Collections.Generic.List<QueryMethodModel>(repo.Methods.Length);
+        for (var i = 0; i < repo.Methods.Length; i++)
+        {
+            if (IsEmittable(repo.Methods[i]) && repo.Methods[i].DerivationFailureReason is null)
+            {
+                list.Add(repo.Methods[i]);
+            }
+        }
+        return list.ToArray();
     }
 
     private static bool IsEmittable(QueryMethodModel method)

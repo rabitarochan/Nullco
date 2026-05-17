@@ -25,11 +25,15 @@ public abstract class GeneratorTestBase
         // ユーザーソース内の `Page<T>` が型解決できるよう MetadataReference を追加する。
         var abstractionsReference = MetadataReference.CreateFromFile(
             typeof(global::Nullco.Abstractions.Page<>).Assembly.Location);
+        // v3.3 PR#17 H-11: [NullcoLogger] / ILogger を user source で解決するため
+        // Microsoft.Extensions.Logging.Abstractions のメタデータ参照を追加。
+        var loggingReference = MetadataReference.CreateFromFile(
+            typeof(global::Microsoft.Extensions.Logging.ILogger).Assembly.Location);
 
         var compilation = CSharpCompilation.Create(
             assemblyName: "Nullco.Tests.Dynamic",
             syntaxTrees: new[] { syntaxTree },
-            references: Net80.References.All.Concat(new[] { abstractionsReference }),
+            references: Net80.References.All.Concat(new[] { abstractionsReference, loggingReference }),
             options: new CSharpCompilationOptions(
                 OutputKind.DynamicallyLinkedLibrary,
                 nullableContextOptions: NullableContextOptions.Enable));

@@ -420,7 +420,10 @@ public class MethodEmitterTests
         var output = writer.ToString();
         Assert.Contains("public partial int Delete(int id)", output);
         Assert.Contains("cmd.CommandText = \"DELETE FROM users WHERE id = @id\";", output);
-        Assert.Contains("return cmd.ExecuteNonQuery();", output);
+        // v3.3 PR#17 H-11: ExecuteNonQuery 結果は __nullcoActivity.SetTag("nullco.rows.affected", ...) に積むため
+        // var __result = cmd.ExecuteNonQuery(); + return __result; の 2 段形に変わった。
+        Assert.Contains("var __result = cmd.ExecuteNonQuery();", output);
+        Assert.Contains("return __result;", output);
         Assert.DoesNotContain("ExecuteScalar", output);
     }
 
@@ -447,7 +450,9 @@ public class MethodEmitterTests
         Assert.Contains("pUser_Id.ParameterName = \"@id\";", output);
         Assert.Contains("pUser_Id.Value = user.Id;", output);
         Assert.Contains("pUser_Email.Value = (object?)user.Email ?? global::System.DBNull.Value;", output);
-        Assert.Contains("return cmd.ExecuteNonQuery();", output);
+        // v3.3 PR#17 H-11: rows.affected tag emit のため 2 段化
+        Assert.Contains("var __result = cmd.ExecuteNonQuery();", output);
+        Assert.Contains("return __result;", output);
     }
 
     // ---------- Structural placeholder ({@xxx}) ----------
@@ -707,7 +712,9 @@ public class MethodEmitterTests
         Assert.Contains("cmd.CommandText = \"sp_insert_user\";", output);
         Assert.Contains("cmd.CommandType = global::System.Data.CommandType.StoredProcedure;", output);
         Assert.Contains("public partial int InsertUser(string name)", output);
-        Assert.Contains("return cmd.ExecuteNonQuery();", output);
+        // v3.3 PR#17 H-11: rows.affected tag emit のため 2 段化
+        Assert.Contains("var __result = cmd.ExecuteNonQuery();", output);
+        Assert.Contains("return __result;", output);
     }
 
     [Fact]

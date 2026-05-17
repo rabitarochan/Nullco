@@ -12,7 +12,14 @@ internal readonly record struct NullcoBuildOptions(
     EquatableArray<TypeHandlerInfo> TypeHandlers = default,
     // v3.2 PR#13: Custom NamingConvention 指定 (MSBuild NullcoNamingConvention=Custom:Ns.Type) の解析結果。
     // null なら built-in 5 種、 値があれば runtime SQL 構築化経路に切替。
-    string? CustomNamingConventionTypeName = null)
+    string? CustomNamingConventionTypeName = null,
+    // v3.3 PR#17 H-11: 各 method の emit に ActivitySource / Metrics / (opt-in) ILogger 経路を組み込むかどうか。
+    // default = true (= emit する)。 escape hatch として MSBuild NullcoEmitObservability=false で完全停止できる。
+    bool EmitObservability = true,
+    // v3.3 PR#17 H-11: Activity の <c>db.statement</c> タグに SQL を emit するかどうか。
+    // default = true (= 含める)。 機密情報を含む SQL を tracer に露出したくない場合は MSBuild
+    // NullcoEmitSqlInActivity=false で false にできる。 他の tag (db.system / db.operation 等) は影響を受けない。
+    bool EmitSqlInActivity = true)
 {
     public static NullcoBuildOptions Empty => new(null, null);
 

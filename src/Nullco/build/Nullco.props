@@ -3,5 +3,8 @@
         <CompilerVisibleProperty Include="NullcoDialect" />
         <CompilerVisibleProperty Include="NullcoNamingConvention" />
         <CompilerVisibleProperty Include="NullcoConfigureAwait" />
+        <!-- v3.3 PR#17 H-11: OpenTelemetry / Metrics 経路を emit するか / db.statement に SQL を含めるか -->
+        <CompilerVisibleProperty Include="NullcoEmitObservability" />
+        <CompilerVisibleProperty Include="NullcoEmitSqlInActivity" />
     </ItemGroup>
 </Project>

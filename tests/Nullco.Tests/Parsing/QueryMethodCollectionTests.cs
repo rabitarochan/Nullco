@@ -178,7 +178,9 @@ public class QueryMethodCollectionTests : GeneratorTestBase
         var tree = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
         var text = tree.GetText().ToString();
         Assert.Contains("public partial int Delete(int id)", text);
-        Assert.Contains("return cmd.ExecuteNonQuery();", text);
+        // v3.3 PR#17 H-11: rows.affected tag emit のため 2 段化
+        Assert.Contains("var __result = cmd.ExecuteNonQuery();", text);
+        Assert.Contains("return __result;", text);
         Assert.DoesNotContain("ExecuteScalar", text);
 
         var errors = diagnostics.Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error && d.Id.StartsWith("CS")).ToList();
@@ -242,7 +244,9 @@ public class QueryMethodCollectionTests : GeneratorTestBase
         Assert.Contains("pUser_Id.ParameterName = \"@id\";", text);
         Assert.Contains("pUser_Id.Value = user.Id;", text);
         Assert.Contains("pUser_Email.Value = (object?)user.Email ?? global::System.DBNull.Value;", text);
-        Assert.Contains("return cmd.ExecuteNonQuery();", text);
+        // v3.3 PR#17 H-11: rows.affected tag emit のため 2 段化
+        Assert.Contains("var __result = cmd.ExecuteNonQuery();", text);
+        Assert.Contains("return __result;", text);
 
         var errors = diagnostics.Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error && d.Id.StartsWith("CS")).ToList();
         Assert.True(errors.Count == 0, "CS errors: " + string.Join(" | ", errors.Select(e => e.Id + ":" + e.GetMessage())));

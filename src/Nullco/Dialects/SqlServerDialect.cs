@@ -14,6 +14,8 @@ internal sealed class SqlServerDialect : IDialect
 
     public string ParameterPrefix => "@";
 
+    public string SystemName => "mssql";
+
     public string QuoteIdentifier(string identifier) => "[" + identifier + "]";
 
     public string FormatLimitClause(string limitExpression, string offsetExpression) =>

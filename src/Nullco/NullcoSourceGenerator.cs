@@ -25,6 +25,12 @@ public class NullcoSourceGenerator : IIncrementalGenerator
     internal const string BuildPropertyDefaultDialect = "build_property.NullcoDialect";
     internal const string BuildPropertyNamingConvention = "build_property.NullcoNamingConvention";
     internal const string BuildPropertyConfigureAwait = "build_property.NullcoConfigureAwait";
+    // v3.3 PR#17 H-11: OpenTelemetry / Metrics 経路 (Activity + Stopwatch + Counter/Histogram) を emit するか。
+    // default = true (= emit する)。 false で全 method の observability 経路を停止 (regression 防止用 escape hatch)。
+    internal const string BuildPropertyEmitObservability = "build_property.NullcoEmitObservability";
+    // v3.3 PR#17 H-11: Activity の <c>db.statement</c> tag に SQL を emit するか。
+    // default = true。 false で SQL の機密情報を tracer から隠したい場合に opt-out。
+    internal const string BuildPropertyEmitSqlInActivity = "build_property.NullcoEmitSqlInActivity";
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
@@ -402,12 +408,28 @@ public class NullcoSourceGenerator : IIncrementalGenerator
         {
             configureAwait = parsed;
         }
+        // v3.3 PR#17 H-11: 2 つの observability MSBuild プロパティを解析する。
+        // 不正値は default (true) のまま (= 既存挙動 = 有効)。
+        var emitObservability = true;
+        if (global.TryGetValue(BuildPropertyEmitObservability, out var eo)
+            && bool.TryParse(eo, out var eoParsed))
+        {
+            emitObservability = eoParsed;
+        }
+        var emitSqlInActivity = true;
+        if (global.TryGetValue(BuildPropertyEmitSqlInActivity, out var es)
+            && bool.TryParse(es, out var esParsed))
+        {
+            emitSqlInActivity = esParsed;
+        }
         return new NullcoBuildOptions(
             DefaultDialect: defaultDialect,
             NamingConvention: namingConvention,
             ConfigureAwait: configureAwait,
             TypeHandlers: default,
-            CustomNamingConventionTypeName: customNamingTypeName);
+            CustomNamingConventionTypeName: customNamingTypeName,
+            EmitObservability: emitObservability,
+            EmitSqlInActivity: emitSqlInActivity);
     }
 
     /// <summary>
@@ -434,10 +456,12 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             return null;
         }
         var resolution = ConnectionResolver.Resolve(type, context.SemanticModel.Compilation);
+        // v3.3 PR#17 H-11: [NullcoLogger] が付いた field/property を 1 件検出 (opt-in)。
+        var loggerField = LoggerFieldResolver.Resolve(type, context.SemanticModel.Compilation);
         var ns = type.ContainingNamespace is { IsGlobalNamespace: false } nsSym
             ? nsSym.ToDisplayString()
             : string.Empty;
-        return new RepositoryConnection(ns, type.Name, type.Arity, resolution);
+        return new RepositoryConnection(ns, type.Name, type.Arity, resolution, LoggerFieldName: loggerField);
     }
 
     private static IEnumerable<RepositoryModel> GroupIntoRepositories(
@@ -449,7 +473,9 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             yield break;
         }
 
-        var connectionMap = new Dictionary<(string Ns, string Name, int Arity), ConnectionResolution>();
+        // v3.3 PR#17 H-11: Connection + LoggerFieldName をまとめて引くために、
+        // 解決済 RepositoryConnection ごとマップする (loggerField は ConnectionResolution に含まれない)。
+        var connectionMap = new Dictionary<(string Ns, string Name, int Arity), RepositoryConnection>();
         if (!connections.IsDefaultOrEmpty)
         {
             for (var i = 0; i < connections.Length; i++)
@@ -459,11 +485,16 @@ public class NullcoSourceGenerator : IIncrementalGenerator
                 // partial class は複数 syntax 宣言から重複して入る。最初に Diagnostic なしを優先採用
                 if (!connectionMap.TryGetValue(ckey, out var existing))
                 {
-                    connectionMap.Add(ckey, c.Resolution);
+                    connectionMap.Add(ckey, c);
                 }
-                else if (existing.Diagnostic is not null && c.Resolution.Diagnostic is null)
+                else if (existing.Resolution.Diagnostic is not null && c.Resolution.Diagnostic is null)
                 {
-                    connectionMap[ckey] = c.Resolution;
+                    connectionMap[ckey] = c;
+                }
+                else if (existing.LoggerFieldName is null && c.LoggerFieldName is not null)
+                {
+                    // partial 宣言間で logger field 注釈の存在が異なる場合、 注釈ありを採用 (CTO 軽微判断)。
+                    connectionMap[ckey] = existing with { LoggerFieldName = c.LoggerFieldName };
                 }
             }
         }
@@ -491,9 +522,16 @@ public class NullcoSourceGenerator : IIncrementalGenerator
 
             // connection pipeline で解決済の Resolution を引く。
             // 不一致時 (predicate が partial を要求しているため partial 抜けクラスなど) はフォールバックで欠落扱い
-            if (!connectionMap.TryGetValue(key, out var connection))
+            string? loggerFieldName = null;
+            ConnectionResolution connection;
+            if (!connectionMap.TryGetValue(key, out var rc))
             {
                 connection = new ConnectionResolution(string.Empty, string.Empty, Diagnostic: null);
+            }
+            else
+            {
+                connection = rc.Resolution;
+                loggerFieldName = rc.LoggerFieldName;
             }
 
             // v3.3 PR#16 H-10: 各 method の [NullcoUseConnection("name")] を解決する。
@@ -564,7 +602,8 @@ public class NullcoSourceGenerator : IIncrementalGenerator
                     ? EquatableArray<QueryMethodModel>.Empty
                     : new EquatableArray<QueryMethodModel>(methods.ToArray()),
                 extraDiagnostics: extraDiags.Count == 0 ? EquatableArray<DiagnosticInfo>.Empty : new EquatableArray<DiagnosticInfo>(extraDiags.ToArray()),
-                dialectName: first.ContainingDialectName);
+                dialectName: first.ContainingDialectName,
+                loggerFieldName: loggerFieldName);
         }
     }
 }

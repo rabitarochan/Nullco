@@ -143,6 +143,84 @@ public class BuildOptionsIntegrationTests : GeneratorTestBase
         Assert.False(options.ConfigureAwait);
     }
 
+    // v3.3 PR#17 H-11: NullcoEmitObservability / NullcoEmitSqlInActivity の MSBuild 解析
+    [Fact]
+    public void ReadBuildOptions_EmitObservability_defaults_to_true_when_absent()
+    {
+        var provider = new InlineProvider(new Dictionary<string, string>());
+        var options = NullcoSourceGenerator.ReadBuildOptions(provider);
+        Assert.True(options.EmitObservability);
+    }
+
+    [Fact]
+    public void ReadBuildOptions_reads_EmitObservability_false()
+    {
+        var provider = new InlineProvider(new Dictionary<string, string>
+        {
+            ["build_property.NullcoEmitObservability"] = "false",
+        });
+        var options = NullcoSourceGenerator.ReadBuildOptions(provider);
+        Assert.False(options.EmitObservability);
+    }
+
+    [Fact]
+    public void ReadBuildOptions_EmitSqlInActivity_defaults_to_true_when_absent()
+    {
+        var provider = new InlineProvider(new Dictionary<string, string>());
+        var options = NullcoSourceGenerator.ReadBuildOptions(provider);
+        Assert.True(options.EmitSqlInActivity);
+    }
+
+    [Fact]
+    public void ReadBuildOptions_reads_EmitSqlInActivity_false()
+    {
+        var provider = new InlineProvider(new Dictionary<string, string>
+        {
+            ["build_property.NullcoEmitSqlInActivity"] = "false",
+        });
+        var options = NullcoSourceGenerator.ReadBuildOptions(provider);
+        Assert.False(options.EmitSqlInActivity);
+    }
+
+    [Fact]
+    public void NullcoEmitObservability_false_MSBuild_omits_activity_emit_in_generated_source()
+    {
+        var props = new Dictionary<string, string>
+        {
+            ["build_property.NullcoDialect"] = "Sqlite",
+            ["build_property.NullcoEmitObservability"] = "false",
+        };
+        var (driver, _) = RunGeneratorWithDiagnostics(AsyncRepositorySource, props);
+
+        var text = driver.GeneratedTrees
+            .First(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"))
+            .ToString();
+
+        Assert.DoesNotContain("NullcoActivity", text);
+        Assert.DoesNotContain("NullcoMetrics", text);
+        Assert.DoesNotContain("StartActivity", text);
+    }
+
+    [Fact]
+    public void NullcoEmitSqlInActivity_false_MSBuild_omits_db_statement_tag()
+    {
+        var props = new Dictionary<string, string>
+        {
+            ["build_property.NullcoDialect"] = "Sqlite",
+            ["build_property.NullcoEmitSqlInActivity"] = "false",
+        };
+        var (driver, _) = RunGeneratorWithDiagnostics(AsyncRepositorySource, props);
+
+        var text = driver.GeneratedTrees
+            .First(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"))
+            .ToString();
+
+        Assert.DoesNotContain("SetTag(\"db.statement\"", text);
+        // 他の Activity tag (db.system / db.operation 等) は残る
+        Assert.Contains("SetTag(\"db.system\"", text);
+        Assert.Contains("SetTag(\"nullco.method\"", text);
+    }
+
     private const string AsyncRepositorySource = """
         using System.Data.Common;
         using System.Threading;

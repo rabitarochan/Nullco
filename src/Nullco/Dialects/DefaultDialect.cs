@@ -10,6 +10,8 @@ internal sealed class DefaultDialect : IDialect
 
     public string ParameterPrefix => "@";
 
+    public string SystemName => "other";
+
     public string QuoteIdentifier(string identifier) => identifier;
 
     public string FormatLimitClause(string limitExpression, string offsetExpression) =>

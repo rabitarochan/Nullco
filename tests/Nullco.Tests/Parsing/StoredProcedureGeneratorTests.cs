@@ -71,7 +71,9 @@ public class StoredProcedureGeneratorTests : GeneratorTestBase
 
         Assert.Contains("cmd.CommandText = \"sp_insert_user\";", text);
         Assert.Contains("cmd.CommandType = global::System.Data.CommandType.StoredProcedure;", text);
-        Assert.Contains("return cmd.ExecuteNonQuery();", text);
+        // v3.3 PR#17 H-11: rows.affected tag emit のため 2 段化
+        Assert.Contains("var __result = cmd.ExecuteNonQuery();", text);
+        Assert.Contains("return __result;", text);
     }
 
     [Fact]

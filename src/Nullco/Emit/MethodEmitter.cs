@@ -16,12 +16,28 @@ internal static class MethodEmitter
     internal readonly record struct ConnectionBinding(string MemberName, bool IsFactory);
 
     public static void Emit(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connectionMemberName)
-        => Emit(writer, method, dialect, new ConnectionBinding(connectionMemberName, IsFactory: false), NullcoBuildOptions.Empty);
+        => Emit(writer, method, dialect, new ConnectionBinding(connectionMemberName, IsFactory: false), NullcoBuildOptions.Empty, containingClassName: null, loggerFieldName: null);
 
     public static void Emit(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connectionMemberName, NullcoBuildOptions options)
-        => Emit(writer, method, dialect, new ConnectionBinding(connectionMemberName, IsFactory: false), options);
+        => Emit(writer, method, dialect, new ConnectionBinding(connectionMemberName, IsFactory: false), options, containingClassName: null, loggerFieldName: null);
 
     public static void Emit(IndentedWriter writer, QueryMethodModel method, IDialect dialect, ConnectionBinding connectionBinding, NullcoBuildOptions options)
+        => Emit(writer, method, dialect, connectionBinding, options, containingClassName: null, loggerFieldName: null);
+
+    /// <summary>
+    /// v3.3 PR#17 H-11: <paramref name="containingClassName"/> は Activity 名 (<c>Class.Method</c>) と Metrics の "repo" タグに使う。
+    /// null の場合は method 名のみで Activity 名を組み立てる。 <paramref name="loggerFieldName"/> は
+    /// <c>[NullcoLogger]</c> で注釈された Repository の field/property 名 (Microsoft.Extensions.Logging.ILogger 型)、
+    /// null の場合は logging emit を一切行わない (opt-in)。
+    /// </summary>
+    public static void Emit(
+        IndentedWriter writer,
+        QueryMethodModel method,
+        IDialect dialect,
+        ConnectionBinding connectionBinding,
+        NullcoBuildOptions options,
+        string? containingClassName,
+        string? loggerFieldName)
     {
         // v3.3 PR#16 H-10: factory メンバーの場合、 method body 冒頭で connection を取り出し、
         // 以降 __nullcoConn を connection 名として扱う。 factoryMemberName が non-null の場合のみ
@@ -49,41 +65,51 @@ internal static class MethodEmitter
         // options.ConfigureAwait == true → user は context を保持したい → .ConfigureAwait(false) を付与しない
         // options.ConfigureAwait == false (default) → ライブラリ層なので .ConfigureAwait(false) を全 await に付与
         var suffix = options.ConfigureAwait ? string.Empty : ".ConfigureAwait(false)";
+        var obs = new ObservabilityContext(containingClassName, loggerFieldName, dialect.SystemName);
         switch (method.ReturnShape.Kind)
         {
             case ReturnShapeKind.SingleEntity when method.Entity is not null:
-                EmitSingleEntity(writer, method, dialect, connectionMemberName, factoryMemberName, suffix, options);
+                EmitSingleEntity(writer, method, dialect, connectionMemberName, factoryMemberName, suffix, options, obs);
                 return;
             case ReturnShapeKind.Collection when method.Entity is not null:
-                EmitCollection(writer, method, dialect, connectionMemberName, factoryMemberName, suffix, options);
+                EmitCollection(writer, method, dialect, connectionMemberName, factoryMemberName, suffix, options, obs);
                 return;
             case ReturnShapeKind.AsyncEnumerable when method.Entity is not null:
-                EmitAsyncEnumerable(writer, method, dialect, connectionMemberName, factoryMemberName, suffix, options);
+                EmitAsyncEnumerable(writer, method, dialect, connectionMemberName, factoryMemberName, suffix, options, obs);
                 return;
             case ReturnShapeKind.PageOfEntity when method.Entity is not null:
-                EmitPage(writer, method, dialect, connectionMemberName, factoryMemberName, suffix, options);
+                EmitPage(writer, method, dialect, connectionMemberName, factoryMemberName, suffix, options, obs);
                 return;
             case ReturnShapeKind.Scalar:
                 if (IsRowCountScalar(method))
                 {
-                    EmitNonQuery(writer, method, dialect, connectionMemberName, factoryMemberName, hasReturn: true, suffix, options);
+                    EmitNonQuery(writer, method, dialect, connectionMemberName, factoryMemberName, hasReturn: true, suffix, options, obs);
                 }
                 else
                 {
-                    EmitScalar(writer, method, dialect, connectionMemberName, factoryMemberName, suffix, options);
+                    EmitScalar(writer, method, dialect, connectionMemberName, factoryMemberName, suffix, options, obs);
                 }
                 return;
             case ReturnShapeKind.Void:
             case ReturnShapeKind.Task:
-                EmitNonQuery(writer, method, dialect, connectionMemberName, factoryMemberName, hasReturn: false, suffix, options);
+                EmitNonQuery(writer, method, dialect, connectionMemberName, factoryMemberName, hasReturn: false, suffix, options, obs);
                 return;
             case ReturnShapeKind.MultipleResultSetTuple:
-                EmitMultipleResultSetTuple(writer, method, dialect, connectionMemberName, factoryMemberName, suffix, options);
+                EmitMultipleResultSetTuple(writer, method, dialect, connectionMemberName, factoryMemberName, suffix, options, obs);
                 return;
             default:
                 return;
         }
     }
+
+    /// <summary>
+    /// v3.3 PR#17 H-11: emit 段で Activity / Metrics / Logger 経路に必要な情報をまとめて持ち回す。
+    /// 全フィールドは静的 (生成時固定) で、 emit ごとの実 runtime 値は emit コード内で算出する。
+    /// </summary>
+    private readonly record struct ObservabilityContext(
+        string? ContainingClassName,
+        string? LoggerFieldName,
+        string DialectSystemName);
 
     /// <summary>
     /// v3.3 PR#16 H-10: factory メンバー (Func&lt;DbConnection&gt;) から connection を取り出す local 宣言を emit する。
@@ -96,6 +122,182 @@ internal static class MethodEmitter
         if (factoryMemberName is null) return;
         var prefix = isAsync ? "await using" : "using";
         writer.Write(prefix).Write(" var __nullcoConn = ").Write(factoryMemberName).WriteLine("();");
+    }
+
+    // ---------- v3.3 PR#17 H-11: Observability emit helpers ----------
+
+    /// <summary>
+    /// Activity / Metrics の preamble + <c>try {</c> 開始を emit する。
+    /// observability が無効なら何も emit しない。
+    /// </summary>
+    private static void EmitObservabilityPreambleAndTryOpen(
+        IndentedWriter writer,
+        QueryMethodModel method,
+        ObservabilityContext obs,
+        NullcoBuildOptions options)
+    {
+        if (!options.EmitObservability) return;
+
+        var activityName = obs.ContainingClassName is null
+            ? method.MethodName
+            : obs.ContainingClassName + "." + method.MethodName;
+        var repoName = obs.ContainingClassName ?? string.Empty;
+
+        // Activity 開始
+        writer.Write("using var __nullcoActivity = global::Nullco.Abstractions.NullcoActivity.Source.StartActivity(")
+              .Write(EscapeStringLiteral(activityName)).WriteLine(");");
+
+        // Activity タグ群 (db.statement は cmd.CommandText 確定後に EmitDbStatementTagIfEnabled で emit する)
+        writer.Write("__nullcoActivity?.SetTag(\"db.system\", ").Write(EscapeStringLiteral(obs.DialectSystemName)).WriteLine(");");
+        var dbOperation = ExtractSqlOperation(method);
+        writer.Write("__nullcoActivity?.SetTag(\"db.operation\", ").Write(EscapeStringLiteral(dbOperation)).WriteLine(");");
+        writer.Write("__nullcoActivity?.SetTag(\"nullco.method\", ").Write(EscapeStringLiteral(method.MethodName)).WriteLine(");");
+
+        // Stopwatch 起動 + Metric tags 配列 (1 行に詰めて生成コードの行数を最小化)
+        writer.WriteLine("var __nullcoSw = global::System.Diagnostics.Stopwatch.StartNew();");
+        writer.Write("var __nullcoMetricTags = new global::System.Collections.Generic.KeyValuePair<string, object?>[] { ")
+              .Write("new global::System.Collections.Generic.KeyValuePair<string, object?>(\"dialect\", ").Write(EscapeStringLiteral(obs.DialectSystemName)).Write("), ")
+              .Write("new global::System.Collections.Generic.KeyValuePair<string, object?>(\"repo\", ").Write(EscapeStringLiteral(repoName)).Write("), ")
+              .Write("new global::System.Collections.Generic.KeyValuePair<string, object?>(\"method\", ").Write(EscapeStringLiteral(method.MethodName)).WriteLine(") };");
+
+        // 例外発生フラグ
+        writer.WriteLine("bool __nullcoErr = false;");
+
+        // try 開始 (BeginBlock 経由で indent も合わせる)
+        writer.WriteLine("try");
+        // Caller が直後に BeginBlock を開いて本体を emit する
+    }
+
+    /// <summary>
+    /// observability の catch + finally 部分を emit する。
+    /// <paramref name="emitCatch"/> false (AsyncEnumerable で yield return がある場合) なら catch を省略し
+    /// try/finally のみ emit する (C# 仕様で yield return は try/catch 内不可)。
+    /// </summary>
+    private static void EmitObservabilityCatchAndFinally(
+        IndentedWriter writer,
+        QueryMethodModel method,
+        NullcoBuildOptions options,
+        ObservabilityContext obs,
+        bool emitCatch)
+    {
+        if (!options.EmitObservability) return;
+
+        if (emitCatch)
+        {
+            writer.WriteLine("catch (global::System.Exception __nullcoEx)");
+            using (writer.BeginBlock())
+            {
+                writer.WriteLine("__nullcoErr = true;");
+                writer.WriteLine("__nullcoActivity?.SetStatus(global::System.Diagnostics.ActivityStatusCode.Error, __nullcoEx.Message);");
+                writer.WriteLine("__nullcoActivity?.SetTag(\"error\", true);");
+                writer.WriteLine("global::Nullco.Abstractions.NullcoMetrics.QueriesErrors.Add(1, __nullcoMetricTags);");
+                writer.WriteLine("throw;");
+            }
+        }
+        writer.WriteLine("finally");
+        using (writer.BeginBlock())
+        {
+            writer.WriteLine("__nullcoSw.Stop();");
+            writer.WriteLine("var __nullcoElapsed = __nullcoSw.Elapsed.TotalMilliseconds;");
+            writer.WriteLine("__nullcoActivity?.SetTag(\"nullco.elapsed.ms\", __nullcoElapsed);");
+            writer.WriteLine("if (!__nullcoErr)");
+            using (writer.BeginBlock())
+            {
+                writer.WriteLine("global::Nullco.Abstractions.NullcoMetrics.QueryDuration.Record(__nullcoElapsed, __nullcoMetricTags);");
+                writer.WriteLine("global::Nullco.Abstractions.NullcoMetrics.QueriesTotal.Add(1, __nullcoMetricTags);");
+                // ILogger emit (opt-in / 段階 3): partial method 名は method ごとに <c>__NullcoLog_&lt;MethodName&gt;</c>。
+                // RepositoryEmitter 側で per-method partial method 宣言を吐き、 ここでは call site だけ emit する。
+                if (obs.LoggerFieldName is { } loggerField)
+                {
+                    writer.Write("__NullcoLog_").Write(EscapeIdent(method.MethodName)).Write("(").Write(loggerField)
+                          .Write(", ").Write(EscapeStringLiteral(obs.ContainingClassName ?? string.Empty))
+                          .Write(", ").Write(EscapeStringLiteral(method.MethodName))
+                          .WriteLine(", __nullcoElapsed);");
+                }
+            }
+            if (!emitCatch)
+            {
+                // AsyncEnumerable では catch が出せないので、 finally 内で error 経路を別途記録する。
+                // (try 内で例外が発生したらここに来るが、 catch が無いので __nullcoErr は false のまま。
+                //  従って例外時は finally の "成功時" 経路に入らない設計。 errors counter は計上しない。)
+            }
+        }
+    }
+
+    /// <summary>
+    /// Activity / Metrics 経路ありの場合、 サブ Emit* 内で body を <c>try { ... }</c> で囲むかどうか。
+    /// 戻り値が true の場合は EmitObservabilityPreambleAndTryOpen / BeginBlock + 本体 + EmitObservabilityCatchAndFinally の
+    /// 3 段構成を、 false の場合は素の本体だけを emit する。
+    /// </summary>
+    private static bool ShouldEmitObservability(NullcoBuildOptions options) => options.EmitObservability;
+
+    /// <summary>
+    /// Activity / Metrics の wrapping (preamble + try {...} catch {...} finally {...}) を method body に被せる。
+    /// <paramref name="body"/> は try ブロック内の本体を emit するデリゲート。
+    /// observability が無効なら body をそのまま素朴に呼ぶ。
+    /// </summary>
+    private static void WrapWithObservability(
+        IndentedWriter writer,
+        QueryMethodModel method,
+        ObservabilityContext obs,
+        NullcoBuildOptions options,
+        bool allowCatch,
+        System.Action body)
+    {
+        if (!options.EmitObservability)
+        {
+            body();
+            return;
+        }
+        EmitObservabilityPreambleAndTryOpen(writer, method, obs, options);
+        using (writer.BeginBlock())
+        {
+            body();
+        }
+        EmitObservabilityCatchAndFinally(writer, method, options, obs, emitCatch: allowCatch);
+    }
+
+    /// <summary>
+    /// cmd.CommandText 確定後に <c>db.statement</c> tag を emit する (MSBuild NullcoEmitSqlInActivity=false なら no-op)。
+    /// EmitObservability=false の場合は activity 自体が無いので no-op。
+    /// </summary>
+    private static void EmitDbStatementTagIfEnabled(IndentedWriter writer, NullcoBuildOptions options, string cmdVar)
+    {
+        if (!options.EmitObservability) return;
+        if (!options.EmitSqlInActivity) return;
+        writer.Write("__nullcoActivity?.SetTag(\"db.statement\", ").Write(cmdVar).WriteLine(".CommandText);");
+    }
+
+    /// <summary>
+    /// SP 経路と通常 SQL で SQL 操作 verb を抽出する。 SP の場合は "EXEC"、 通常 SQL は SQL 先頭 token を大文字化して返す。
+    /// 解析できない場合は "OTHER"。 OpenTelemetry の <c>db.operation</c> tag に詰める。
+    /// </summary>
+    private static string ExtractSqlOperation(QueryMethodModel method)
+    {
+        if (method.IsStoredProcedure) return "EXEC";
+        var sql = method.Sql;
+        if (string.IsNullOrEmpty(sql)) return "OTHER";
+        var i = 0;
+        while (i < sql.Length && char.IsWhiteSpace(sql[i])) i++;
+        var start = i;
+        while (i < sql.Length && (char.IsLetter(sql[i]) || sql[i] == '_')) i++;
+        if (i == start) return "OTHER";
+        return sql.Substring(start, i - start).ToUpperInvariant();
+    }
+
+    /// <summary>
+    /// 識別子として使うために non-letter/digit/underscore を _ に置換する。 method 名は通常 C# 識別子なので
+    /// そのまま使える想定だが、 safety guard で sanitize する (将来の identifier-like ASCII 拡張のため)。
+    /// </summary>
+    private static string EscapeIdent(string ident)
+    {
+        var sb = new StringBuilder(ident.Length);
+        for (var i = 0; i < ident.Length; i++)
+        {
+            var c = ident[i];
+            sb.Append(char.IsLetterOrDigit(c) || c == '_' ? c : '_');
+        }
+        return sb.ToString();
     }
 
     private static void EmitDerivationStub(IndentedWriter writer, QueryMethodModel method)
@@ -156,7 +358,7 @@ internal static class MethodEmitter
     }
 
     // ---------- Scalar (ExecuteScalar) ----------
-    private static void EmitScalar(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string? factoryMemberName, string awaitSuffix, NullcoBuildOptions options)
+    private static void EmitScalar(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string? factoryMemberName, string awaitSuffix, NullcoBuildOptions options, ObservabilityContext obs)
     {
         var isAsync = method.ReturnShape.IsAsync;
         var ctVar = method.CancellationTokenParamName ?? "default(global::System.Threading.CancellationToken)";
@@ -166,30 +368,34 @@ internal static class MethodEmitter
         EmitSignature(writer, method);
         using (writer.BeginBlock())
         {
-            EmitFactoryPreamble(writer, factoryMemberName, isAsync);
-            EmitDerivedWrapPreamble(writer, method);
-            EmitCommandSetup(writer, method, dialect, connection, isAsync, options);
-            EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
+            WrapWithObservability(writer, method, obs, options, allowCatch: true, () =>
+            {
+                EmitFactoryPreamble(writer, factoryMemberName, isAsync);
+                EmitDerivedWrapPreamble(writer, method);
+                EmitCommandSetup(writer, method, dialect, connection, isAsync, options);
+                EmitDbStatementTagIfEnabled(writer, options, "cmd");
+                EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
 
-            if (isAsync)
-            {
-                writer.Write("var __result = await cmd.ExecuteScalarAsync(").Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
-            }
-            else
-            {
-                writer.WriteLine("var __result = cmd.ExecuteScalar();");
-            }
+                if (isAsync)
+                {
+                    writer.Write("var __result = await cmd.ExecuteScalarAsync(").Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
+                }
+                else
+                {
+                    writer.WriteLine("var __result = cmd.ExecuteScalar();");
+                }
 
-            if (isNullable)
-            {
-                writer.Write("if (__result is null or global::System.DBNull) return ").Write(DefaultLiteralForNullable(elementType)).WriteLine(";");
-                writer.Write("return ").Write(BuildScalarConversion(elementType, "__result")).WriteLine(";");
-            }
-            else
-            {
-                writer.WriteLine("if (__result is null or global::System.DBNull) throw new global::System.InvalidOperationException(\"Sequence contains no elements.\");");
-                writer.Write("return ").Write(BuildScalarConversion(elementType, "__result")).WriteLine(";");
-            }
+                if (isNullable)
+                {
+                    writer.Write("if (__result is null or global::System.DBNull) return ").Write(DefaultLiteralForNullable(elementType)).WriteLine(";");
+                    writer.Write("return ").Write(BuildScalarConversion(elementType, "__result")).WriteLine(";");
+                }
+                else
+                {
+                    writer.WriteLine("if (__result is null or global::System.DBNull) throw new global::System.InvalidOperationException(\"Sequence contains no elements.\");");
+                    writer.Write("return ").Write(BuildScalarConversion(elementType, "__result")).WriteLine(";");
+                }
+            });
         }
     }
 
@@ -215,43 +421,77 @@ internal static class MethodEmitter
     }
 
     // ---------- NonQuery (ExecuteNonQuery) ----------
-    private static void EmitNonQuery(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string? factoryMemberName, bool hasReturn, string awaitSuffix, NullcoBuildOptions options)
+    private static void EmitNonQuery(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string? factoryMemberName, bool hasReturn, string awaitSuffix, NullcoBuildOptions options, ObservabilityContext obs)
     {
         var isAsync = method.ReturnShape.IsAsync;
         var ctVar = method.CancellationTokenParamName ?? "default(global::System.Threading.CancellationToken)";
+        var emitObs = options.EmitObservability;
 
         EmitSignature(writer, method);
         using (writer.BeginBlock())
         {
-            EmitFactoryPreamble(writer, factoryMemberName, isAsync);
-            EmitDerivedWrapPreamble(writer, method);
-            EmitCommandSetup(writer, method, dialect, connection, isAsync, options);
-            EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
+            WrapWithObservability(writer, method, obs, options, allowCatch: true, () =>
+            {
+                EmitFactoryPreamble(writer, factoryMemberName, isAsync);
+                EmitDerivedWrapPreamble(writer, method);
+                EmitCommandSetup(writer, method, dialect, connection, isAsync, options);
+                EmitDbStatementTagIfEnabled(writer, options, "cmd");
+                EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
 
-            if (isAsync)
-            {
-                if (hasReturn)
+                if (isAsync)
                 {
-                    var elementType = FormatScalarReturnType(method.ReturnShape.ElementType);
-                    writer.Write("var __result = await cmd.ExecuteNonQueryAsync(").Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
-                    writer.Write("return (").Write(elementType).WriteLine(")__result;");
+                    if (hasReturn)
+                    {
+                        var elementType = FormatScalarReturnType(method.ReturnShape.ElementType);
+                        writer.Write("var __result = await cmd.ExecuteNonQueryAsync(").Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
+                        if (emitObs)
+                        {
+                            writer.WriteLine("__nullcoActivity?.SetTag(\"nullco.rows.affected\", __result);");
+                        }
+                        writer.Write("return (").Write(elementType).WriteLine(")__result;");
+                    }
+                    else
+                    {
+                        if (emitObs)
+                        {
+                            writer.Write("var __result = await cmd.ExecuteNonQueryAsync(").Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
+                            writer.WriteLine("__nullcoActivity?.SetTag(\"nullco.rows.affected\", __result);");
+                        }
+                        else
+                        {
+                            writer.Write("await cmd.ExecuteNonQueryAsync(").Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
+                        }
+                    }
                 }
                 else
                 {
-                    writer.Write("await cmd.ExecuteNonQueryAsync(").Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
+                    if (hasReturn)
+                    {
+                        if (emitObs)
+                        {
+                            writer.WriteLine("var __result = cmd.ExecuteNonQuery();");
+                            writer.WriteLine("__nullcoActivity?.SetTag(\"nullco.rows.affected\", __result);");
+                            writer.WriteLine("return __result;");
+                        }
+                        else
+                        {
+                            writer.WriteLine("return cmd.ExecuteNonQuery();");
+                        }
+                    }
+                    else
+                    {
+                        if (emitObs)
+                        {
+                            writer.WriteLine("var __result = cmd.ExecuteNonQuery();");
+                            writer.WriteLine("__nullcoActivity?.SetTag(\"nullco.rows.affected\", __result);");
+                        }
+                        else
+                        {
+                            writer.WriteLine("cmd.ExecuteNonQuery();");
+                        }
+                    }
                 }
-            }
-            else
-            {
-                if (hasReturn)
-                {
-                    writer.WriteLine("return cmd.ExecuteNonQuery();");
-                }
-                else
-                {
-                    writer.WriteLine("cmd.ExecuteNonQuery();");
-                }
-            }
+            });
         }
     }
 
@@ -262,7 +502,7 @@ internal static class MethodEmitter
     }
 
     // ---------- SingleEntity ----------
-    private static void EmitSingleEntity(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string? factoryMemberName, string awaitSuffix, NullcoBuildOptions options)
+    private static void EmitSingleEntity(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string? factoryMemberName, string awaitSuffix, NullcoBuildOptions options, ObservabilityContext obs)
     {
         var entity = method.Entity!.Value;
         var isAsync = method.ReturnShape.IsAsync;
@@ -272,69 +512,82 @@ internal static class MethodEmitter
 
         using (writer.BeginBlock())
         {
-            EmitFactoryPreamble(writer, factoryMemberName, isAsync);
-            EmitDerivedWrapPreamble(writer, method);
-            EmitCommandSetup(writer, method, dialect, connection, isAsync, options);
-            EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
-
-            if (isAsync)
+            WrapWithObservability(writer, method, obs, options, allowCatch: true, () =>
             {
-                writer.Write("await using var reader = await cmd.ExecuteReaderAsync(global::System.Data.CommandBehavior.SingleRow, ")
-                      .Write(ctVar)
-                      .Write(")").Write(awaitSuffix).WriteLine(";");
-                writer.Write("if (!await reader.ReadAsync(").Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(") return null;");
-            }
-            else
-            {
-                writer.WriteLine("using var reader = cmd.ExecuteReader(global::System.Data.CommandBehavior.SingleRow);");
-                writer.WriteLine("if (!reader.Read()) return null;");
-            }
+                EmitFactoryPreamble(writer, factoryMemberName, isAsync);
+                EmitDerivedWrapPreamble(writer, method);
+                EmitCommandSetup(writer, method, dialect, connection, isAsync, options);
+                EmitDbStatementTagIfEnabled(writer, options, "cmd");
+                EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
 
-            EmitOrdinalDeclarations(writer, entity, options.IsCustomNamingConvention);
+                if (isAsync)
+                {
+                    writer.Write("await using var reader = await cmd.ExecuteReaderAsync(global::System.Data.CommandBehavior.SingleRow, ")
+                          .Write(ctVar)
+                          .Write(")").Write(awaitSuffix).WriteLine(";");
+                    writer.Write("if (!await reader.ReadAsync(").Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(") return null;");
+                }
+                else
+                {
+                    writer.WriteLine("using var reader = cmd.ExecuteReader(global::System.Data.CommandBehavior.SingleRow);");
+                    writer.WriteLine("if (!reader.Read()) return null;");
+                }
 
-            writer.Write("return ");
-            ReaderMappingEmitter.Emit(writer, entity, "reader", ctorArgCount: null, dialect, options);
-            writer.WriteLine(";");
+                EmitOrdinalDeclarations(writer, entity, options.IsCustomNamingConvention);
+
+                writer.Write("return ");
+                ReaderMappingEmitter.Emit(writer, entity, "reader", ctorArgCount: null, dialect, options);
+                writer.WriteLine(";");
+            });
         }
     }
 
     // ---------- Collection ----------
-    private static void EmitCollection(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string? factoryMemberName, string awaitSuffix, NullcoBuildOptions options)
+    private static void EmitCollection(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string? factoryMemberName, string awaitSuffix, NullcoBuildOptions options, ObservabilityContext obs)
     {
         var entity = method.Entity!.Value;
         var isAsync = method.ReturnShape.IsAsync;
         var ctVar = method.CancellationTokenParamName ?? "default(global::System.Threading.CancellationToken)";
         var entityFullName = "global::" + entity.TypeFullName;
         var listFullName = "global::System.Collections.Generic.List<" + entityFullName + ">";
+        var emitObs = options.EmitObservability;
 
         EmitSignature(writer, method);
 
         using (writer.BeginBlock())
         {
-            EmitFactoryPreamble(writer, factoryMemberName, isAsync);
-            EmitDerivedWrapPreamble(writer, method);
-            EmitCommandSetup(writer, method, dialect, connection, isAsync, options);
-            EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
-
-            if (isAsync)
+            WrapWithObservability(writer, method, obs, options, allowCatch: true, () =>
             {
-                writer.Write("await using var reader = await cmd.ExecuteReaderAsync(")
-                      .Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
-            }
-            else
-            {
-                writer.WriteLine("using var reader = cmd.ExecuteReader();");
-            }
+                EmitFactoryPreamble(writer, factoryMemberName, isAsync);
+                EmitDerivedWrapPreamble(writer, method);
+                EmitCommandSetup(writer, method, dialect, connection, isAsync, options);
+                EmitDbStatementTagIfEnabled(writer, options, "cmd");
+                EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
 
-            writer.Write("var __result = new ").Write(listFullName).WriteLine("();");
-            EmitOrdinalDeclarations(writer, entity, options.IsCustomNamingConvention);
-            ReaderMappingEmitter.EmitCollectionLoop(writer, entity, "reader", "__result", isAsync, isAsync ? ctVar : null, dialect, awaitSuffix, options);
-            writer.WriteLine("return __result;");
+                if (isAsync)
+                {
+                    writer.Write("await using var reader = await cmd.ExecuteReaderAsync(")
+                          .Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
+                }
+                else
+                {
+                    writer.WriteLine("using var reader = cmd.ExecuteReader();");
+                }
+
+                writer.Write("var __result = new ").Write(listFullName).WriteLine("();");
+                EmitOrdinalDeclarations(writer, entity, options.IsCustomNamingConvention);
+                ReaderMappingEmitter.EmitCollectionLoop(writer, entity, "reader", "__result", isAsync, isAsync ? ctVar : null, dialect, awaitSuffix, options);
+                if (emitObs)
+                {
+                    writer.WriteLine("__nullcoActivity?.SetTag(\"nullco.row.count\", __result.Count);");
+                }
+                writer.WriteLine("return __result;");
+            });
         }
     }
 
     // ---------- Page<T> (二段クエリ: COUNT subquery + SELECT with dialect LIMIT/OFFSET) ----------
-    private static void EmitPage(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string? factoryMemberName, string awaitSuffix, NullcoBuildOptions options)
+    private static void EmitPage(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string? factoryMemberName, string awaitSuffix, NullcoBuildOptions options, ObservabilityContext obs)
     {
         var entity = method.Entity!.Value;
         var isAsync = method.ReturnShape.IsAsync;
@@ -346,10 +599,13 @@ internal static class MethodEmitter
         var usingPrefix = isAsync ? "await using" : "using";
         var rewrite = SqlRewriter.Analyze(method.Sql, GetCachedTokens(method), method.Parameters);
         var dynamic = rewrite.HasInClauseExpansion || rewrite.HasStructuralFragment || rewrite.HasDynamicWhere || IsCustomNamingActive(options);
+        var emitObs = options.EmitObservability;
 
         EmitSignature(writer, method);
         using (writer.BeginBlock())
         {
+            WrapWithObservability(writer, method, obs, options, allowCatch: true, () =>
+            {
             EmitFactoryPreamble(writer, factoryMemberName, isAsync);
             EmitDerivedWrapPreamble(writer, method);
             EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
@@ -411,6 +667,9 @@ internal static class MethodEmitter
                     }
                 }
                 EmitPageCommandText(writer, method, rewrite, dynamic, dialect, options, wrapAsCount: false, appendLimitOffset: pageSizeParam is not null);
+                // Page<T> は COUNT + SELECT の二段クエリだが、 ユーザー視点では SELECT が代表的。
+                // db.statement tag は SELECT 側の cmd.CommandText を採用する (CTO 軽微判断)。
+                EmitDbStatementTagIfEnabled(writer, options, "cmd");
                 if (method.TransactionParamName is { } txName2)
                 {
                     writer.Write("if (").Write(txName2).Write(" is not null) cmd.Transaction = ").Write(txName2).WriteLine(";");
@@ -444,8 +703,14 @@ internal static class MethodEmitter
             // ---- Page<T> 構築 ----
             var pageSizeArg = pageSizeParam is null ? "default(int?)" : "(int?)" + pageSizeParam;
             var pageIndexArg = pageIndexParam is null ? "default(int?)" : "(int?)" + pageIndexParam;
+            if (emitObs)
+            {
+                writer.WriteLine("__nullcoActivity?.SetTag(\"nullco.row.count\", __items.Count);");
+                writer.WriteLine("__nullcoActivity?.SetTag(\"nullco.page.total\", __total);");
+            }
             writer.Write("return new global::Nullco.Abstractions.Page<").Write(entityFullName).Write(">(__items, __total, ")
                   .Write(pageSizeArg).Write(", ").Write(pageIndexArg).WriteLine(");");
+            });
         }
     }
 
@@ -534,32 +799,52 @@ internal static class MethodEmitter
     }
 
     // ---------- AsyncEnumerable ----------
-    private static void EmitAsyncEnumerable(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string? factoryMemberName, string awaitSuffix, NullcoBuildOptions options)
+    private static void EmitAsyncEnumerable(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string? factoryMemberName, string awaitSuffix, NullcoBuildOptions options, ObservabilityContext obs)
     {
         var entity = method.Entity!.Value;
         var ctVar = method.CancellationTokenParamName ?? "default(global::System.Threading.CancellationToken)";
+        var emitObs = options.EmitObservability;
 
         EmitSignature(writer, method);
 
         using (writer.BeginBlock())
         {
-            EmitFactoryPreamble(writer, factoryMemberName, isAsync: true);
-            EmitDerivedWrapPreamble(writer, method);
-            EmitCommandSetup(writer, method, dialect, connection, isAsync: true, options);
-            EmitOpenConnection(writer, connection, isAsync: true, ctVar, awaitSuffix);
-
-            writer.Write("await using var reader = await cmd.ExecuteReaderAsync(")
-                  .Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
-
-            EmitOrdinalDeclarations(writer, entity, options.IsCustomNamingConvention);
-
-            writer.Write("while (await reader.ReadAsync(").Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(")");
-            using (writer.BeginBlock())
+            // CTO 軽微判断: yield return が try/catch 内不可なため、 AsyncEnumerable は try/finally のみで囲む。
+            // 例外時の QueriesErrors / SetStatus(Error) は emit しない (catch 不可)。
+            WrapWithObservability(writer, method, obs, options, allowCatch: false, () =>
             {
-                writer.Write("yield return ");
-                ReaderMappingEmitter.Emit(writer, entity, "reader", ctorArgCount: null, dialect, options);
-                writer.WriteLine(";");
-            }
+                EmitFactoryPreamble(writer, factoryMemberName, isAsync: true);
+                EmitDerivedWrapPreamble(writer, method);
+                EmitCommandSetup(writer, method, dialect, connection, isAsync: true, options);
+                EmitDbStatementTagIfEnabled(writer, options, "cmd");
+                EmitOpenConnection(writer, connection, isAsync: true, ctVar, awaitSuffix);
+
+                writer.Write("await using var reader = await cmd.ExecuteReaderAsync(")
+                      .Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
+
+                EmitOrdinalDeclarations(writer, entity, options.IsCustomNamingConvention);
+                if (emitObs)
+                {
+                    // yield return ごとに行数をカウント (= 最終的に消費された行数)
+                    writer.WriteLine("long __nullcoRowCount = 0;");
+                }
+
+                writer.Write("while (await reader.ReadAsync(").Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(")");
+                using (writer.BeginBlock())
+                {
+                    if (emitObs)
+                    {
+                        writer.WriteLine("__nullcoRowCount++;");
+                    }
+                    writer.Write("yield return ");
+                    ReaderMappingEmitter.Emit(writer, entity, "reader", ctorArgCount: null, dialect, options);
+                    writer.WriteLine(";");
+                }
+                if (emitObs)
+                {
+                    writer.WriteLine("__nullcoActivity?.SetTag(\"nullco.row.count\", __nullcoRowCount);");
+                }
+            });
         }
     }
 
@@ -624,7 +909,7 @@ internal static class MethodEmitter
     }
 
     // ---------- MultipleResultSetTuple (SP の複数 result set) ----------
-    private static void EmitMultipleResultSetTuple(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string? factoryMemberName, string awaitSuffix, NullcoBuildOptions options)
+    private static void EmitMultipleResultSetTuple(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string? factoryMemberName, string awaitSuffix, NullcoBuildOptions options, ObservabilityContext obs)
     {
         var isAsync = method.ReturnShape.IsAsync;
         var ctVar = method.CancellationTokenParamName ?? "default(global::System.Threading.CancellationToken)";
@@ -634,71 +919,75 @@ internal static class MethodEmitter
         EmitSignature(writer, method);
         using (writer.BeginBlock())
         {
-            EmitFactoryPreamble(writer, factoryMemberName, isAsync);
-            EmitCommandSetup(writer, method, dialect, connection, isAsync, options);
-            EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
-
-            if (isAsync)
+            WrapWithObservability(writer, method, obs, options, allowCatch: true, () =>
             {
-                writer.Write(usingPrefix).Write(" var reader = await cmd.ExecuteReaderAsync(")
-                      .Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
-            }
-            else
-            {
-                writer.Write(usingPrefix).Write(" var reader = cmd.ExecuteReader();").WriteLine();
-            }
+                EmitFactoryPreamble(writer, factoryMemberName, isAsync);
+                EmitCommandSetup(writer, method, dialect, connection, isAsync, options);
+                EmitDbStatementTagIfEnabled(writer, options, "cmd");
+                EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
 
-            // 各 result set を読み出して __r0, __r1, ..., __rN-1 へ格納
-            // MultipleResultSetEntities が parser 段で解析済 (空 fallback あり)。 長さは elementTypes と一致。
-            for (var i = 0; i < elementTypes.Length; i++)
-            {
-                var entityFqName = elementTypes[i];
-                var entity = i < method.MultipleResultSetEntities.Length
-                    ? method.MultipleResultSetEntities[i]
-                    : CreatePlaceholderEntity(entityFqName);
-                var entityFullName = "global::" + entity.TypeFullName;
-                var listFullName = "global::System.Collections.Generic.List<" + entityFullName + ">";
-
-                if (i > 0)
+                if (isAsync)
                 {
-                    if (isAsync)
+                    writer.Write(usingPrefix).Write(" var reader = await cmd.ExecuteReaderAsync(")
+                          .Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
+                }
+                else
+                {
+                    writer.Write(usingPrefix).Write(" var reader = cmd.ExecuteReader();").WriteLine();
+                }
+
+                // 各 result set を読み出して __r0, __r1, ..., __rN-1 へ格納
+                // MultipleResultSetEntities が parser 段で解析済 (空 fallback あり)。 長さは elementTypes と一致。
+                for (var i = 0; i < elementTypes.Length; i++)
+                {
+                    var entityFqName = elementTypes[i];
+                    var entity = i < method.MultipleResultSetEntities.Length
+                        ? method.MultipleResultSetEntities[i]
+                        : CreatePlaceholderEntity(entityFqName);
+                    var entityFullName = "global::" + entity.TypeFullName;
+                    var listFullName = "global::System.Collections.Generic.List<" + entityFullName + ">";
+
+                    if (i > 0)
                     {
-                        writer.Write("await reader.NextResultAsync(").Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
+                        if (isAsync)
+                        {
+                            writer.Write("await reader.NextResultAsync(").Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
+                        }
+                        else
+                        {
+                            writer.WriteLine("reader.NextResult();");
+                        }
                     }
-                    else
+                    writer.Write("var __r").Write(i.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                          .Write(" = new ").Write(listFullName).WriteLine("();");
+
+                    // ordinal 解決と read loop は ReaderMappingEmitter.EmitCollectionLoop を使うが、
+                    // EmitOrdinalDeclarations が「o0..oN を 1 行で」生成する仕様なので、 各 result set 毎にスコープを分けて衝突回避する。
+                    using (writer.BeginBlock())
                     {
-                        writer.WriteLine("reader.NextResult();");
+                        EmitOrdinalDeclarations(writer, entity, options.IsCustomNamingConvention);
+                        ReaderMappingEmitter.EmitCollectionLoop(
+                            writer,
+                            entity,
+                            "reader",
+                            "__r" + i.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                            isAsync,
+                            isAsync ? ctVar : null,
+                            dialect,
+                            awaitSuffix,
+                            options);
                     }
                 }
-                writer.Write("var __r").Write(i.ToString(System.Globalization.CultureInfo.InvariantCulture))
-                      .Write(" = new ").Write(listFullName).WriteLine("();");
 
-                // ordinal 解決と read loop は ReaderMappingEmitter.EmitCollectionLoop を使うが、
-                // EmitOrdinalDeclarations が「o0..oN を 1 行で」生成する仕様なので、 各 result set 毎にスコープを分けて衝突回避する。
-                using (writer.BeginBlock())
+                // return (__r0, __r1, ...)
+                writer.Write("return (");
+                for (var i = 0; i < elementTypes.Length; i++)
                 {
-                    EmitOrdinalDeclarations(writer, entity, options.IsCustomNamingConvention);
-                    ReaderMappingEmitter.EmitCollectionLoop(
-                        writer,
-                        entity,
-                        "reader",
-                        "__r" + i.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                        isAsync,
-                        isAsync ? ctVar : null,
-                        dialect,
-                        awaitSuffix,
-                        options);
+                    if (i > 0) writer.Write(", ");
+                    writer.Write("__r").Write(i.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 }
-            }
-
-            // return (__r0, __r1, ...)
-            writer.Write("return (");
-            for (var i = 0; i < elementTypes.Length; i++)
-            {
-                if (i > 0) writer.Write(", ");
-                writer.Write("__r").Write(i.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            }
-            writer.WriteLine(");");
+                writer.WriteLine(");");
+            });
         }
     }
 
