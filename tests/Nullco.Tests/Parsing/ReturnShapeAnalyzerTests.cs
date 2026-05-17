@@ -337,6 +337,109 @@ public class ReturnShapeAnalyzerTests
         Assert.Equal(ReturnShapeKind.Unknown, shape.Kind);
     }
 
+    // v3.2 PR#14: MultipleResultSetTuple
+
+    [Fact]
+    public void Tuple_of_two_IReadOnlyLists_returns_MultipleResultSetTuple()
+    {
+        var source = """
+            using System.Collections.Generic;
+            namespace Sample;
+            public class A { public int Id { get; set; } }
+            public class B { public int Id { get; set; } }
+            public class UserRepository { public (IReadOnlyList<A>, IReadOnlyList<B>) M() => default!; }
+            """;
+        var (rt, comp) = GetReturnType(source);
+
+        var shape = ReturnShapeAnalyzer.Analyze(rt, comp);
+
+        Assert.Equal(ReturnShapeKind.MultipleResultSetTuple, shape.Kind);
+        Assert.False(shape.IsAsync);
+        Assert.True(shape.IsCollection);
+        Assert.Equal(2, shape.MultipleResultSetElementTypes.Length);
+        Assert.Equal("Sample.A", shape.MultipleResultSetElementTypes[0]);
+        Assert.Equal("Sample.B", shape.MultipleResultSetElementTypes[1]);
+    }
+
+    [Fact]
+    public void Task_of_tuple_of_two_IReadOnlyLists_returns_MultipleResultSetTuple_async()
+    {
+        var source = """
+            using System.Collections.Generic;
+            using System.Threading.Tasks;
+            namespace Sample;
+            public class A { public int Id { get; set; } }
+            public class B { public int Id { get; set; } }
+            public class UserRepository { public Task<(IReadOnlyList<A>, IReadOnlyList<B>)> M() => null!; }
+            """;
+        var (rt, comp) = GetReturnType(source);
+
+        var shape = ReturnShapeAnalyzer.Analyze(rt, comp);
+
+        Assert.Equal(ReturnShapeKind.MultipleResultSetTuple, shape.Kind);
+        Assert.True(shape.IsAsync);
+        Assert.Equal(2, shape.MultipleResultSetElementTypes.Length);
+    }
+
+    [Fact]
+    public void Tuple_of_four_IReadOnlyLists_returns_MultipleResultSetTuple_with_four_elements()
+    {
+        var source = """
+            using System.Collections.Generic;
+            namespace Sample;
+            public class A { public int Id { get; set; } }
+            public class B { public int Id { get; set; } }
+            public class C { public int Id { get; set; } }
+            public class D { public int Id { get; set; } }
+            public class UserRepository { public (IReadOnlyList<A>, IReadOnlyList<B>, IReadOnlyList<C>, IReadOnlyList<D>) M() => default!; }
+            """;
+        var (rt, comp) = GetReturnType(source);
+
+        var shape = ReturnShapeAnalyzer.Analyze(rt, comp);
+
+        Assert.Equal(ReturnShapeKind.MultipleResultSetTuple, shape.Kind);
+        Assert.Equal(4, shape.MultipleResultSetElementTypes.Length);
+        Assert.Equal("Sample.D", shape.MultipleResultSetElementTypes[3]);
+    }
+
+    [Fact]
+    public void Tuple_of_eight_IReadOnlyLists_returns_MultipleResultSetTuple_with_eight_elements()
+    {
+        var source = """
+            using System.Collections.Generic;
+            namespace Sample;
+            public class A { public int Id { get; set; } }
+            public class UserRepository
+            {
+                public (IReadOnlyList<A>, IReadOnlyList<A>, IReadOnlyList<A>, IReadOnlyList<A>,
+                        IReadOnlyList<A>, IReadOnlyList<A>, IReadOnlyList<A>, IReadOnlyList<A>) M() => default!;
+            }
+            """;
+        var (rt, comp) = GetReturnType(source);
+
+        var shape = ReturnShapeAnalyzer.Analyze(rt, comp);
+
+        Assert.Equal(ReturnShapeKind.MultipleResultSetTuple, shape.Kind);
+        Assert.Equal(8, shape.MultipleResultSetElementTypes.Length);
+    }
+
+    [Fact]
+    public void Tuple_with_non_IReadOnlyList_element_falls_through_to_Unknown()
+    {
+        var source = """
+            using System.Collections.Generic;
+            namespace Sample;
+            public class A { public int Id { get; set; } }
+            public class UserRepository { public (IReadOnlyList<A>, int) M() => default!; }
+            """;
+        var (rt, comp) = GetReturnType(source);
+
+        var shape = ReturnShapeAnalyzer.Analyze(rt, comp);
+
+        // Tuple matched but element rule failed → fallback to Unknown (not MultipleResultSetTuple)
+        Assert.NotEqual(ReturnShapeKind.MultipleResultSetTuple, shape.Kind);
+    }
+
     [Fact]
     public void ElementType_does_not_include_global_prefix()
     {

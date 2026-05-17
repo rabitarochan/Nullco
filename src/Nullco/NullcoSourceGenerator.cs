@@ -20,6 +20,8 @@ public class NullcoSourceGenerator : IIncrementalGenerator
 {
     internal const string NullcoQueryAttributeMetadataName = "Nullco.NullcoQueryAttribute";
     internal const string NullcoQueryFileAttributeMetadataName = "Nullco.NullcoQueryFileAttribute";
+    // v3.2 PR#14
+    internal const string NullcoStoredProcedureAttributeMetadataName = "Nullco.NullcoStoredProcedureAttribute";
     internal const string BuildPropertyDefaultDialect = "build_property.NullcoDialect";
     internal const string BuildPropertyNamingConvention = "build_property.NullcoNamingConvention";
     internal const string BuildPropertyConfigureAwait = "build_property.NullcoConfigureAwait";
@@ -94,17 +96,32 @@ public class NullcoSourceGenerator : IIncrementalGenerator
                 transform: static (ctx, ct) => QueryDerivationParser.Parse(ctx, ct))
             .SelectMany(static (list, _) => list);
 
+        // v3.2 PR#14: [NullcoStoredProcedure("sp_name")] pipeline。 SQL 解析を完全にスキップし、
+        // ParseStoredProcedure 経路で SP 名と DbParameter raw bind の情報だけを QueryMethodModel に詰める。
+        var rawMethodsFromStoredProcedure = context.SyntaxProvider
+            .ForAttributeWithMetadataName(
+                NullcoStoredProcedureAttributeMetadataName,
+                predicate: static (node, _) => node is MethodDeclarationSyntax,
+                transform: static (ctx, ct) => QueryMethodParser.ParseStoredProcedure(ctx, ct))
+            .Where(static m => m is not null)
+            .Select(static (m, _) => m!.Value);
+
         // [NullcoQuery] と [NullcoQueryFile] が同一 method に両方付いている場合の de-dup:
         // inline SQL (rawMethodsFromQuery) を優先する。 method 識別は (Ns, Class, Arity, MethodName) で行う。
         // Query Derivation は [NullcoQuery] / [NullcoQueryFile] のいずれもない method にのみ適用される
         // (= 自明に競合しない) ので、 単純連結で OK。
+        // v3.2 PR#14: [NullcoStoredProcedure] は最後にマージし、 inline SQL ([NullcoQuery]) / [NullcoQueryFile] と
+        // 同一 method に共存していたら inline 側を採用する (仕様 §1 排他扱い、 既存挙動踏襲)。
         var rawMethodsDefault = rawMethodsFromQuery
             .Collect()
             .Combine(rawMethodsFromQueryFileResolved.Collect())
             .SelectMany(static (pair, _) => MergeRawMethods(pair.Left, pair.Right))
             .Collect()
             .Combine(rawMethodsFromDerivation.Collect())
-            .SelectMany(static (pair, _) => ConcatRawMethods(pair.Left, pair.Right));
+            .SelectMany(static (pair, _) => ConcatRawMethods(pair.Left, pair.Right))
+            .Collect()
+            .Combine(rawMethodsFromStoredProcedure.Collect())
+            .SelectMany(static (pair, _) => MergeRawMethods(pair.Left, pair.Right));
 
         // 命名規約は MSBuild プロパティに依存するため、 ForAttributeWithMetadataName の transform 内では
         // 注入できない (transform は context only)。 ここで Combine + Rewrite し、 デフォルトの snake_case
@@ -172,6 +189,12 @@ public class NullcoSourceGenerator : IIncrementalGenerator
                 if (m.ReturnShape.Kind is ReturnShapeKind.Scalar
                     or ReturnShapeKind.Void
                     or ReturnShapeKind.Task)
+                {
+                    hasGeneratable = true;
+                    break;
+                }
+                // v3.2 PR#14: SP の複数 result set tuple は ReturnShape のみで判定可能 (entity は per-element に解決)。
+                if (m.ReturnShape.Kind == ReturnShapeKind.MultipleResultSetTuple)
                 {
                     hasGeneratable = true;
                     break;

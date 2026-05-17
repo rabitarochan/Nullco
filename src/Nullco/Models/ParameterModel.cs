@@ -5,6 +5,9 @@ internal enum ParameterKind
     Scalar,
     Poco,
     InClauseCollection,
+    // v3.2 PR#14: [NullcoOutput] 付き System.Data.Common.DbParameter 派生型。
+    // ParameterBindingEmitter は cmd.Parameters.Add(<param>) のみ emit する (ParameterName / Direction 等は caller 責務)。
+    DbParameterRaw,
 }
 
 internal readonly record struct ParameterModel(

@@ -138,6 +138,56 @@ public class AttributeGenerationTests : GeneratorTestBase
     }
 
     [Fact]
+    public void Generated_NullcoStoredProcedureAttribute_is_internal_sealed_with_name_constructor()
+    {
+        var result = RunGenerator();
+
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("NullcoAttributes.g.cs"));
+        var text = tree.GetText().ToString();
+
+        Assert.Contains("internal sealed class NullcoStoredProcedureAttribute", text);
+        Assert.Contains("AttributeTargets.Method", text);
+        Assert.Contains("public NullcoStoredProcedureAttribute(string name)", text);
+        Assert.Contains("public string Name { get; }", text);
+    }
+
+    [Fact]
+    public void Generated_NullcoOutputAttribute_targets_parameter()
+    {
+        var result = RunGenerator();
+
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("NullcoAttributes.g.cs"));
+        var text = tree.GetText().ToString();
+
+        Assert.Contains("internal sealed class NullcoOutputAttribute", text);
+        Assert.Contains("AttributeTargets.Parameter", text);
+    }
+
+    [Fact]
+    public void User_code_using_NullcoStoredProcedure_and_NullcoOutput_does_not_raise_undefined_type_errors()
+    {
+        var source = """
+            using Nullco;
+            using System.Data.Common;
+
+            namespace Sample;
+
+            public partial class UserRepository
+            {
+                [NullcoStoredProcedure("sp_get_user")]
+                public partial int Get([NullcoOutput] DbParameter @out);
+            }
+            """;
+
+        var (_, diagnostics) = RunGeneratorWithDiagnostics(source);
+
+        Assert.DoesNotContain(diagnostics, d =>
+            d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error &&
+            (d.Id == "CS0246" || d.Id == "CS0234" || d.Id == "CS0103") &&
+            (d.GetMessage().Contains("NullcoStoredProcedure") || d.GetMessage().Contains("NullcoOutput")));
+    }
+
+    [Fact]
     public void User_code_using_NullcoTable_NullcoColumn_NullcoDialect_does_not_raise_undefined_type_errors()
     {
         var source = """

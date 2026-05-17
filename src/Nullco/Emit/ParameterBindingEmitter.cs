@@ -30,6 +30,14 @@ internal static class ParameterBindingEmitter
                 continue;
             }
 
+            // v3.2 PR#14: DbParameterRaw ([NullcoOutput] 付き DbParameter / 派生)。
+            // ParameterName / Direction 等は caller 責務、 ここでは cmd.Parameters.Add(p.Name) のみ emit。
+            if (p.Kind == ParameterKind.DbParameterRaw)
+            {
+                writer.Write(cmdVarName).Write(".Parameters.Add(").Write(p.Name).WriteLine(");");
+                continue;
+            }
+
             // CancellationToken / Transaction / InClauseCollection は別経路
         }
     }

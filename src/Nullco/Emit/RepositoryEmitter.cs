@@ -144,6 +144,10 @@ internal static class RepositoryEmitter
             case ReturnShapeKind.Void:
             case ReturnShapeKind.Task:
                 return true;
+            // v3.2 PR#14: SP の複数 result set tuple は entity を 1 つにまとめず per-element に持つため、
+            // QueryMethodModel.Entity null でも emit する。 MethodEmitter 側で各 element から EntityShapeModel を解決。
+            case ReturnShapeKind.MultipleResultSetTuple:
+                return method.ReturnShape.MultipleResultSetElementTypes.Length >= 2;
             default:
                 return false;
         }

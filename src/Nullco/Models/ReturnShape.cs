@@ -11,6 +11,10 @@ internal enum ReturnShapeKind
     AsyncEnumerable,
     NonQuery,
     PageOfEntity,
+    // v3.2 PR#14: Stored Procedure 経路の複数 result set。
+    // 戻り値が (IReadOnlyList<A>, IReadOnlyList<B>, ...) または Task<...> の場合に検出される。
+    // 各 tuple 要素型は MultipleResultSetElementTypes に格納される。
+    MultipleResultSetTuple,
 }
 
 internal readonly record struct ReturnShape(
@@ -18,4 +22,13 @@ internal readonly record struct ReturnShape(
     string ElementType,
     bool IsAsync,
     bool IsNullable,
-    bool IsCollection);
+    bool IsCollection,
+    // v3.2 PR#14: MultipleResultSetTuple の場合のみ意味を持つ。
+    // 各要素は tuple 各要素の "IReadOnlyList<T>" の T (fully-qualified, no global::) 名。
+    EquatableArray<string> MultipleResultSetElementTypes = default)
+{
+    public ReturnShape(ReturnShapeKind Kind, string ElementType, bool IsAsync, bool IsNullable, bool IsCollection)
+        : this(Kind, ElementType, IsAsync, IsNullable, IsCollection, EquatableArray<string>.Empty)
+    {
+    }
+}

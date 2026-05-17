@@ -51,6 +51,9 @@ internal static class MethodEmitter
             case ReturnShapeKind.Task:
                 EmitNonQuery(writer, method, dialect, connectionMemberName, hasReturn: false, suffix, options);
                 return;
+            case ReturnShapeKind.MultipleResultSetTuple:
+                EmitMultipleResultSetTuple(writer, method, dialect, connectionMemberName, suffix, options);
+                return;
             default:
                 return;
         }
@@ -519,6 +522,22 @@ internal static class MethodEmitter
     private static void EmitCommandSetup(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, bool isAsync, NullcoBuildOptions options)
     {
         var usingPrefix = isAsync ? "await using" : "using";
+
+        // v3.2 PR#14: Stored Procedure 経路。 SQL 解析・動的 SQL を完全にスキップして、
+        // SP 名を直接 CommandText に代入 + CommandType = StoredProcedure に切り替える。
+        if (method.IsStoredProcedure)
+        {
+            writer.Write(usingPrefix).Write(" var cmd = ").Write(connection).WriteLine(".CreateCommand();");
+            writer.Write("cmd.CommandText = ").Write(EscapeStringLiteral(method.StoredProcedureName ?? method.Sql)).WriteLine(";");
+            writer.WriteLine("cmd.CommandType = global::System.Data.CommandType.StoredProcedure;");
+            if (method.TransactionParamName is { } txNameSp)
+            {
+                writer.Write("if (").Write(txNameSp).Write(" is not null) cmd.Transaction = ").Write(txNameSp).WriteLine(";");
+            }
+            ParameterBindingEmitter.Emit(writer, FilterBindableParameters(method.Parameters), dialect, "cmd", options);
+            return;
+        }
+
         var rewrite = SqlRewriter.Analyze(method.Sql, GetCachedTokens(method), method.Parameters);
         var dynamic = rewrite.HasInClauseExpansion || rewrite.HasStructuralFragment || rewrite.HasDynamicWhere || IsCustomNamingActive(options);
 
@@ -557,6 +576,97 @@ internal static class MethodEmitter
         {
             EmitInClauseParameterLoop(writer, rewrite, dialect);
         }
+    }
+
+    // ---------- MultipleResultSetTuple (SP の複数 result set) ----------
+    private static void EmitMultipleResultSetTuple(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string awaitSuffix, NullcoBuildOptions options)
+    {
+        var isAsync = method.ReturnShape.IsAsync;
+        var ctVar = method.CancellationTokenParamName ?? "default(global::System.Threading.CancellationToken)";
+        var usingPrefix = isAsync ? "await using" : "using";
+        var elementTypes = method.ReturnShape.MultipleResultSetElementTypes;
+
+        EmitSignature(writer, method);
+        using (writer.BeginBlock())
+        {
+            EmitCommandSetup(writer, method, dialect, connection, isAsync, options);
+            EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
+
+            if (isAsync)
+            {
+                writer.Write(usingPrefix).Write(" var reader = await cmd.ExecuteReaderAsync(")
+                      .Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
+            }
+            else
+            {
+                writer.Write(usingPrefix).Write(" var reader = cmd.ExecuteReader();").WriteLine();
+            }
+
+            // 各 result set を読み出して __r0, __r1, ..., __rN-1 へ格納
+            // MultipleResultSetEntities が parser 段で解析済 (空 fallback あり)。 長さは elementTypes と一致。
+            for (var i = 0; i < elementTypes.Length; i++)
+            {
+                var entityFqName = elementTypes[i];
+                var entity = i < method.MultipleResultSetEntities.Length
+                    ? method.MultipleResultSetEntities[i]
+                    : CreatePlaceholderEntity(entityFqName);
+                var entityFullName = "global::" + entity.TypeFullName;
+                var listFullName = "global::System.Collections.Generic.List<" + entityFullName + ">";
+
+                if (i > 0)
+                {
+                    if (isAsync)
+                    {
+                        writer.Write("await reader.NextResultAsync(").Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
+                    }
+                    else
+                    {
+                        writer.WriteLine("reader.NextResult();");
+                    }
+                }
+                writer.Write("var __r").Write(i.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                      .Write(" = new ").Write(listFullName).WriteLine("();");
+
+                // ordinal 解決と read loop は ReaderMappingEmitter.EmitCollectionLoop を使うが、
+                // EmitOrdinalDeclarations が「o0..oN を 1 行で」生成する仕様なので、 各 result set 毎にスコープを分けて衝突回避する。
+                using (writer.BeginBlock())
+                {
+                    EmitOrdinalDeclarations(writer, entity, options.IsCustomNamingConvention);
+                    ReaderMappingEmitter.EmitCollectionLoop(
+                        writer,
+                        entity,
+                        "reader",
+                        "__r" + i.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        isAsync,
+                        isAsync ? ctVar : null,
+                        dialect,
+                        awaitSuffix,
+                        options);
+                }
+            }
+
+            // return (__r0, __r1, ...)
+            writer.Write("return (");
+            for (var i = 0; i < elementTypes.Length; i++)
+            {
+                if (i > 0) writer.Write(", ");
+                writer.Write("__r").Write(i.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+            writer.WriteLine(");");
+        }
+    }
+
+    /// <summary>
+    /// v3.2 PR#14: tuple 各 element に対応する entity を解析できなかった場合の最小限の placeholder。
+    /// EntityConstructionMode.PositionalRecord で 0 カラムの shape を作る → ReaderMappingEmitter は
+    /// 0 引数 ctor を呼ぶ emit となるため、 実用は要 entity 解析。 ここでは型エラー無し emit を主眼とする。
+    /// </summary>
+    private static EntityShapeModel CreatePlaceholderEntity(string fqName)
+    {
+        return new EntityShapeModel(
+            TypeFullName: fqName,
+            ConstructionMode: EntityConstructionMode.PositionalRecord,
+            Columns: EquatableArray<EntityColumnBinding>.Empty);
     }
 
     /// <summary>
@@ -1079,6 +1189,20 @@ internal static class MethodEmitter
             case ReturnShapeKind.Task:
                 sb.Append("global::System.Threading.Tasks.Task");
                 break;
+            case ReturnShapeKind.MultipleResultSetTuple:
+                {
+                    // (global::System.Collections.Generic.IReadOnlyList<global::Sample.A>, ...)
+                    var tupleType = BuildMultipleResultSetTupleType(method.ReturnShape.MultipleResultSetElementTypes);
+                    if (isAsync)
+                    {
+                        sb.Append("global::System.Threading.Tasks.Task<").Append(tupleType).Append('>');
+                    }
+                    else
+                    {
+                        sb.Append(tupleType);
+                    }
+                }
+                break;
         }
 
         sb.Append(' ').Append(method.MethodName).Append('(');
@@ -1093,6 +1217,18 @@ internal static class MethodEmitter
         }
         sb.Append(')');
         writer.WriteLine(sb.ToString());
+    }
+
+    private static string BuildMultipleResultSetTupleType(EquatableArray<string> elementTypes)
+    {
+        var sb = new StringBuilder("(");
+        for (var i = 0; i < elementTypes.Length; i++)
+        {
+            if (i > 0) sb.Append(", ");
+            sb.Append("global::System.Collections.Generic.IReadOnlyList<global::").Append(elementTypes[i]).Append('>');
+        }
+        sb.Append(')');
+        return sb.ToString();
     }
 
     private static System.Collections.Generic.Dictionary<string, ParameterModel> BuildDataParameterLookup(EquatableArray<ParameterModel> parameters)
@@ -1146,6 +1282,12 @@ internal static class MethodEmitter
     {
         if (p.Kind == ParameterKind.InClauseCollection)
         {
+            var head = "global::" + p.TypeFullName;
+            return p.IsNullable ? head + "?" : head;
+        }
+        if (p.Kind == ParameterKind.DbParameterRaw)
+        {
+            // System.Data.Common.DbParameter / 派生 — 常に reference 型なので "?" は IsNullable に従う
             var head = "global::" + p.TypeFullName;
             return p.IsNullable ? head + "?" : head;
         }

@@ -20,4 +20,11 @@ internal readonly record struct QueryMethodModel(
     EquatableArray<MethodNameQueryParser.DerivedWrapParameter> DerivedWrapParameters = default,
     // v3.2 PR#13: SQL が QueryDerivationParser によって組み立てられたか (= MethodNameQueryParser 経由)。
     // true の場合のみ Custom NamingConvention sentinel 化を適用する (inline [NullcoQuery] は対象外)。
-    bool IsDerivedFromMethodName = false);
+    bool IsDerivedFromMethodName = false,
+    // v3.2 PR#14: Stored Procedure 経路。 IsStoredProcedure=true の場合、 Sql は SP 名 (cmd.CommandText に直接代入)、
+    // cmd.CommandType = StoredProcedure に切り替える。 並列に MultipleResultSetTuple 戻り値で複数 result set 読み出し。
+    bool IsStoredProcedure = false,
+    string? StoredProcedureName = null,
+    // v3.2 PR#14: MultipleResultSetTuple 戻り値時の各 tuple element に対応する EntityShapeModel 配列。
+    // ReturnShape.MultipleResultSetElementTypes と同じ長さ。 各要素は ReaderMappingEmitter に渡される。
+    EquatableArray<EntityShapeModel> MultipleResultSetEntities = default);

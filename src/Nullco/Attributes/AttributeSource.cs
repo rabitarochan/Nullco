@@ -72,6 +72,27 @@ internal static class AttributeSource
 
                 public string Name { get; }
             }
+
+            // v3.2 PR#14: Stored Procedure 経路を [NullcoQuery] / [NullcoQueryFile] / Query Derivation と並列に提供する。
+            // Generator は Name を cmd.CommandText に設定し、 cmd.CommandType を StoredProcedure に切り替える。
+            [global::System.AttributeUsage(global::System.AttributeTargets.Method, AllowMultiple = false, Inherited = false)]
+            internal sealed class NullcoStoredProcedureAttribute : global::System.Attribute
+            {
+                public NullcoStoredProcedureAttribute(string name)
+                {
+                    Name = name;
+                }
+
+                public string Name { get; }
+            }
+
+            // v3.2 PR#14: Stored Procedure の OUT / INOUT / Return Value パラメータを表現するための marker。
+            // 対象は System.Data.Common.DbParameter (派生含む)。 生成コードは該当 parameter を
+            // そのまま cmd.Parameters.Add(<param>) で bind する (ParameterName / Direction 等は caller 責務)。
+            [global::System.AttributeUsage(global::System.AttributeTargets.Parameter, AllowMultiple = false, Inherited = false)]
+            internal sealed class NullcoOutputAttribute : global::System.Attribute
+            {
+            }
         }
         """;
 }

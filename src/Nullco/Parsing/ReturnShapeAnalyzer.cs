@@ -36,6 +36,19 @@ internal static class ReturnShapeAnalyzer
             return innerShape with { IsAsync = true };
         }
 
+        // v3.2 PR#14: 複数 result set Tuple (System.ValueTuple<...>) → MultipleResultSetTuple
+        // 2-8 要素まで、 各要素が IReadOnlyList<T> である場合のみ検出。
+        if (TryUnwrapMultipleResultSetTuple(returnType, out var tupleElementTypes))
+        {
+            return new ReturnShape(
+                ReturnShapeKind.MultipleResultSetTuple,
+                ElementType: string.Empty,
+                IsAsync: false,
+                IsNullable: false,
+                IsCollection: true,
+                MultipleResultSetElementTypes: new EquatableArray<string>(tupleElementTypes!));
+        }
+
         // Nullco.Abstractions.Page<T>
         if (TryUnwrapPage(returnType, compilation, out var pageElement))
         {
@@ -218,6 +231,64 @@ internal static class ReturnShapeAnalyzer
             return true;
         }
         return false;
+    }
+
+    /// <summary>
+    /// v3.2 PR#14: System.ValueTuple&lt;T1,...,Tn&gt; (2-8 要素) を検出し、 各要素が
+    /// IReadOnlyList&lt;T&gt; なら要素の T 列を返す。 IReadOnlyList&lt;T&gt; 以外が混じる場合 / 1 要素 /
+    /// 9 要素以上は対応外として false を返す。
+    /// </summary>
+    private static bool TryUnwrapMultipleResultSetTuple(ITypeSymbol type, out string[]? elementTypes)
+    {
+        elementTypes = null;
+        if (type is not INamedTypeSymbol named || !named.IsGenericType || !named.IsTupleType)
+        {
+            return false;
+        }
+        var fields = named.TupleElements;
+        if (fields.Length < 2 || fields.Length > 8)
+        {
+            return false;
+        }
+        var results = new string[fields.Length];
+        for (var i = 0; i < fields.Length; i++)
+        {
+            if (!TryGetReadOnlyListElement(fields[i].Type, out var elem))
+            {
+                return false;
+            }
+            results[i] = FormatType(elem!);
+        }
+        elementTypes = results;
+        return true;
+    }
+
+    /// <summary>
+    /// v3.2 PR#14: IReadOnlyList&lt;T&gt; (および互換 List&lt;T&gt; / IReadOnlyCollection&lt;T&gt;) の要素型を取り出す。
+    /// MultipleResultSetTuple 専用ヘルパー。 v3.2 仕様では IReadOnlyList&lt;T&gt; のみ正式サポートだが、
+    /// 互換性のため List&lt;T&gt; / IReadOnlyCollection&lt;T&gt; / IList&lt;T&gt; / ICollection&lt;T&gt; / IEnumerable&lt;T&gt; も許容する。
+    /// </summary>
+    private static bool TryGetReadOnlyListElement(ITypeSymbol type, out ITypeSymbol? element)
+    {
+        element = null;
+        if (type is not INamedTypeSymbol named || !named.IsGenericType || named.TypeArguments.Length != 1)
+        {
+            return false;
+        }
+        var defName = named.OriginalDefinition.ToDisplayString();
+        switch (defName)
+        {
+            case "System.Collections.Generic.IReadOnlyList<T>":
+            case "System.Collections.Generic.List<T>":
+            case "System.Collections.Generic.IList<T>":
+            case "System.Collections.Generic.IReadOnlyCollection<T>":
+            case "System.Collections.Generic.ICollection<T>":
+            case "System.Collections.Generic.IEnumerable<T>":
+                element = named.TypeArguments[0];
+                return true;
+            default:
+                return false;
+        }
     }
 
     private static bool TryUnwrapSupportedCollection(ITypeSymbol type, out ITypeSymbol? element)

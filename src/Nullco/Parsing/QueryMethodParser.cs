@@ -12,6 +12,10 @@ namespace Nullco.Parsing;
 internal static class QueryMethodParser
 {
     internal const string NullcoDialectAttributeMetadataName = "Nullco.NullcoDialectAttribute";
+    // v3.2 PR#14
+    internal const string NullcoStoredProcedureAttributeMetadataName = "Nullco.NullcoStoredProcedureAttribute";
+    internal const string NullcoOutputAttributeMetadataName = "Nullco.NullcoOutputAttribute";
+    internal const string DbParameterMetadataName = "System.Data.Common.DbParameter";
 
     // Parsing always runs with the default SnakeCase convention. The actual MSBuild-driven
     // convention is applied later by NamingConventionRewriter (Generator pipeline). Keeping the
@@ -21,6 +25,10 @@ internal static class QueryMethodParser
 
     public static RawQueryMethod? ParseQueryFile(GeneratorAttributeSyntaxContext context, CancellationToken cancellationToken)
         => Parse(context, cancellationToken, fromQueryFileAttribute: true);
+
+    // v3.2 PR#14: Stored Procedure 経路の入口。 SQL 解析を完全にスキップし、 SP 名を Sql フィールドに格納する。
+    public static RawQueryMethod? ParseStoredProcedure(GeneratorAttributeSyntaxContext context, CancellationToken cancellationToken)
+        => ParseSp(context, cancellationToken);
 
     private static RawQueryMethod? Parse(GeneratorAttributeSyntaxContext context, CancellationToken cancellationToken, bool fromQueryFileAttribute)
     {
@@ -176,6 +184,304 @@ internal static class QueryMethodParser
             HasMethodLevelError: hasMethodLevelError,
             ContainingDialectName: dialectName,
             QueryFilePath: queryFilePath);
+    }
+
+    /// <summary>
+    /// v3.2 PR#14: [NullcoStoredProcedure("sp_name")] 付き method 専用 parse 経路。
+    /// SQL 解析 / placeholder 検査 / SELECT 展開を行わず、 SP 名と DbParameter raw bind の情報だけを QueryMethodModel に詰める。
+    /// </summary>
+    private static RawQueryMethod? ParseSp(GeneratorAttributeSyntaxContext context, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (context.TargetSymbol is not IMethodSymbol method) return null;
+        if (context.TargetNode is not MethodDeclarationSyntax methodNode) return null;
+        if (method.ContainingType is not INamedTypeSymbol containingType) return null;
+
+        var attributeData = context.Attributes.FirstOrDefault();
+        if (attributeData is null) return null;
+
+        var spName = attributeData.ConstructorArguments.Length > 0
+                     && attributeData.ConstructorArguments[0].Value is string s
+            ? s
+            : string.Empty;
+
+        var location = LocationInfo.CreateFrom(methodNode) ?? default;
+        var compilation = context.SemanticModel.Compilation;
+        var returnShape = ReturnShapeAnalyzer.Analyze(method.ReturnType, compilation);
+
+        var preDiagnostics = new List<DiagnosticInfo>();
+
+        var methodIsPartial = methodNode.Modifiers.Any(t => t.IsKind(SyntaxKind.PartialKeyword));
+        if (!methodIsPartial)
+        {
+            preDiagnostics.Add(new DiagnosticInfo(
+                NullcoDiagnostics.Null001MethodNotPartial,
+                location,
+                new EquatableArray<string>(new[] { method.Name })));
+        }
+        if (!ContainingClassIsPartial(containingType))
+        {
+            var classLocation = containingType.Locations.FirstOrDefault();
+            var classLocationInfo = classLocation is null ? (LocationInfo?)null : LocationInfo.CreateFrom(classLocation);
+            preDiagnostics.Add(new DiagnosticInfo(
+                NullcoDiagnostics.Null002ClassNotPartial,
+                classLocationInfo,
+                new EquatableArray<string>(new[] { containingType.ToDisplayString() })));
+        }
+        if (string.IsNullOrWhiteSpace(spName))
+        {
+            preDiagnostics.Add(new DiagnosticInfo(
+                NullcoDiagnostics.Null009EmptyQuery,
+                location,
+                new EquatableArray<string>(new[] { method.Name })));
+        }
+        if (returnShape.Kind == ReturnShapeKind.Unknown)
+        {
+            preDiagnostics.Add(new DiagnosticInfo(
+                NullcoDiagnostics.Null006UnsupportedReturnType,
+                location,
+                new EquatableArray<string>(new[] { method.ReturnType.ToDisplayString() })));
+        }
+
+        var bind = BindSpParameters(method, compilation, cancellationToken, preDiagnostics);
+
+        EntityShapeModel? entity = null;
+        if (returnShape.Kind == ReturnShapeKind.SingleEntity
+            || returnShape.Kind == ReturnShapeKind.Collection
+            || returnShape.Kind == ReturnShapeKind.AsyncEnumerable)
+        {
+            var entityType = UnwrapEntityType(method.ReturnType, returnShape, compilation);
+            if (entityType is not null)
+            {
+                entity = EntityShapeAnalyzer.Analyze(entityType, compilation);
+            }
+        }
+
+        // v3.2 PR#14: MultipleResultSetTuple では各 element 型を個別に EntityShapeAnalyzer で解析する。
+        var multiResultEntities = EquatableArray<EntityShapeModel>.Empty;
+        if (returnShape.Kind == ReturnShapeKind.MultipleResultSetTuple)
+        {
+            var fqNames = returnShape.MultipleResultSetElementTypes;
+            var entities = new EntityShapeModel[fqNames.Length];
+            for (var i = 0; i < fqNames.Length; i++)
+            {
+                var t = compilation.GetTypeByMetadataName(fqNames[i]);
+                if (t is null)
+                {
+                    // 型解決失敗 — 0 列 placeholder で型エラー無しに留め、 実 mapping は v3.3 で再評価
+                    entities[i] = new EntityShapeModel(fqNames[i], EntityConstructionMode.PositionalRecord, EquatableArray<EntityColumnBinding>.Empty);
+                }
+                else
+                {
+                    entities[i] = EntityShapeAnalyzer.Analyze(t, compilation);
+                }
+            }
+            multiResultEntities = new EquatableArray<EntityShapeModel>(entities);
+        }
+
+        var queryMethod = new QueryMethodModel(
+            MethodName: method.Name,
+            Sql: spName,
+            ReturnShape: returnShape,
+            Entity: entity,
+            Parameters: bind.Parameters,
+            SignatureParameters: bind.SignatureParameters,
+            CancellationTokenParamName: bind.CancellationTokenParamName,
+            TransactionParamName: bind.TransactionParamName,
+            DialectTypeName: null,
+            Location: location,
+            SqlTokens: EquatableArray<SqlToken>.Empty,
+            IsStoredProcedure: true,
+            StoredProcedureName: spName,
+            MultipleResultSetEntities: multiResultEntities);
+
+        var ns = containingType.ContainingNamespace is { IsGlobalNamespace: false } nsSym
+            ? nsSym.ToDisplayString()
+            : string.Empty;
+
+        var combinedDiagnostics = MergeDiagnostics(preDiagnostics, bind.Diagnostics);
+        var hasMethodLevelError = HasFatalMethodLevelDiagnostic(combinedDiagnostics);
+
+        var dialectName = TryGetNullcoDialectName(containingType);
+
+        return new RawQueryMethod(
+            ContainingNamespace: ns,
+            ContainingClassName: containingType.Name,
+            ContainingAccessibility: containingType.DeclaredAccessibility.ToString().ToLowerInvariant(),
+            ContainingArity: containingType.Arity,
+            Method: queryMethod,
+            BindDiagnostics: combinedDiagnostics,
+            HasMethodLevelError: hasMethodLevelError,
+            ContainingDialectName: dialectName,
+            QueryFilePath: null);
+    }
+
+    /// <summary>
+    /// v3.2 PR#14: SP 経路の parameter bind。 SQL を解析しないため placeholder 突合は行わない。
+    /// CancellationToken / DbTransaction / DbParameter ([NullcoOutput]) / その他スカラー の 4 種に分類する。
+    /// DbParameter 型 + [NullcoOutput] なしは NULL013 stub fallback (誤用検出) ─ ParameterBindingEmitter で別途扱う。
+    /// 簡素化のため v3.2 範囲では: DbParameter 型なら attribute 有無に関わらず ParameterKind.DbParameterRaw 扱い。
+    /// (attribute 強制チェックは NULL018 として PR#15 で別途検討、 本 PR では既存挙動踏襲で warning なし。)
+    /// </summary>
+    private static ParameterBinder.BindResult BindSpParameters(
+        IMethodSymbol method,
+        Compilation compilation,
+        CancellationToken cancellationToken,
+        List<DiagnosticInfo> diagnostics)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var ctSymbol = compilation.GetTypeByMetadataName(ParameterBinder.CancellationTokenMetadataName);
+        var txSymbol = compilation.GetTypeByMetadataName(ParameterBinder.DbTransactionMetadataName);
+        var dbParamSymbol = compilation.GetTypeByMetadataName(DbParameterMetadataName);
+        var enumeratorCancellationSymbol = compilation.GetTypeByMetadataName(ParameterBinder.EnumeratorCancellationAttributeMetadataName);
+
+        string? ctName = null;
+        string? txName = null;
+        var resultParams = new List<ParameterModel>(method.Parameters.Length);
+        var signatureParams = new List<MethodSignatureParameter>(method.Parameters.Length);
+
+        foreach (var p in method.Parameters)
+        {
+            // CancellationToken
+            if (ctSymbol is not null && SymbolEqualityComparer.Default.Equals(p.Type, ctSymbol))
+            {
+                ctName ??= p.Name;
+                signatureParams.Add(new MethodSignatureParameter(
+                    Name: p.Name,
+                    TypeFullName: ParameterBinder.CancellationTokenMetadataName,
+                    IsNullable: false,
+                    Role: MethodSignatureParameterRole.CancellationToken,
+                    HasEnumeratorCancellation: HasEnumeratorCancellationFlag(p, enumeratorCancellationSymbol),
+                    DefaultValueLiteral: null));
+                continue;
+            }
+            // DbTransaction
+            if (txSymbol is not null && InheritsFromOrEquals(p.Type, txSymbol))
+            {
+                txName ??= p.Name;
+                signatureParams.Add(new MethodSignatureParameter(
+                    Name: p.Name,
+                    TypeFullName: ParameterBinder.DbTransactionMetadataName,
+                    IsNullable: true,
+                    Role: MethodSignatureParameterRole.Transaction,
+                    HasEnumeratorCancellation: false,
+                    DefaultValueLiteral: null));
+                continue;
+            }
+            // DbParameter (派生含む) → raw bind 経路
+            if (dbParamSymbol is not null && InheritsFromOrEquals(p.Type, dbParamSymbol))
+            {
+                var typeFqName = FormatType(p.Type);
+                var isNullable = p.Type.NullableAnnotation == NullableAnnotation.Annotated && p.Type.IsReferenceType;
+                resultParams.Add(new ParameterModel(
+                    Name: p.Name,
+                    TypeFullName: typeFqName,
+                    Kind: ParameterKind.DbParameterRaw,
+                    IsNullable: isNullable));
+                signatureParams.Add(new MethodSignatureParameter(
+                    Name: p.Name,
+                    TypeFullName: typeFqName,
+                    IsNullable: isNullable,
+                    Role: MethodSignatureParameterRole.Data,
+                    HasEnumeratorCancellation: false,
+                    DefaultValueLiteral: null));
+                continue;
+            }
+
+            // それ以外: 通常のスカラー (= IN parameter)
+            var fqName = FormatType(p.Type);
+            var nullable = IsNullableParamSpRoute(p.Type);
+            resultParams.Add(new ParameterModel(
+                Name: p.Name,
+                TypeFullName: fqName,
+                Kind: ParameterKind.Scalar,
+                IsNullable: nullable));
+            signatureParams.Add(new MethodSignatureParameter(
+                Name: p.Name,
+                TypeFullName: fqName,
+                IsNullable: nullable,
+                Role: MethodSignatureParameterRole.Data,
+                HasEnumeratorCancellation: false,
+                DefaultValueLiteral: null));
+        }
+
+        return new ParameterBinder.BindResult(
+            Parameters: resultParams.Count == 0
+                ? EquatableArray<ParameterModel>.Empty
+                : new EquatableArray<ParameterModel>(resultParams.ToArray()),
+            SignatureParameters: signatureParams.Count == 0
+                ? EquatableArray<MethodSignatureParameter>.Empty
+                : new EquatableArray<MethodSignatureParameter>(signatureParams.ToArray()),
+            CancellationTokenParamName: ctName,
+            TransactionParamName: txName,
+            Diagnostics: EquatableArray<DiagnosticInfo>.Empty);
+    }
+
+    private static bool HasEnumeratorCancellationFlag(IParameterSymbol p, INamedTypeSymbol? attrSymbol)
+    {
+        if (attrSymbol is null) return false;
+        foreach (var a in p.GetAttributes())
+        {
+            if (a.AttributeClass is not null && SymbolEqualityComparer.Default.Equals(a.AttributeClass, attrSymbol))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool InheritsFromOrEquals(ITypeSymbol type, INamedTypeSymbol target)
+    {
+        for (ITypeSymbol? current = type; current is not null; current = current.BaseType)
+        {
+            if (SymbolEqualityComparer.Default.Equals(current, target))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool IsNullableParamSpRoute(ITypeSymbol type)
+    {
+        if (type is INamedTypeSymbol named && named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+        {
+            return true;
+        }
+        return type.NullableAnnotation == NullableAnnotation.Annotated && type.IsReferenceType;
+    }
+
+    private static readonly SymbolDisplayFormat SpFullyQualifiedNoGlobal = SymbolDisplayFormat.FullyQualifiedFormat
+        .WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted);
+
+    private static string FormatType(ITypeSymbol type)
+    {
+        if (type is INamedTypeSymbol named && named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+        {
+            return named.TypeArguments[0].WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SpFullyQualifiedNoGlobal);
+        }
+        var keyword = type.SpecialType switch
+        {
+            SpecialType.System_Boolean => "bool",
+            SpecialType.System_Byte => "byte",
+            SpecialType.System_SByte => "sbyte",
+            SpecialType.System_Char => "char",
+            SpecialType.System_Int16 => "short",
+            SpecialType.System_UInt16 => "ushort",
+            SpecialType.System_Int32 => "int",
+            SpecialType.System_UInt32 => "uint",
+            SpecialType.System_Int64 => "long",
+            SpecialType.System_UInt64 => "ulong",
+            SpecialType.System_Single => "float",
+            SpecialType.System_Double => "double",
+            SpecialType.System_Decimal => "decimal",
+            SpecialType.System_String => "string",
+            SpecialType.System_Object => "object",
+            _ => null,
+        };
+        if (keyword is not null) return keyword;
+        return type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SpFullyQualifiedNoGlobal);
     }
 
     private static void AppendSelectProjectionDiagnostics(

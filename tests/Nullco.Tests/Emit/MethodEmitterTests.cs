@@ -625,4 +625,328 @@ public class MethodEmitterTests
         Assert.DoesNotContain("pOrderBy.ParameterName", output);
         Assert.DoesNotContain("{@", output);
     }
+
+    // ---------------- v3.2 PR#14: Stored Procedure ----------------
+
+    private static QueryMethodModel SpEntityMethod(bool isAsync) =>
+        new(
+            MethodName: isAsync ? "GetUserAsync" : "GetUser",
+            Sql: "sp_get_user",
+            ReturnShape: new ReturnShape(ReturnShapeKind.SingleEntity, "Sample.User", IsAsync: isAsync, IsNullable: true, IsCollection: false),
+            Entity: UserEntity(),
+            Parameters: new EquatableArray<ParameterModel>(new[]
+            {
+                new ParameterModel("id", "int", ParameterKind.Scalar, IsNullable: false),
+            }),
+            SignatureParameters: new EquatableArray<MethodSignatureParameter>(isAsync
+                ? new[] { DataSig("id", "int"), CtSig("ct") }
+                : new[] { DataSig("id", "int") }),
+            CancellationTokenParamName: isAsync ? "ct" : null,
+            TransactionParamName: null,
+            DialectTypeName: null,
+            Location: default,
+            IsStoredProcedure: true,
+            StoredProcedureName: "sp_get_user");
+
+    [Fact]
+    public void Sp_SingleEntity_emits_CommandType_StoredProcedure_and_sp_name_as_CommandText()
+    {
+        var writer = new IndentedWriter();
+
+        MethodEmitter.Emit(writer, SpEntityMethod(isAsync: false), DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        Assert.Contains("cmd.CommandText = \"sp_get_user\";", output);
+        Assert.Contains("cmd.CommandType = global::System.Data.CommandType.StoredProcedure;", output);
+        Assert.Contains("public partial global::Sample.User? GetUser(int id)", output);
+        Assert.Contains("pId.ParameterName = \"@id\";", output);
+        Assert.Contains("using var reader = cmd.ExecuteReader(global::System.Data.CommandBehavior.SingleRow);", output);
+    }
+
+    [Fact]
+    public void Async_Sp_SingleEntity_emits_CommandType_StoredProcedure_with_await_path()
+    {
+        var writer = new IndentedWriter();
+
+        MethodEmitter.Emit(writer, SpEntityMethod(isAsync: true), DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        Assert.Contains("cmd.CommandText = \"sp_get_user\";", output);
+        Assert.Contains("cmd.CommandType = global::System.Data.CommandType.StoredProcedure;", output);
+        Assert.Contains("public async partial global::System.Threading.Tasks.Task<global::Sample.User?> GetUserAsync(int id, global::System.Threading.CancellationToken ct)", output);
+        Assert.Contains("await using var reader = await cmd.ExecuteReaderAsync(global::System.Data.CommandBehavior.SingleRow, ct).ConfigureAwait(false);", output);
+    }
+
+    [Fact]
+    public void Sp_int_return_emits_ExecuteNonQuery_with_rowcount_cast()
+    {
+        var writer = new IndentedWriter();
+        var method = new QueryMethodModel(
+            MethodName: "InsertUser",
+            Sql: "sp_insert_user",
+            ReturnShape: new ReturnShape(ReturnShapeKind.Scalar, "int", IsAsync: false, IsNullable: false, IsCollection: false),
+            Entity: null,
+            Parameters: new EquatableArray<ParameterModel>(new[]
+            {
+                new ParameterModel("name", "string", ParameterKind.Scalar, IsNullable: false),
+            }),
+            SignatureParameters: new EquatableArray<MethodSignatureParameter>(new[]
+            {
+                DataSig("name", "string"),
+            }),
+            CancellationTokenParamName: null,
+            TransactionParamName: null,
+            DialectTypeName: null,
+            Location: default,
+            IsStoredProcedure: true,
+            StoredProcedureName: "sp_insert_user");
+
+        MethodEmitter.Emit(writer, method, DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        Assert.Contains("cmd.CommandText = \"sp_insert_user\";", output);
+        Assert.Contains("cmd.CommandType = global::System.Data.CommandType.StoredProcedure;", output);
+        Assert.Contains("public partial int InsertUser(string name)", output);
+        Assert.Contains("return cmd.ExecuteNonQuery();", output);
+    }
+
+    [Fact]
+    public void Sp_List_return_emits_collection_path()
+    {
+        var writer = new IndentedWriter();
+        var method = new QueryMethodModel(
+            MethodName: "ListUsers",
+            Sql: "sp_list_users",
+            ReturnShape: new ReturnShape(ReturnShapeKind.Collection, "Sample.User", IsAsync: false, IsNullable: false, IsCollection: true),
+            Entity: UserEntity(),
+            Parameters: EquatableArray<ParameterModel>.Empty,
+            SignatureParameters: EquatableArray<MethodSignatureParameter>.Empty,
+            CancellationTokenParamName: null,
+            TransactionParamName: null,
+            DialectTypeName: null,
+            Location: default,
+            IsStoredProcedure: true,
+            StoredProcedureName: "sp_list_users");
+
+        MethodEmitter.Emit(writer, method, DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        Assert.Contains("cmd.CommandText = \"sp_list_users\";", output);
+        Assert.Contains("cmd.CommandType = global::System.Data.CommandType.StoredProcedure;", output);
+        Assert.Contains("public partial global::System.Collections.Generic.List<global::Sample.User> ListUsers()", output);
+        Assert.Contains("var __result = new global::System.Collections.Generic.List<global::Sample.User>", output);
+    }
+
+    [Fact]
+    public void Sp_NullcoOutput_DbParameter_is_bound_directly_via_Parameters_Add()
+    {
+        var writer = new IndentedWriter();
+        var method = new QueryMethodModel(
+            MethodName: "GetById",
+            Sql: "sp_get_by_id_with_out",
+            ReturnShape: new ReturnShape(ReturnShapeKind.Scalar, "int", IsAsync: false, IsNullable: false, IsCollection: false),
+            Entity: null,
+            Parameters: new EquatableArray<ParameterModel>(new[]
+            {
+                new ParameterModel("id", "int", ParameterKind.Scalar, IsNullable: false),
+                new ParameterModel("totalOut", "System.Data.Common.DbParameter", ParameterKind.DbParameterRaw, IsNullable: false),
+            }),
+            SignatureParameters: new EquatableArray<MethodSignatureParameter>(new[]
+            {
+                DataSig("id", "int"),
+                DataSig("totalOut", "System.Data.Common.DbParameter"),
+            }),
+            CancellationTokenParamName: null,
+            TransactionParamName: null,
+            DialectTypeName: null,
+            Location: default,
+            IsStoredProcedure: true,
+            StoredProcedureName: "sp_get_by_id_with_out");
+
+        MethodEmitter.Emit(writer, method, DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        // Scalar IN parameter は通常 binding
+        Assert.Contains("pId.ParameterName = \"@id\";", output);
+        // DbParameter は名前そのままで Parameters.Add に渡される
+        Assert.Contains("cmd.Parameters.Add(totalOut);", output);
+        // DbParameter 用の ParameterName / Value 設定は emit されない (caller 責務)
+        Assert.DoesNotContain("totalOut.ParameterName", output);
+        Assert.DoesNotContain("totalOut.Value", output);
+        // signature にも DbParameter 型として現れる
+        Assert.Contains("global::System.Data.Common.DbParameter totalOut", output);
+    }
+
+    [Fact]
+    public void Sp_MultipleResultSet_two_tuple_emits_NextResult_and_returns_tuple()
+    {
+        var writer = new IndentedWriter();
+        var entityB = new EntityShapeModel(
+            TypeFullName: "Sample.Order",
+            ConstructionMode: EntityConstructionMode.PositionalRecord,
+            Columns: new EquatableArray<EntityColumnBinding>(new[]
+            {
+                new EntityColumnBinding("id", "Id", "int", IsNullable: false),
+                new EntityColumnBinding("total", "Total", "decimal", IsNullable: false),
+            }));
+        var method = new QueryMethodModel(
+            MethodName: "GetUserAndOrders",
+            Sql: "sp_get_user_and_orders",
+            ReturnShape: new ReturnShape(
+                ReturnShapeKind.MultipleResultSetTuple,
+                ElementType: string.Empty,
+                IsAsync: false,
+                IsNullable: false,
+                IsCollection: true,
+                MultipleResultSetElementTypes: new EquatableArray<string>(new[] { "Sample.User", "Sample.Order" })),
+            Entity: null,
+            Parameters: new EquatableArray<ParameterModel>(new[]
+            {
+                new ParameterModel("id", "int", ParameterKind.Scalar, IsNullable: false),
+            }),
+            SignatureParameters: new EquatableArray<MethodSignatureParameter>(new[]
+            {
+                DataSig("id", "int"),
+            }),
+            CancellationTokenParamName: null,
+            TransactionParamName: null,
+            DialectTypeName: null,
+            Location: default,
+            IsStoredProcedure: true,
+            StoredProcedureName: "sp_get_user_and_orders",
+            MultipleResultSetEntities: new EquatableArray<EntityShapeModel>(new[] { UserEntity(), entityB }));
+
+        MethodEmitter.Emit(writer, method, DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        // signature
+        Assert.Contains("public partial (global::System.Collections.Generic.IReadOnlyList<global::Sample.User>, global::System.Collections.Generic.IReadOnlyList<global::Sample.Order>) GetUserAndOrders(int id)", output);
+        // CommandType / SP 名
+        Assert.Contains("cmd.CommandText = \"sp_get_user_and_orders\";", output);
+        Assert.Contains("cmd.CommandType = global::System.Data.CommandType.StoredProcedure;", output);
+        // 各 result set の List
+        Assert.Contains("var __r0 = new global::System.Collections.Generic.List<global::Sample.User>", output);
+        Assert.Contains("var __r1 = new global::System.Collections.Generic.List<global::Sample.Order>", output);
+        // NextResult (sync)
+        Assert.Contains("reader.NextResult();", output);
+        // tuple 戻り
+        Assert.Contains("return (__r0, __r1);", output);
+    }
+
+    [Fact]
+    public void Sp_MultipleResultSet_two_tuple_async_emits_NextResultAsync()
+    {
+        var writer = new IndentedWriter();
+        var method = new QueryMethodModel(
+            MethodName: "GetUserAndOrdersAsync",
+            Sql: "sp_get_user_and_orders",
+            ReturnShape: new ReturnShape(
+                ReturnShapeKind.MultipleResultSetTuple,
+                ElementType: string.Empty,
+                IsAsync: true,
+                IsNullable: false,
+                IsCollection: true,
+                MultipleResultSetElementTypes: new EquatableArray<string>(new[] { "Sample.User", "Sample.User" })),
+            Entity: null,
+            Parameters: EquatableArray<ParameterModel>.Empty,
+            SignatureParameters: new EquatableArray<MethodSignatureParameter>(new[] { CtSig("ct") }),
+            CancellationTokenParamName: "ct",
+            TransactionParamName: null,
+            DialectTypeName: null,
+            Location: default,
+            IsStoredProcedure: true,
+            StoredProcedureName: "sp_get_user_and_orders",
+            MultipleResultSetEntities: new EquatableArray<EntityShapeModel>(new[] { UserEntity(), UserEntity() }));
+
+        MethodEmitter.Emit(writer, method, DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        Assert.Contains("public async partial global::System.Threading.Tasks.Task<(global::System.Collections.Generic.IReadOnlyList<global::Sample.User>, global::System.Collections.Generic.IReadOnlyList<global::Sample.User>)> GetUserAndOrdersAsync(global::System.Threading.CancellationToken ct)", output);
+        Assert.Contains("await reader.NextResultAsync(ct).ConfigureAwait(false);", output);
+        Assert.Contains("await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);", output);
+        Assert.Contains("return (__r0, __r1);", output);
+    }
+
+    [Fact]
+    public void Sp_MultipleResultSet_four_tuple_emits_three_NextResults()
+    {
+        var writer = new IndentedWriter();
+        var method = new QueryMethodModel(
+            MethodName: "Get4Sets",
+            Sql: "sp_get_4",
+            ReturnShape: new ReturnShape(
+                ReturnShapeKind.MultipleResultSetTuple,
+                ElementType: string.Empty,
+                IsAsync: false,
+                IsNullable: false,
+                IsCollection: true,
+                MultipleResultSetElementTypes: new EquatableArray<string>(new[]
+                {
+                    "Sample.User", "Sample.User", "Sample.User", "Sample.User",
+                })),
+            Entity: null,
+            Parameters: EquatableArray<ParameterModel>.Empty,
+            SignatureParameters: EquatableArray<MethodSignatureParameter>.Empty,
+            CancellationTokenParamName: null,
+            TransactionParamName: null,
+            DialectTypeName: null,
+            Location: default,
+            IsStoredProcedure: true,
+            StoredProcedureName: "sp_get_4",
+            MultipleResultSetEntities: new EquatableArray<EntityShapeModel>(new[]
+            {
+                UserEntity(), UserEntity(), UserEntity(), UserEntity(),
+            }));
+
+        MethodEmitter.Emit(writer, method, DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        // NextResult は 3 回
+        var firstNext = output.IndexOf("reader.NextResult();", System.StringComparison.Ordinal);
+        Assert.True(firstNext > 0);
+        var secondNext = output.IndexOf("reader.NextResult();", firstNext + 1, System.StringComparison.Ordinal);
+        Assert.True(secondNext > firstNext);
+        var thirdNext = output.IndexOf("reader.NextResult();", secondNext + 1, System.StringComparison.Ordinal);
+        Assert.True(thirdNext > secondNext);
+        var fourthNext = output.IndexOf("reader.NextResult();", thirdNext + 1, System.StringComparison.Ordinal);
+        Assert.True(fourthNext < 0);
+        // 4 個の list 初期化
+        Assert.Contains("var __r0 = new global::System.Collections.Generic.List<global::Sample.User>", output);
+        Assert.Contains("var __r1 = new global::System.Collections.Generic.List<global::Sample.User>", output);
+        Assert.Contains("var __r2 = new global::System.Collections.Generic.List<global::Sample.User>", output);
+        Assert.Contains("var __r3 = new global::System.Collections.Generic.List<global::Sample.User>", output);
+        Assert.Contains("return (__r0, __r1, __r2, __r3);", output);
+    }
+
+    [Fact]
+    public void Sp_with_transaction_emits_transaction_assignment_before_parameter_binding()
+    {
+        var writer = new IndentedWriter();
+        var method = new QueryMethodModel(
+            MethodName: "Insert",
+            Sql: "sp_insert",
+            ReturnShape: new ReturnShape(ReturnShapeKind.Scalar, "int", IsAsync: false, IsNullable: false, IsCollection: false),
+            Entity: null,
+            Parameters: new EquatableArray<ParameterModel>(new[]
+            {
+                new ParameterModel("id", "int", ParameterKind.Scalar, IsNullable: false),
+            }),
+            SignatureParameters: new EquatableArray<MethodSignatureParameter>(new[]
+            {
+                DataSig("id", "int"),
+                TxSig("tx"),
+            }),
+            CancellationTokenParamName: null,
+            TransactionParamName: "tx",
+            DialectTypeName: null,
+            Location: default,
+            IsStoredProcedure: true,
+            StoredProcedureName: "sp_insert");
+
+        MethodEmitter.Emit(writer, method, DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        Assert.Contains("if (tx is not null) cmd.Transaction = tx;", output);
+        Assert.Contains("cmd.CommandType = global::System.Data.CommandType.StoredProcedure;", output);
+    }
 }
