@@ -358,7 +358,7 @@ internal static class MethodEmitter
             // ---- Page<T> 構築 ----
             var pageSizeArg = pageSizeParam is null ? "default(int?)" : "(int?)" + pageSizeParam;
             var pageIndexArg = pageIndexParam is null ? "default(int?)" : "(int?)" + pageIndexParam;
-            writer.Write("return new global::Nullco.Page<").Write(entityFullName).Write(">(__items, __total, ")
+            writer.Write("return new global::Nullco.Abstractions.Page<").Write(entityFullName).Write(">(__items, __total, ")
                   .Write(pageSizeArg).Write(", ").Write(pageIndexArg).WriteLine(");");
         }
     }
@@ -740,7 +740,7 @@ internal static class MethodEmitter
             case ReturnShapeKind.PageOfEntity:
                 {
                     var entityFullName = "global::" + method.Entity!.Value.TypeFullName;
-                    var pageType = "global::Nullco.Page<" + entityFullName + ">";
+                    var pageType = "global::Nullco.Abstractions.Page<" + entityFullName + ">";
                     if (isAsync)
                     {
                         sb.Append("global::System.Threading.Tasks.Task<").Append(pageType).Append('>');

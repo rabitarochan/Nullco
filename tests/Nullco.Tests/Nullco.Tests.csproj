@@ -27,6 +27,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Nullco\Nullco.csproj" />
+    <ProjectReference Include="..\..\src\Nullco.Abstractions\Nullco.Abstractions.csproj" />
   </ItemGroup>
 
 </Project>

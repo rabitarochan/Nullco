@@ -21,10 +21,15 @@ public abstract class GeneratorTestBase
     {
         var syntaxTree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Latest));
 
+        // v3.0 H-12: Page<T> は Nullco.Abstractions アセンブリから提供されるため、
+        // ユーザーソース内の `Page<T>` が型解決できるよう MetadataReference を追加する。
+        var abstractionsReference = MetadataReference.CreateFromFile(
+            typeof(global::Nullco.Abstractions.Page<>).Assembly.Location);
+
         var compilation = CSharpCompilation.Create(
             assemblyName: "Nullco.Tests.Dynamic",
             syntaxTrees: new[] { syntaxTree },
-            references: Net80.References.All,
+            references: Net80.References.All.Concat(new[] { abstractionsReference }),
             options: new CSharpCompilationOptions(
                 OutputKind.DynamicallyLinkedLibrary,
                 nullableContextOptions: NullableContextOptions.Enable));

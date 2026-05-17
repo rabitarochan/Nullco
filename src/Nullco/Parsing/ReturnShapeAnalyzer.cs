@@ -10,7 +10,7 @@ internal static class ReturnShapeAnalyzer
     private const string ValueTaskMetadataName = "System.Threading.Tasks.ValueTask";
     private const string ValueTaskOfTMetadataName = "System.Threading.Tasks.ValueTask`1";
     private const string AsyncEnumerableOfTMetadataName = "System.Collections.Generic.IAsyncEnumerable`1";
-    private const string PageOfTMetadataName = "Nullco.Page`1";
+    private const string PageOfTMetadataName = "Nullco.Abstractions.Page`1";
 
     private static readonly SymbolDisplayFormat FullyQualifiedNoGlobal = SymbolDisplayFormat.FullyQualifiedFormat
         .WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted);
@@ -36,7 +36,7 @@ internal static class ReturnShapeAnalyzer
             return innerShape with { IsAsync = true };
         }
 
-        // Nullco.Page<T>
+        // Nullco.Abstractions.Page<T>
         if (TryUnwrapPage(returnType, compilation, out var pageElement))
         {
             return new ReturnShape(

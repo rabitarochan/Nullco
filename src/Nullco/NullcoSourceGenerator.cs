@@ -31,9 +31,8 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             ctx.AddSource(
                 AttributeSource.FileName,
                 SourceText.From(AttributeSource.Source, Encoding.UTF8));
-            ctx.AddSource(
-                AttributeSource.PageFileName,
-                SourceText.From(AttributeSource.PageSource, Encoding.UTF8));
+            // v3.0 H-12: Page<T> は Nullco.Abstractions アセンブリ提供に切り替わったため、
+            // post-init source emit は行わない。
         });
 
         var optionsProvider = context.AnalyzerConfigOptionsProvider

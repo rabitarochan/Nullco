@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Nullco;
+using Nullco.Abstractions;
 
 namespace Nullco.IntegrationTests.Sample;
 

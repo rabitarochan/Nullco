@@ -17,17 +17,26 @@
         <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
         <IncludeBuildOutput>false</IncludeBuildOutput>
         <IncludeSymbols>false</IncludeSymbols>
-        <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+        <!-- v3.0 H-12: Nullco.Abstractions を nupkg の <dependencies> に載せるため、
+             SuppressDependenciesWhenPacking は OFF にする。 analyzer-only な
+             Microsoft.CodeAnalysis.CSharp は PrivateAssets="all" で個別に private 化する。 -->
+        <SuppressDependenciesWhenPacking>false</SuppressDependenciesWhenPacking>
 
         <!-- NuGet 設定 -->
         <IsPackable>true</IsPackable>
         <PackageId>Nullco</PackageId>
         <Description>...</Description>
         <Configurations>Debug;Release</Configurations>
+
+        <!-- analyzer-only package は lib/ref を持たないが、 H-12 以降は
+             Nullco.Abstractions を dependency として宣言する。 lib/ref 不在と
+             dependency 宣言の不整合で NU5128 が出るのは設計通りなので抑止。 -->
+        <NoWarn>$(NoWarn);NU5128</NoWarn>
     </PropertyGroup>
 
     <ItemGroup>
-        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" />
+        <!-- Roslyn は analyzer 実行時にのみ必要。 消費者に伝搬させない。 -->
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" PrivateAssets="all" />
     </ItemGroup>
 
     <ItemGroup>
@@ -45,6 +54,17 @@
         <!-- Roslyn Analyzer Release Tracking (RS2008 解消用) -->
         <AdditionalFiles Include="AnalyzerReleases.Shipped.md" />
         <AdditionalFiles Include="AnalyzerReleases.Unshipped.md" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- v3.0 H-12: 生成コードが `global::Nullco.Abstractions.Page<T>` を参照するため、
+             消費者 (= Nullco を使うユーザープロジェクト) には Nullco.Abstractions が必要。
+             ProjectReference は dotnet pack で nupkg の <dependencies> に変換される。
+             PrivateAssets="none" を明示して消費者側にも伝搬させる (= dependency 化)。
+             analyzer dll 自体に Abstractions.dll は巻き込まれない: 上の <None> 要素で
+             $(AssemblyName).dll = Nullco.dll のみを analyzers/dotnet/cs に pack しているため。 -->
+        <ProjectReference Include="..\Nullco.Abstractions\Nullco.Abstractions.csproj"
+                          PrivateAssets="none" />
     </ItemGroup>
 
 </Project>

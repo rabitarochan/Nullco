@@ -1,0 +1,17 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFramework>netstandard2.0</TargetFramework>
+        <Nullable>enable</Nullable>
+
+        <!-- 最新の言語バージョンを明示的に指定 (Nullco.csproj と揃える) -->
+        <LangVersion>13</LangVersion>
+
+        <!-- NuGet 設定 -->
+        <IsPackable>true</IsPackable>
+        <PackageId>Nullco.Abstractions</PackageId>
+        <Description>Runtime-facing public types referenced from Nullco-generated code (e.g. Page&lt;T&gt;).</Description>
+        <Configurations>Debug;Release</Configurations>
+    </PropertyGroup>
+
+</Project>

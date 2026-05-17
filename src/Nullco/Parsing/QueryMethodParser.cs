@@ -326,7 +326,7 @@ internal static class QueryMethodParser
                     or "System.Collections.Generic.IReadOnlyCollection<T>"
                     or "System.Collections.Generic.ICollection<T>"
                     or "System.Collections.Generic.IAsyncEnumerable<T>"
-                    or "Nullco.Page<T>")
+                    or "Nullco.Abstractions.Page<T>")
                 {
                     return named.TypeArguments[0].WithNullableAnnotation(NullableAnnotation.NotAnnotated);
                 }

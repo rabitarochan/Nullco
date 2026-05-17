@@ -23,31 +23,49 @@ public class PageEmitTests : GeneratorTestBase
     private static MethodSignatureParameter CtSig(string name) =>
         new(name, "System.Threading.CancellationToken", IsNullable: false, MethodSignatureParameterRole.CancellationToken, HasEnumeratorCancellation: false, DefaultValueLiteral: null);
 
-    // ---------- Cycle 1: Page<T> record appears in AttributeSource post-init output ----------
+    // ---------- Cycle 1: Page<T> is shipped from Nullco.Abstractions (NOT post-init emitted) ----------
+    // v3.0 H-12: Page<T> は Generator が source として emit するのを止め、
+    // Nullco.Abstractions アセンブリから提供される runtime 型に切り替わった。
 
     [Fact]
-    public void Page_T_record_is_emitted_via_post_init_in_dedicated_file()
+    public void Page_T_record_is_no_longer_emitted_via_post_init()
     {
         var result = RunGenerator();
 
-        Assert.Contains(result.GeneratedTrees, t => t.FilePath.EndsWith("Nullco.Page.g.cs"));
+        // generator は Nullco.Page.g.cs を post-init 出力しない
+        Assert.DoesNotContain(result.GeneratedTrees, t => t.FilePath.EndsWith("Nullco.Page.g.cs"));
     }
 
     [Fact]
-    public void Page_T_record_is_public_sealed_with_four_constructor_args()
+    public void Page_T_type_lives_in_Nullco_Abstractions_namespace()
     {
-        var result = RunGenerator();
+        // D-4 (生成コードは Nullco.Abstractions 公開型のみ参照) を担保するため、
+        // Page<T> は Nullco.Abstractions namespace から取得できなければならない。
+        var pageType = typeof(global::Nullco.Abstractions.Page<>);
 
-        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Nullco.Page.g.cs"));
-        var text = tree.GetText().ToString();
+        Assert.Equal("Nullco.Abstractions", pageType.Namespace);
+        Assert.Equal("Page`1", pageType.Name);
+        Assert.True(pageType.IsPublic);
+        Assert.True(pageType.IsSealed);
+    }
 
-        Assert.Contains("namespace Nullco", text);
-        Assert.Contains("public sealed record Page<T>", text);
-        Assert.Contains("global::System.Collections.Generic.IReadOnlyList<T>", text);
-        Assert.Contains("Items", text);
-        Assert.Contains("int TotalCount", text);
-        Assert.Contains("int? PageSize", text);
-        Assert.Contains("int? PageIndex", text);
+    [Fact]
+    public void Page_T_record_has_four_positional_properties_in_canonical_order()
+    {
+        // Items / TotalCount / PageSize / PageIndex の 4 引数 record。
+        // Generator emit (return new global::Nullco.Abstractions.Page<...>(...)) と
+        // 引数並びを揃えるための回帰防止テスト。
+        var ctors = typeof(global::Nullco.Abstractions.Page<>).GetConstructors();
+        var primary = ctors.Single(c => c.GetParameters().Length == 4);
+        var parameters = primary.GetParameters();
+
+        Assert.Equal("Items", parameters[0].Name);
+        Assert.Equal("TotalCount", parameters[1].Name);
+        Assert.Equal("PageSize", parameters[2].Name);
+        Assert.Equal("PageIndex", parameters[3].Name);
+        Assert.Equal(typeof(int), parameters[1].ParameterType);
+        Assert.Equal(typeof(int?), parameters[2].ParameterType);
+        Assert.Equal(typeof(int?), parameters[3].ParameterType);
     }
 
     // ---------- Cycle 2: ReturnShape PageOfEntity 検出 ----------
@@ -58,6 +76,7 @@ public class PageEmitTests : GeneratorTestBase
         var source = """
             using System.Data.Common;
             using Nullco;
+            using Nullco.Abstractions;
 
             namespace Sample;
 
@@ -78,7 +97,7 @@ public class PageEmitTests : GeneratorTestBase
             .FirstOrDefault(t => t.FilePath.EndsWith("UserRepository.g.cs"));
         Assert.NotNull(generated);
         var text = generated!.GetText().ToString();
-        Assert.Contains("global::Nullco.Page<global::Sample.User>", text);
+        Assert.Contains("global::Nullco.Abstractions.Page<global::Sample.User>", text);
     }
 
     // ---------- Cycle 4: pageSize / pageIndex auto-detection from method parameters ----------
@@ -89,6 +108,7 @@ public class PageEmitTests : GeneratorTestBase
         var source = """
             using System.Data.Common;
             using Nullco;
+            using Nullco.Abstractions;
 
             namespace Sample;
 
@@ -185,7 +205,7 @@ public class PageEmitTests : GeneratorTestBase
         MethodEmitter.Emit(writer, SyncPageMethodWithPaging(), DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("return new global::Nullco.Page<global::Sample.User>(__items, __total, (int?)pageSize, (int?)pageIndex);", output);
+        Assert.Contains("return new global::Nullco.Abstractions.Page<global::Sample.User>(__items, __total, (int?)pageSize, (int?)pageIndex);", output);
     }
 
     [Fact]
@@ -197,7 +217,7 @@ public class PageEmitTests : GeneratorTestBase
 
         var output = writer.ToString();
         Assert.DoesNotContain("LIMIT", output);
-        Assert.Contains("return new global::Nullco.Page<global::Sample.User>(__items, __total, default(int?), default(int?));", output);
+        Assert.Contains("return new global::Nullco.Abstractions.Page<global::Sample.User>(__items, __total, default(int?), default(int?));", output);
     }
 
     // ---------- Cycle 8: snake_case (page_size / page_index) も自動検出 ----------
@@ -232,7 +252,7 @@ public class PageEmitTests : GeneratorTestBase
         var output = writer.ToString();
         Assert.Contains("var __limit = page_size;", output);
         Assert.Contains("var __offset = page_index * page_size;", output);
-        Assert.Contains("return new global::Nullco.Page<global::Sample.User>(__items, __total, (int?)page_size, (int?)page_index);", output);
+        Assert.Contains("return new global::Nullco.Abstractions.Page<global::Sample.User>(__items, __total, (int?)page_size, (int?)page_index);", output);
     }
 
     // ---------- Cycle 9: AutoSELECT (SELECT * → 展開済み列リスト) でも動作 ----------
@@ -315,7 +335,7 @@ public class PageEmitTests : GeneratorTestBase
         MethodEmitter.Emit(writer, AsyncPageMethodWithPaging(), DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("async partial global::System.Threading.Tasks.Task<global::Nullco.Page<global::Sample.User>> SearchAsync(int pageSize, int pageIndex, global::System.Threading.CancellationToken ct)", output);
+        Assert.Contains("async partial global::System.Threading.Tasks.Task<global::Nullco.Abstractions.Page<global::Sample.User>> SearchAsync(int pageSize, int pageIndex, global::System.Threading.CancellationToken ct)", output);
         Assert.Contains("await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false)", output);
         Assert.Contains("await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false)", output);
         Assert.Contains("await _connection.OpenAsync(ct).ConfigureAwait(false)", output);
@@ -330,6 +350,7 @@ public class PageEmitTests : GeneratorTestBase
             using System.Data.Common;
             using System.Threading.Tasks;
             using Nullco;
+            using Nullco.Abstractions;
 
             namespace Sample;
 
@@ -350,7 +371,7 @@ public class PageEmitTests : GeneratorTestBase
             .FirstOrDefault(t => t.FilePath.EndsWith("UserRepository.g.cs"));
         Assert.NotNull(generated);
         var text = generated!.GetText().ToString();
-        Assert.Contains("async partial global::System.Threading.Tasks.Task<global::Nullco.Page<global::Sample.User>> SearchAsync()", text);
+        Assert.Contains("async partial global::System.Threading.Tasks.Task<global::Nullco.Abstractions.Page<global::Sample.User>> SearchAsync()", text);
     }
 
     // ---------- Debt 1: Page<T> magic args are excluded from DbParameter binding ----------
@@ -388,6 +409,7 @@ public class PageEmitTests : GeneratorTestBase
         var source = """
             using System.Data.Common;
             using Nullco;
+            using Nullco.Abstractions;
 
             namespace Sample;
 
@@ -599,6 +621,7 @@ public class PageEmitTests : GeneratorTestBase
             using System.Data.Common;
             using System.Threading.Tasks;
             using Nullco;
+            using Nullco.Abstractions;
 
             namespace Sample;
 
