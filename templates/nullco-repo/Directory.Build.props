@@ -1,0 +1,14 @@
+<!--
+    Template の親 props 継承を遮断する空ファイル。
+
+    `templates/nullco-repo/` 配下には NuGet template package 用の `Nullco.Template.csproj` と、
+    template 本体である `MyNullcoRepo.csproj` の 2 つが同居する。 後者は `dotnet build` 時に
+    親リポジトリの MSBuild 設定 (将来追加される可能性のある Directory.Build.props 等) を継承
+    すると、 想定外の重複ビルドや warning を起こすため、 ここで継承を打ち切る。
+
+    また `Nullco.sln` には Template csproj を追加していないため、 通常のソリューションビルド
+    では templates/ 配下は触られない。 `dotnet pack` を `Nullco.Template.csproj` 単体で
+    実行するときのみ評価される。
+-->
+<Project>
+</Project>

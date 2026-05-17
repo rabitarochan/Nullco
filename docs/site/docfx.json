@@ -1,0 +1,27 @@
+{
+  "$schema": "https://raw.githubusercontent.com/dotnet/docfx/main/schemas/docfx.schema.json",
+  "metadata": [
+    {
+      "src": [
+        {
+          "files": ["**/*.csproj"],
+          "src": "../../src"
+        }
+      ],
+      "dest": "api"
+    }
+  ],
+  "build": {
+    "content": [
+      { "files": ["api/**.yml", "api/index.md"] },
+      { "files": ["**.md", "toc.yml"], "exclude": ["obj/**", "_site/**"] }
+    ],
+    "dest": "_site",
+    "globalMetadata": {
+      "_appTitle": "Nullco",
+      "_appFooter": "Nullco SQL-zero ORM",
+      "_enableSearch": true
+    },
+    "template": ["default", "modern"]
+  }
+}

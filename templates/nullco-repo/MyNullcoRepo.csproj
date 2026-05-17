@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net8.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <NullcoDialect>Sqlite</NullcoDialect>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include="Nullco" Version="*" PrivateAssets="all" />
+        <PackageReference Include="Nullco.Abstractions" Version="*" />
+        <PackageReference Include="Microsoft.Data.Sqlite" Version="*" />
+    </ItemGroup>
+</Project>

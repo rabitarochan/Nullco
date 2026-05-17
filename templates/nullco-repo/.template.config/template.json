@@ -1,0 +1,14 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "Nullco contributors",
+  "classifications": ["Web", "Console", "Data"],
+  "identity": "Nullco.Repo.Template",
+  "name": "Nullco repository scaffold",
+  "shortName": "nullco-repo",
+  "tags": {
+    "language": "C#",
+    "type": "project"
+  },
+  "sourceName": "MyNullcoRepo",
+  "preferNameDirectory": true
+}
