@@ -47,9 +47,9 @@ v2 着手時に「v2 では不採用」「v2 では保留」と判断した項�
 |---|---|---|---|
 | **NULL012** | descriptor のみ温存、 emit ロジック未実装 | N-3 と一体。 v3.2 で動的 SQL を扱うと「結果セットを返す SQL を NonQuery 経路に流す」検出が再び意味を持つ | [x] **deprecate 確定**。 v3.0 cleanup PR で descriptor + helper を完全削除、 `AnalyzerReleases.Unshipped.md` に **Removed** として記載 |
 | **`[NullcoGenerateInterface]`** (H-9) | 不採用 (partial class + 手書き interface で十分) | DI コンテナ普及で `IUserRepository` 自動生成への需要が出る可能性。 ただし v3 では SqlServer / PostgreSql / Stored Proc など接続側の機能が優先 | [x] **不採用維持**。 ユーザー実装 (partial class + 手書き interface) を継続 |
-| **`NullcoNamingConvention` Custom 拡張** (`Custom:Namespace.Type`) | 5 種固定で不採用 | v3.0 H-7 `INullcoTypeHandler<T>` で MetadataReference 経由のユーザー定義型探索基盤を整備するため、 同じ仕組みを NamingConvention にも適用可能 | [x] **採用**。 v3.0 H-7 と同 PR で `MetadataReferenceScanner` 共通基盤に乗せる (D-5 原則) |
+| **`NullcoNamingConvention` Custom 拡張** (`Custom:Namespace.Type`) | 5 種固定で不採用 | v3.0 H-7 `INullcoTypeHandler<T>` で MetadataReference 経由のユーザー定義型探索基盤を整備するため、 同じ仕組みを NamingConvention にも適用可能 | [x] **v3.2 へ後ろ倒し** (CTO 確定 2026-05-17)。 v3.0 PR#5 着手時に発覚: column 名は **コンパイル時** に SQL リテラル化される設計なため、 ユーザー実装 `Convert(string)` は Generator から呼び出せない (in-memory compile + AssemblyLoad は性能/セキュリティ/cache 健全性で実用不可)。 v3.2 で **動的 WHERE と同時に column 展開を runtime SQL 構築化** し Custom を真に動作させる。 ABI 予約として `INullcoNamingConvention` interface のみ v3.0 で `Nullco.Abstractions` に確定 |
 | **H-4 `BeginTransactionAsync`** | 不採用 (DI で代替可能) | v3.3 で OpenTelemetry / ILogger を入れると、 「トランザクション境界の Activity 計測」 が欲しくなる | [x] **v3.4 で再評価**。 AsyncLocal 採用是非は v3.3 着地後の使用感で判断 (現状ドラフト通り) |
-| **`Custom:Namespace.Type` の MetadataReference 探索** | v2 では不採用、 H-5 satellite と連動と明記 | v3.0 H-7 で同基盤が必須 | [x] **INullcoTypeHandler / Custom NamingConvention / satellite Dialect の共通基盤に統合** (D-5 原則) |
+| **`Custom:Namespace.Type` の MetadataReference 探索** | v2 では不採用、 H-5 satellite と連動と明記 | v3.0 H-7 で同基盤が必須 | [x] **v3.0 で INullcoTypeHandler 用に着地** (`MetadataReferenceScanner`、 D-5 原則の最初の適用)。 NamingConvention 拡張は上記の通り v3.2、 satellite Dialect 拡張は v4 候補に押し出し |
 | **`[NullcoQueryFile]` ファイル未発見**: 専用 NULL016 | NULL009 (SQL must not be empty) で代用 | v3 で外部 SQL の使用が増えるなら専用 ID が欲しい | [x] **v3.2 で NULL016 新設**。 動的 WHERE `{{if}}` 文法エラーの NULL017 と同時着地 |
 | **JOIN 結果のネスト/結合マッピング** (v1 H-8 残) | v2 では未着手 | v3.2 Query DSL 完成と Stored Proc + 複数 result set 対応の延長で必要 | [x] **先送り**。 v3.2 スコープから削除、 **v4 候補** |
 
@@ -69,7 +69,7 @@ v3.1 以降の機能拡張に先立って整える基盤層。 v3.0 単独でも
 | **N-4 / N-5 SqlTokenizer 共有** | ホットパス外性能改善 + Page<T> COUNT 最適化 | `EquatableArray<SqlToken>` を `QueryMethodModel` に持ち回し。 SelectProjectionAnalyzer / ParameterBinder / SqlRewriter / SelectProjectionRewriter を共有化。 末尾 ORDER BY 検出と subquery wrap 時の除去 | N-2/N-3 完了後 | リファクタ単発 PR、 後段の動的 WHERE / Stored Proc 着手時の負債を先払い |
 | **H-13** `netstandard2.0` / `net48` polyfill | .NET Framework 案件 / Unity / 旧 Xamarin への到達 | 生成コード側 (sandbox から呼ばれる側) を `netstandard2.0` でも動くよう `IAsyncEnumerable` polyfill / `await using` フォールバック / `IsExternalInit` shim 等を `Nullco.Abstractions` に同梱。 **依存パッケージ詳細は下記参照** | `Nullco.Abstractions` 先行 | Generator 自体は `netstandard2.0` 継続。 生成コード TFM を multi-target した瞬間ユーザー側で動くようになるため Reach 拡大効果が大きい |
 | **H-12** `Nullco.Abstractions` 分離 | `Page<T>` 等の実行時型を消費者プロジェクトに公開、 ライブラリ作者が API 戻り値型として使用可能に | `Page<T>` / 将来の `INullcoTypeHandler<T>` interface / polyfill shim を `Nullco.Abstractions.dll` (netstandard2.0 single-target) として `dotnet new classlib` で新設。 既存 `Nullco` (Generator) が `Nullco.Abstractions` を NuGet 依存として参照、 ユーザーは自動取得 | H-13 と同 PR で着地 | Generator 出力が `Nullco.Generated.Page<T>` 等を参照する現行設計では「Repository を library で公開して上流から消費」が成立しない。 v3.1 SqlServer / PostgreSql で API 化したい組織からの需要に直結 |
-| **H-7** `INullcoTypeHandler<T>` + **Custom NamingConvention** | enum narrowing (N-1 返済) + TextStored 拡張 (CSV / JSON / NodaTime Instant 等) を一手にカバー、 加えて Custom NamingConvention (`Custom:Namespace.Type`) を同 PR で同梱 | `INullcoTypeHandler<T>` interface を `Nullco.Abstractions` に追加 (`DbType TargetDbType { get; }` / `void Set(DbParameter p, T value)` / `T Get(DbDataReader r, int ordinal)`)。 Generator は **D-5 共通スキャナ (`MetadataReferenceScanner`)** で実装を発見し、 該当 T のパラメータ/Reader をハンドラ呼び出しに差し替える。 **同基盤で `Custom:Namespace.Type` の NamingConvention 実装型も発見** (D-5 原則の最初の適用) | H-12 (Abstractions 必須)、 H-13 (polyfill 経由で interface 配布) | enum underlying narrowing (N-1) を統合して返済できる。 SqlServer / PostgreSql で必要な dialect 固有型 (e.g., `NpgsqlPoint`) も同基盤で吸収。 Custom NamingConvention は MetadataReferenceScanner を共有することで実装コスト最小 |
+| **H-7** `INullcoTypeHandler<T>` + N-1 enum narrowing | enum narrowing (N-1 返済) + TextStored 拡張 (CSV / JSON / NodaTime Instant 等) を一手にカバー | `INullcoTypeHandler<T>` interface を `Nullco.Abstractions` に追加 (`DbType TargetDbType { get; }` / `void Set(DbParameter p, T value)` / `T Get(DbDataReader r, int ordinal)`)。 Generator は **D-5 共通スキャナ (`MetadataReferenceScanner`)** で実装を発見し、 該当 T のパラメータ/Reader をハンドラ呼び出しに差し替える。 enum underlying (byte/short/int/long/ushort/uint/ulong/sbyte) は emitter で分岐 (TypeHandler 経路を経由しない built-in fallback として実装)。 **`INullcoNamingConvention` interface は ABI 予約として同 PR で配置するが、 Custom NamingConvention 実装の Generator 連携は v3.2 動的 SQL と同時** (B 章参照) | H-12 (Abstractions 必須)、 H-13 (polyfill 経由で interface 配布) | enum underlying narrowing (N-1) を統合して返済できる。 SqlServer / PostgreSql で必要な dialect 固有型 (e.g., `NpgsqlPoint`) も同基盤で吸収 |
 
 #### H-13 polyfill 依存パッケージ詳細
 
@@ -108,7 +108,7 @@ v2 で着地した Query Derivation / Auto-SELECT / Page<T> を補完し、 「S
 
 | 項目 | 狙い | 実装範囲 | 依存 | 優先度根拠 |
 |---|---|---|---|---|
-| **H-3 残** 動的 WHERE | NULL 引数で句スキップ、 検索画面で常用 | **DSL 文法は v3.2 開始時に POC で確定** (下記比較軸参照)。 (a) MyBatis 風 `{{if name != null}} AND name = @name {{/if}}` vs (b) Razor 風 `@if (name != null) { AND name = @name }`。 動的 ORDER BY (`{@orderBy}`) は v2 で済 | v3.0 N-4 (SqlTokenizer 共有)、 NULL017 (文法エラー) | Query Derivation でカバー不能な動的検索条件のニーズが高い |
+| **H-3 残** 動的 WHERE + **Custom NamingConvention 本実装** | NULL 引数で句スキップ、 検索画面で常用 + v3.0 から繰り越した Custom NamingConvention の真の動作 | **DSL 文法は v3.2 開始時に POC で確定** (下記比較軸参照)。 (a) MyBatis 風 `{{if name != null}} AND name = @name {{/if}}` vs (b) Razor 風 `@if (name != null) { AND name = @name }`。 動的 ORDER BY (`{@orderBy}`) は v2 で済。 **同 PR で column 名展開を runtime SQL 構築化** (現状の SQL リテラル焼き込みから、 生成コード内の `__nullcoNaming.Convert("UserName")` 呼び出し経路へ移行) し、 v3.0 で interface 予約だけしていた `INullcoNamingConvention` Custom 実装を Generator 連携で動作させる | v3.0 N-4 (SqlTokenizer 共有)、 v3.0 PR#5 (interface 予約)、 NULL017 (文法エラー) | Query Derivation でカバー不能な動的検索条件のニーズが高い。 動的 WHERE 実装で SQL リテラル化を一度崩すタイミングで Custom NamingConvention も同時に runtime 化するのが scope 効率最大 |
 | **Query Derivation 拡張** | 述語語彙の拡充で derivation だけで書ける範囲を拡大 | `Between` / `Like` / `In` / `IsNull` / `Not` / `Exists` 述語、 multi-key OrderBy (`OrderByCreatedAtDescThenByNameAsc`)、 `Page<T> FindByStatus(string status, int pageSize, int pageIndex)` (Page<T> × Derivation 連動)、 `Update` 動詞 (`UpdateEmailById(int id, string email)`) | N-8 (SplitPredicates Trie 化)、 v2 既存 Derivation 基盤 | v2 で着地した基盤の上に lego 的に積めるため低コスト、 ユーザー体感への寄与が大きい |
 | **H-1 残** Stored Procedure | レガシー DB / 既存 SP 資産への対応 | `[NullcoStoredProcedure("sp_GetUser")]` 属性。 `CommandType.StoredProcedure` で発行。 OUT パラメータ表現は **専用 Wrapper 型 (e.g. `StoredProcedureResult<T>`) or ADO.NET ネイティブ型 (`DbParameter`)** を採用。 データ取得の実装はユーザー責務とする。 複数 result set は `(IReadOnlyList<A>, IReadOnlyList<B>)` Tuple 戻り対応 | なし | エンタープライズ SQL Server / Oracle 案件で需要、 v3.1 dialect 群と同時期にあると訴求が強い |
 | **NULL016 / NULL017** 新設 | 外部 SQL ファイル / 動的 WHERE 文法エラーの専用診断 | NULL016: `[NullcoQueryFile("missing.sql")]` ファイル未発見、 NULL017: 動的 WHERE 構文 (採用文法に依存) の閉じ忘れ / 不正な条件式 | 動的 WHERE 実装と同 PR | descriptor 追加で `AnalyzerReleases.Shipped.md` 更新は v3 で 1 回にまとめたい |
@@ -184,7 +184,7 @@ CTO 確定 (2026-05-17) により全 10 件を確定。 v2 と同じく `[x]` �
 - [x] **H-13 polyfill の依存パッケージ選択**: **C v3.0 H-13 項に詳細記載**。 `Microsoft.Bcl.AsyncInterfaces` / `System.Memory` / `System.Threading.Tasks.Extensions` の Microsoft 公式 3 個に限定、 `IsExternalInit` / `NullableAttributes` / `DateOnlyShim` / `TimeOnlyShim` は internal 自前 shim。 `PolySharp` 等の第三者は避ける
 - [x] **NULL012 の最終扱い**: **deprecate 確定**。 v3.0 cleanup PR で descriptor + helper を完全削除、 `AnalyzerReleases.Unshipped.md` に **Removed** として記載
 - [x] **satellite NuGet の命名 / 分離**: **[ADR-001](../adr/001-satellite-nuget-and-incremental-source-generator.md) の決定に従う**。 v3 では本体同梱 (D 採用)、 NuGet パッケージは `Nullco` (Generator) + `Nullco.Abstractions` (runtime) の 2 個に固定。 命名問題自体が消滅 (satellite 分離しないため)
-- [x] **`Custom:Namespace.Type` NamingConvention 採用可否**: **採用**。 v3.0 H-7 と同 PR で `MetadataReferenceScanner` 共通基盤 (D-5) に乗せて着地
+- [x] **`Custom:Namespace.Type` NamingConvention 採用可否**: **v3.0 では interface 予約のみ、 真の動作は v3.2 で着地** (CTO 確定 2026-05-17、 v3.0 PR#5 着手時の発見による方針変更)。 column 名は **コンパイル時に SQL リテラル化** される現行設計のため、 ユーザー実装 `Convert(string)` を Generator から呼び出せない。 in-memory compile + AssemblyLoad は性能 / セキュリティ / Generator cache 健全性で実用不可と判断。 v3.2 で動的 WHERE 実装に伴い column 展開を **runtime SQL 構築化** する PR で同時に Custom を動作させる方針。 `INullcoNamingConvention` interface は v3.0 で `Nullco.Abstractions` に確定し ABI を予約済
 - [x] **JOIN ネスト対応の範囲**: **v3 範囲外、 v4 候補**。 v3.2 スコープから削除し、 v4 で 1-N / N-M / 任意 JOIN の範囲を再設計
 
 ---
@@ -197,7 +197,7 @@ ADR-001 確定後、 ロードマップ消化を始める最初の commit とし
 
 その後 **`Nullco.Abstractions` 新設 PR** (H-12) を `dotnet new classlib` で起こし、 `Page<T>` を移動。 Generator 側の `using Nullco.Generated;` を `using Nullco.Abstractions;` に置換 (D-4 新原則の最初の適用)。 ここまでが「v3 の足場固め」として TDD で実施可能な最小単位。
 
-H-13 polyfill (.NET Framework 到達) と H-7 (INullcoTypeHandler + Custom NamingConvention) は `Nullco.Abstractions` 配布が前提なので、 上記 3 PR の後に着手する。
+H-13 polyfill (.NET Framework 到達) と H-7 (INullcoTypeHandler + N-1 enum narrowing、 `INullcoNamingConvention` interface は ABI 予約のみ) は `Nullco.Abstractions` 配布が前提なので、 上記 3 PR の後に着手する。 Custom NamingConvention の Generator 連携は v3.2 動的 WHERE と同時 (B 章参照)。
 
 ---
 
@@ -210,7 +210,7 @@ v2 → v3 で何が変わるか、 ユーザーから見て何が便利になる
 | TFM 到達範囲 | `net8.0+` (生成コード) | `netstandard2.0` + `net48` + `net8.0+` (polyfill 経由) |
 | 配布アセンブリ | `Nullco` 単体 | `Nullco` (Generator + 全 dialect 同梱) + `Nullco.Abstractions` (runtime) の 2 NuGet 構成 ([ADR-001](../adr/001-satellite-nuget-and-incremental-source-generator.md)) |
 | Repository の公開 | 同一プロジェクト内で消費前提 | library に格納して上流プロジェクトから消費可能 (`Page<T>` / `INullcoTypeHandler<T>` 等が `Nullco.Abstractions` 公開型) |
-| Naming Convention | 5 種固定 (`SnakeCase` 等) | + Custom (`Custom:Namespace.Type`、 D-5 共通スキャナで発見) |
+| Naming Convention | 5 種固定 (`SnakeCase` 等) | 5 種固定 (v3.0)、 + Custom (`Custom:Namespace.Type`) は v3.2 動的 WHERE と同時に実装 |
 | 動作する DB | Sqlite (実用)、 SqlServer / PostgreSql (スタブのみ) | Sqlite + SqlServer + PostgreSql + **Oracle** すべて本番稼働可能 |
 | 型対応 | enum / Guid / DateOnly 等 4-storage で標準型のみ | + `INullcoTypeHandler<T>` でユーザー定義型 (NodaTime / Vogen Value Object 等) |
 | enum underlying | int 固定 (overflow リスク) | long / byte / short / ushort 等 underlying narrowing 対応 |
