@@ -1,0 +1,100 @@
+using System;
+using System.Collections.Concurrent;
+using System.Data.Common;
+using System.Reflection;
+
+namespace Nullco.Abstractions;
+
+/// <summary>
+/// v3.4 hotfix: provider-specific <see cref="DbParameter"/> (<c>SqlParameter</c>, <c>NpgsqlParameter</c>,
+/// <c>OracleParameter</c> 等) は内部に owning <see cref="DbParameterCollection"/> への参照
+/// (Microsoft.Data.SqlClient なら <c>SqlParameter._parent</c> field) を持っており、 同じ instance を
+/// 複数 command で使い回すと <c>Add</c> 時に
+/// 「<c>SqlParameter は既に別の SqlParameterCollection に含まれています</c>」例外を投げる
+/// ADO.NET の不可思議仕様がある (<c>DbCommand</c> が dispose されても owning ref は自動 clear されない)。
+/// <para>
+/// 本 helper は reflection で内部 Parent member (field <c>_parent</c> / <c>parent</c> / property <c>Parent</c>) を
+/// 読み、 もし <see cref="DbParameter"/> が既に別 collection に attach 済なら先に <c>Remove</c> し、
+/// その後で新 command に <c>Add</c> する。 caller が同じ <see cref="DbParameter"/> instance を
+/// 複数 command で安全に使い回せるようにする。
+/// </para>
+/// <para>
+/// 探索結果は <see cref="ConcurrentDictionary{TKey,TValue}"/> で type 単位 cache しているため、
+/// 2 回目以降の SafeAdd は reflection cost なしで動作する。
+/// </para>
+/// <para>
+/// generator は <c>[NullcoOutput] DbParameter</c> 引数 (ユーザー提供の DbParameter) を bind する際に
+/// <see cref="SafeAdd(DbCommand, DbParameter)"/> を経由する emit を行う。 generator 自身が
+/// <c>cmd.CreateParameter()</c> で作る parameter は影響しない (常に新規 instance なので owning ref は null)。
+/// </para>
+/// </summary>
+public static class NullcoDbParameter
+{
+    // 型ごとの Parent accessor cache。
+    // value が null の場合は「Parent 相当の member が見つからなかった」ことを意味する。
+    private static readonly ConcurrentDictionary<Type, Func<DbParameter, object?>?> _parentAccessorCache
+        = new();
+
+    /// <summary>
+    /// <paramref name="parameter"/> を <paramref name="command"/> の Parameters collection に Add する。
+    /// 既に別 collection に attach されていれば先に Remove する (ReferenceEquals で同じ collection の場合は no-op skip)。
+    /// </summary>
+    /// <param name="command">追加先 <see cref="DbCommand"/>。 null 不可。</param>
+    /// <param name="parameter">追加する <see cref="DbParameter"/>。 null 不可。</param>
+    /// <exception cref="ArgumentNullException"><paramref name="command"/> または <paramref name="parameter"/> が <c>null</c>。</exception>
+    public static void SafeAdd(DbCommand command, DbParameter parameter)
+    {
+        if (command == null) throw new ArgumentNullException(nameof(command));
+        if (parameter == null) throw new ArgumentNullException(nameof(parameter));
+
+        var accessor = _parentAccessorCache.GetOrAdd(parameter.GetType(), BuildParentAccessor);
+        if (accessor != null)
+        {
+            var owner = accessor(parameter);
+            if (owner is DbParameterCollection prev
+                && !ReferenceEquals(prev, command.Parameters))
+            {
+                // 別 collection に attach 済 → detach してから新 collection に Add
+                prev.Remove(parameter);
+            }
+        }
+
+        command.Parameters.Add(parameter);
+    }
+
+    /// <summary>
+    /// 指定した <paramref name="parameterType"/> から「Parent collection 参照を返す accessor」を構築する。
+    /// 候補 (順):
+    /// <list type="number">
+    ///   <item>property <c>Parent</c> (public/internal)</item>
+    ///   <item>field <c>_parent</c> (Microsoft.Data.SqlClient.SqlParameter)</item>
+    ///   <item>field <c>parent</c></item>
+    /// </list>
+    /// 見つからない場合は <c>null</c> を返し、 cache される。
+    /// </summary>
+    private static Func<DbParameter, object?>? BuildParentAccessor(Type parameterType)
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+        // 1) Property "Parent"
+        var prop = parameterType.GetProperty("Parent", flags);
+        if (prop != null && prop.CanRead)
+        {
+            return p => prop.GetValue(p);
+        }
+
+        // 2) Field "_parent" (Microsoft.Data.SqlClient.SqlParameter / NpgsqlParameter 系) / "parent"
+        // BaseType まで遡って探す (SqlParameter は派生 type 上に declared)。
+        var t = parameterType;
+        while (t != null && t != typeof(object))
+        {
+            var field = t.GetField("_parent", flags) ?? t.GetField("parent", flags);
+            if (field != null)
+            {
+                return p => field.GetValue(p);
+            }
+            t = t.BaseType;
+        }
+        return null;
+    }
+}

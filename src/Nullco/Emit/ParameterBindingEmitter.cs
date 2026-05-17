@@ -31,10 +31,16 @@ internal static class ParameterBindingEmitter
             }
 
             // v3.2 PR#14: DbParameterRaw ([NullcoOutput] 付き DbParameter / 派生)。
-            // ParameterName / Direction 等は caller 責務、 ここでは cmd.Parameters.Add(p.Name) のみ emit。
+            // ParameterName / Direction 等は caller 責務。
+            // v3.4 hotfix: SqlParameter / NpgsqlParameter 等は内部に Parent (owning collection) 参照を
+            // 持っており、 同じ instance を複数 command で使い回すと
+            // 「既に別 collection に属する」例外を投げる。 NullcoDbParameter.SafeAdd 経由で
+            // 旧 collection から detach してから新 command に Add する emit に切り替え。
+            // reflection は Abstractions 1 箇所に閉じ込め、 generator は string emit のみ行う。
             if (p.Kind == ParameterKind.DbParameterRaw)
             {
-                writer.Write(cmdVarName).Write(".Parameters.Add(").Write(p.Name).WriteLine(");");
+                writer.Write("global::Nullco.Abstractions.NullcoDbParameter.SafeAdd(")
+                      .Write(cmdVarName).Write(", ").Write(p.Name).WriteLine(");");
                 continue;
             }
 

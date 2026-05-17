@@ -745,8 +745,11 @@ public class MethodEmitterTests
     }
 
     [Fact]
-    public void Sp_NullcoOutput_DbParameter_is_bound_directly_via_Parameters_Add()
+    public void Sp_NullcoOutput_DbParameter_is_bound_via_SafeAdd()
     {
+        // v3.4 hotfix: provider 固有 DbParameter (SqlParameter / NpgsqlParameter 等) は内部 Parent ref を
+        // 持つため、 cmd.Parameters.Add を直接呼ぶと「既に別 collection に属する」例外を投げる。
+        // generator は NullcoDbParameter.SafeAdd 経由で emit する。
         var writer = new IndentedWriter();
         var method = new QueryMethodModel(
             MethodName: "GetById",
@@ -775,8 +778,10 @@ public class MethodEmitterTests
         var output = writer.ToString();
         // Scalar IN parameter は通常 binding
         Assert.Contains("pId.ParameterName = \"@id\";", output);
-        // DbParameter は名前そのままで Parameters.Add に渡される
-        Assert.Contains("cmd.Parameters.Add(totalOut);", output);
+        // v3.4 hotfix: DbParameter は NullcoDbParameter.SafeAdd 経由で bind
+        Assert.Contains("global::Nullco.Abstractions.NullcoDbParameter.SafeAdd(cmd, totalOut);", output);
+        // raw な cmd.Parameters.Add(totalOut) は emit されない
+        Assert.DoesNotContain("cmd.Parameters.Add(totalOut);", output);
         // DbParameter 用の ParameterName / Value 設定は emit されない (caller 責務)
         Assert.DoesNotContain("totalOut.ParameterName", output);
         Assert.DoesNotContain("totalOut.Value", output);

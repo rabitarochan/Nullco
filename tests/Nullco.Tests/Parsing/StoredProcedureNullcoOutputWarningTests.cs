@@ -62,7 +62,9 @@ public class StoredProcedureNullcoOutputWarningTests : GeneratorTestBase
     [Fact]
     public void NULL018_does_not_block_existing_DbParameter_raw_bind_behavior()
     {
-        // 既存挙動 (cmd.Parameters.Add(totalOut)) は warning 発火後も維持される。
+        // 既存挙動 (DbParameter を bind して SP 発火) は warning 発火後も維持される。
+        // v3.4 hotfix: provider 固有 DbParameter の Parent collision 回避のため、
+        // bind は NullcoDbParameter.SafeAdd 経由 emit に変わっている。
         var source = $$"""
             using System.Data.Common;
             using Nullco;
@@ -85,6 +87,7 @@ public class StoredProcedureNullcoOutputWarningTests : GeneratorTestBase
         Assert.DoesNotContain(driver.Diagnostics, d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
 
         var tree = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs")).ToString();
-        Assert.Contains("cmd.Parameters.Add(totalOut);", tree);
+        // v3.4 hotfix: SafeAdd 経由 emit
+        Assert.Contains("global::Nullco.Abstractions.NullcoDbParameter.SafeAdd(cmd, totalOut);", tree);
     }
 }

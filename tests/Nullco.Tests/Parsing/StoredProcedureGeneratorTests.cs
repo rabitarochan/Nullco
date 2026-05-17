@@ -77,8 +77,11 @@ public class StoredProcedureGeneratorTests : GeneratorTestBase
     }
 
     [Fact]
-    public void Sp_with_NullcoOutput_DbParameter_emits_direct_Parameters_Add()
+    public void Sp_with_NullcoOutput_DbParameter_emits_SafeAdd_call()
     {
+        // v3.4 hotfix: provider 固有 DbParameter (SqlParameter 等) は内部 Parent ref を持つため、
+        // 同じ instance を複数 command で使い回すと「既に別 collection に属する」例外を投げる。
+        // generator は cmd.Parameters.Add(p) ではなく NullcoDbParameter.SafeAdd(cmd, p) 経由で emit する。
         var source = $$"""
             using System.Data.Common;
             using Nullco;
@@ -100,8 +103,10 @@ public class StoredProcedureGeneratorTests : GeneratorTestBase
         var tree = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
         var text = tree.GetText().ToString();
 
-        // DbParameter は raw bind
-        Assert.Contains("cmd.Parameters.Add(totalOut);", text);
+        // v3.4 hotfix: SafeAdd 経由 emit
+        Assert.Contains("global::Nullco.Abstractions.NullcoDbParameter.SafeAdd(cmd, totalOut);", text);
+        // raw な cmd.Parameters.Add(totalOut) は emit されない
+        Assert.DoesNotContain("cmd.Parameters.Add(totalOut);", text);
         // ParameterName / Value は emit されない (caller 責務)
         Assert.DoesNotContain("totalOut.ParameterName", text);
         Assert.DoesNotContain("totalOut.Value", text);
@@ -133,8 +138,8 @@ public class StoredProcedureGeneratorTests : GeneratorTestBase
 
         // IN scalar は通常の binding
         Assert.Contains("pId.ParameterName = \"@id\";", text);
-        // OUT は raw add
-        Assert.Contains("cmd.Parameters.Add(totalOut);", text);
+        // v3.4 hotfix: OUT は SafeAdd 経由
+        Assert.Contains("global::Nullco.Abstractions.NullcoDbParameter.SafeAdd(cmd, totalOut);", text);
         // signature
         Assert.Contains("global::System.Data.Common.DbParameter totalOut", text);
     }

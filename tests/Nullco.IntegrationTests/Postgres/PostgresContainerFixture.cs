@@ -113,18 +113,21 @@ CREATE TABLE IF NOT EXISTS articles (
 
 -- PR#18 SP test: status を受け取り、 該当 users 件数を OUT 引数 (INOUT で代用) に書き戻す。
 -- PostgreSql の CALL は INOUT (PG14+) 経由でしか OUT 値を返せないため、 INOUT パラメータで定義。
+-- v3.4 hotfix: PG は CALL の named parameter (status =>) で procedure resolve を行うため、
+-- IN parameter 名は method 引数名 status と一致させる必要がある。
+-- INOUT p_total の方は test 側 NpgsqlParameter p_total と name match させるためそのまま。
 CREATE OR REPLACE PROCEDURE sp_count_users_by_status(
-    IN p_status TEXT,
+    IN status TEXT,
     INOUT p_total INTEGER
 )
 LANGUAGE plpgsql AS $$
 BEGIN
     -- users table に status column は無いので、 name LIKE '%status%' で簡易マッチ
     -- 既存 schema を保ちつつ SP の OUT/INOUT 経路だけ検証する目的。
-    IF p_status = '*' THEN
+    IF status = '*' THEN
         SELECT COUNT(*) INTO p_total FROM users;
     ELSE
-        SELECT COUNT(*) INTO p_total FROM users WHERE name = p_status;
+        SELECT COUNT(*) INTO p_total FROM users WHERE name = status;
     END IF;
 END;
 $$;
