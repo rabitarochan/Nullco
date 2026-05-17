@@ -74,4 +74,17 @@ public partial class ArticleRepository
     public partial System.Collections.Generic.List<Article> FindByTitleEndsWith(string title);
 
     public partial System.Collections.Generic.List<Article> FindByTitleContains(string title);
+
+    // --- v3.2 PR#11: Multi-key OrderBy (ThenBy) / Update verb / Page<T>×Derivation ---
+
+    // Multi-key OrderBy: Status で絞り Category ASC, Id DESC で並べる
+    public partial System.Collections.Generic.List<Article> FindByStatusOrderByCategoryAscThenByIdDesc(string status);
+
+    // Update verb: single SET, single Equal predicate
+    public partial int UpdateStatusById(int id, string status);
+
+    public partial int UpdateTitleByCategory(string category, string title);
+
+    // Page<T> × Derivation: pageSize/pageIndex magic args + COUNT/SELECT
+    public partial Nullco.Abstractions.Page<Article> FindByStatusOrderById(string status, int pageSize, int pageIndex);
 }

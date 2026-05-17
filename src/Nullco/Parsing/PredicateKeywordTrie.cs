@@ -17,6 +17,7 @@ internal sealed class PredicateKeywordTrie
     /// v3.2 PR#10: And/Or に加え 11 種の述語キーワード
     /// (Between / Like / In / IsNull / IsNotNull / Not / NotLike / NotIn / StartsWith / EndsWith / Contains) を登録。
     /// longest-match により IsNotNull > IsNull、 NotLike > NotIn > Not の優先性を担保する。
+    /// v3.2 PR#11: multi-key OrderBy のための ThenBy を追加 (OrderBy 連鎖の連結子。 predicate 側には現れない)。
     /// </summary>
     public static readonly PredicateKeywordTrie WithExtendedPredicates = CreateWithExtendedPredicates();
 
@@ -91,6 +92,8 @@ internal sealed class PredicateKeywordTrie
         t.RegisterKeyword("StartsWith");
         t.RegisterKeyword("EndsWith");
         t.RegisterKeyword("Contains");
+        // v3.2 PR#11: multi-key OrderBy chaining keyword
+        t.RegisterKeyword("ThenBy");
         return t;
     }
 

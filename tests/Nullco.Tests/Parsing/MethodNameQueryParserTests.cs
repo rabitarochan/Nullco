@@ -729,4 +729,293 @@ public class MethodNameQueryParserTests
         Assert.NotNull(result);
         Assert.EndsWith("WHERE deleted_at IS NULL", result!.Value.Sql);
     }
+
+    // ============================================================================
+    // v3.2 PR#11 Part 1: Multi-key OrderBy (ThenBy 連鎖)
+    // ============================================================================
+
+    [Fact]
+    public void Parse_FindAllOrderByCreatedAtDescThenByNameAsc_emits_two_keys()
+    {
+        // Find のみ (述語なし) で 2 キー OrderBy を取れること
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindAllOrderByCreatedAtDescThenByName",
+            parameters: System.Array.Empty<MethodNameQueryParser.MethodParam>(),
+            entity: UserEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("ORDER BY created_at DESC, name ASC", result!.Value.Sql);
+    }
+
+    [Fact]
+    public void Parse_FindByStatusOrderByCreatedAtDescThenByName_chains_after_predicate()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByStatusOrderByCreatedAtDescThenByName",
+            parameters: new[] { P("status") },
+            entity: UserEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE status = @status ORDER BY created_at DESC, name ASC", result!.Value.Sql);
+    }
+
+    [Fact]
+    public void Parse_OrderBy_three_keys_with_mixed_directions()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByStatusOrderByCreatedAtDescThenByCategoryAscThenByName",
+            parameters: new[] { P("status") },
+            entity: UserEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE status = @status ORDER BY created_at DESC, category ASC, name ASC", result!.Value.Sql);
+    }
+
+    [Fact]
+    public void Parse_OrderBy_first_key_default_Asc_second_key_explicit_Desc()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByStatusOrderByCreatedAtThenByNameDesc",
+            parameters: new[] { P("status") },
+            entity: UserEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("ORDER BY created_at ASC, name DESC", result!.Value.Sql);
+    }
+
+    [Fact]
+    public void Parse_single_OrderBy_remains_unchanged()
+    {
+        // regression: ThenBy 無しの単一 OrderBy は従来通り
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByEmailOrderByCreatedAtDesc",
+            parameters: new[] { P("email") },
+            entity: UserEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("ORDER BY created_at DESC", result!.Value.Sql);
+    }
+
+    [Fact]
+    public void Parse_OrderBy_unknown_then_by_property_returns_null()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByStatusOrderByCreatedAtThenByUnknown",
+            parameters: new[] { P("status") },
+            entity: UserEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User",
+            out var reason,
+            out var _);
+
+        Assert.Null(result);
+        Assert.NotNull(reason);
+    }
+
+    [Fact]
+    public void Parse_Top5ByStatusOrderByCreatedAtDescThenByName_combines_top_and_multikey()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "Top5ByStatusOrderByCreatedAtDescThenByName",
+            parameters: new[] { P("status") },
+            entity: UserEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE status = @status ORDER BY created_at DESC, name ASC LIMIT 5", result!.Value.Sql);
+    }
+
+    // ============================================================================
+    // v3.2 PR#11 Part 2: Update verb (単一 SET column、 単一 Equal predicate)
+    // ============================================================================
+
+    [Fact]
+    public void Parse_UpdateEmailById_emits_update_set_where()
+    {
+        // パラメータ順序: predicate (id) が先、 SET 値 (email) が後
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "UpdateEmailById",
+            parameters: new[]
+            {
+                new MethodNameQueryParser.MethodParam("id", "int"),
+                new MethodNameQueryParser.MethodParam("email", "string"),
+            },
+            entity: UserEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.Equal("UPDATE users SET email = @email WHERE id = @id", result!.Value.Sql);
+    }
+
+    [Fact]
+    public void Parse_UpdateStatusByEmail_emits_update_set_where_with_non_id_predicate()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "UpdateStatusByEmail",
+            parameters: new[]
+            {
+                P("email"),
+                P("status"),
+            },
+            entity: UserEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.Equal("UPDATE users SET status = @status WHERE email = @email", result!.Value.Sql);
+    }
+
+    [Fact]
+    public void Parse_UpdateNameById_with_explicit_table_uses_table_name()
+    {
+        var entity = UserEntity(tableName: "app_users");
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "UpdateNameById",
+            parameters: new[]
+            {
+                new MethodNameQueryParser.MethodParam("id", "int"),
+                new MethodNameQueryParser.MethodParam("name", "string"),
+            },
+            entity: entity,
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.Equal("UPDATE app_users SET name = @name WHERE id = @id", result!.Value.Sql);
+    }
+
+    [Fact]
+    public void Parse_UpdateEmailById_emits_two_derived_parameters()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "UpdateEmailById",
+            parameters: new[]
+            {
+                new MethodNameQueryParser.MethodParam("id", "int"),
+                new MethodNameQueryParser.MethodParam("email", "string"),
+            },
+            entity: UserEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.Equal(2, result!.Value.Parameters.Length);
+        // 順序は問わないが両方含まれていること
+        var names = new HashSet<string>();
+        foreach (var dp in result.Value.Parameters) names.Add(dp.ParamName);
+        Assert.Contains("email", names);
+        Assert.Contains("id", names);
+    }
+
+    [Fact]
+    public void Parse_UpdateUnknownColumnById_returns_null_when_SET_prop_not_on_entity()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "UpdateUnknownColById",
+            parameters: new[]
+            {
+                new MethodNameQueryParser.MethodParam("id", "int"),
+                new MethodNameQueryParser.MethodParam("unknownCol", "string"),
+            },
+            entity: UserEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User",
+            out var reason,
+            out var _);
+
+        Assert.Null(result);
+        Assert.NotNull(reason);
+    }
+
+    [Fact]
+    public void Parse_UpdateEmailByUnknownPred_returns_null_when_predicate_prop_not_on_entity()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "UpdateEmailByUnknownPred",
+            parameters: new[]
+            {
+                new MethodNameQueryParser.MethodParam("unknownPred", "int"),
+                new MethodNameQueryParser.MethodParam("email", "string"),
+            },
+            entity: UserEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User",
+            out var reason,
+            out var _);
+
+        Assert.Null(result);
+        Assert.NotNull(reason);
+    }
+
+    [Fact]
+    public void Parse_UpdateEmailById_with_nullable_set_value_still_works()
+    {
+        // Email 列は nullable、 string? を SET 値として受ける。 derivation 側では NULL/non-null の区別を見ない。
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "UpdateEmailById",
+            parameters: new[]
+            {
+                new MethodNameQueryParser.MethodParam("id", "int"),
+                new MethodNameQueryParser.MethodParam("email", "string?"),
+            },
+            entity: UserEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.Equal("UPDATE users SET email = @email WHERE id = @id", result!.Value.Sql);
+    }
+
+    // ThenBy がプロパティ名の途中で誤認しないこと: "Notification" prefix の "Not" と同様、
+    // entity プロパティ名に "ThenBy..." が含まれていても誤分離は起きないこと (FindAll で Find が動詞、
+    // entity の "All" は存在しない → derivation 失敗、 でも安全)。
+    // ここでは ThenBy をプロパティ名扱いしない (= OrderBy 後でしか有効) という挙動を担保する。
+    [Fact]
+    public void Parse_ThenBy_in_predicate_position_does_not_trigger_multikey()
+    {
+        // "FindByStatusThenByName" → ThenBy は connector ではないため、 SplitPredicates は
+        // "StatusThenByName" を properly split できず、 derivation 失敗 (NULL013 stub fallback) する想定。
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByStatusThenByName",
+            parameters: new[] { P("status"), P("name") },
+            entity: UserEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User",
+            out var _,
+            out var _);
+
+        // 重要: multi-key OrderBy として解釈してはいけない
+        // SQL に "ORDER BY" が出ないこと
+        if (result is not null)
+        {
+            Assert.DoesNotContain(" ORDER BY ", result.Value.Sql);
+        }
+    }
 }

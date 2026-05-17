@@ -59,7 +59,8 @@ internal static class MethodNameQueryParser
 
     private enum Conn { And, Or }
 
-    private enum Verb { Find, Count, Delete }
+    // v3.2 PR#11: Update 動詞を追加。 文法は Update<SetProp>By<PredicateProp> (本 PR では単一 SET column、 単一 Equal predicate のみ)。
+    private enum Verb { Find, Count, Delete, Update }
 
     private readonly record struct Predicate(string PropName, Conn Connector, DerivedPredicateOperator Operator);
 
@@ -101,20 +102,65 @@ internal static class MethodNameQueryParser
         }
         hasRecognizedVerb = true;
 
-        const string by = "By";
-        if (!rest.StartsWith(by, StringComparison.Ordinal))
+        // v3.2 PR#11: Update<SetProp>By<PredicateProp> の SET 列を抽出。
+        // SET prop 名は entity の列から longest-match で決定。 後続は通常の By + predicate に流す。
+        EntityColumnBinding? updateSetColumn = null;
+        string? updateSetParamName = null;
+        if (verb == Verb.Update)
         {
-            failureReason = "expected 'By' after verb";
-            return null;
-        }
-        rest = rest.Substring(by.Length);
-        if (rest.Length == 0)
-        {
-            failureReason = "no predicate property after 'By'";
-            return null;
+            var (setProp, byTail) = ExtractUpdateSetProp(rest, entity);
+            if (setProp is null || byTail is null)
+            {
+                failureReason = "Update verb requires <SetProp>By<PredicateProp> form on entity '" + entityClassName + "'";
+                return null;
+            }
+            updateSetColumn = FindColumn(entity, setProp);
+            if (updateSetColumn is null)
+            {
+                failureReason = "Update SET property '" + setProp + "' not found on entity '" + entityClassName + "'";
+                return null;
+            }
+            // SET 値の method パラメータ名 (camelCase の prop 名と一致するもの)
+            var setParamCamel = ToCamel(setProp);
+            var setMatch = MatchParamByName(parameters, setParamCamel);
+            if (setMatch is null)
+            {
+                failureReason = "Update SET requires method parameter named '" + setParamCamel + "'";
+                return null;
+            }
+            updateSetParamName = setMatch.Value.Name;
+            rest = byTail; // rest は "<PredicateProp>..." (By を除いた部分)
         }
 
-        // 末尾の "OrderBy<Prop>(Asc|Desc)?" を切り出す
+        // v3.2 PR#11: "All" (述語なし) を許容。 "FindAll" → "All" → 残りを OrderBy として扱う。
+        // 例: FindAllOrderByCreatedAtDescThenByName, FindAll (述語なし) など。
+        // Update verb には適用しない (SET prop extraction で既に rest が処理されている)。
+        bool hasAllOnly = false;
+        if (verb != Verb.Update
+            && rest.StartsWith("All", StringComparison.Ordinal)
+            && (rest.Length == 3 || char.IsUpper(rest[3])))
+        {
+            // 述語不要パス: "All" の後は OrderBy のみ許容 (もしくは空)
+            rest = rest.Substring(3);
+            hasAllOnly = true;
+        }
+        else if (verb != Verb.Update)
+        {
+            const string by = "By";
+            if (!rest.StartsWith(by, StringComparison.Ordinal))
+            {
+                failureReason = "expected 'By' after verb";
+                return null;
+            }
+            rest = rest.Substring(by.Length);
+            if (rest.Length == 0)
+            {
+                failureReason = "no predicate property after 'By'";
+                return null;
+            }
+        }
+
+        // 末尾の "OrderBy<Prop>(Asc|Desc)? (ThenBy<Prop>(Asc|Desc)?)*" を切り出す
         string? orderByClause = null;
         var orderByIdx = rest.IndexOf("OrderBy", StringComparison.Ordinal);
         if (orderByIdx >= 0)
@@ -128,20 +174,30 @@ internal static class MethodNameQueryParser
                 return null;
             }
         }
-
-        var predicates = SplitPredicates(rest, entity);
-        if (predicates is null || predicates.Count == 0)
+        else if (hasAllOnly && rest.Length > 0)
         {
-            failureReason = "no predicates parsed";
+            // FindAll の後に OrderBy 以外のキーワードが続いた場合は derivation 失敗。
+            failureReason = "unexpected tokens after 'All': '" + rest + "'";
             return null;
         }
 
+        List<Predicate>? predicates = null;
+        if (!hasAllOnly)
+        {
+            predicates = SplitPredicates(rest, entity);
+            if (predicates is null || predicates.Count == 0)
+            {
+                failureReason = "no predicates parsed";
+                return null;
+            }
+        }
+
         var whereSb = new StringBuilder();
-        var derived = new List<DerivedParameter>(predicates.Count);
+        var derived = new List<DerivedParameter>(predicates?.Count ?? 0);
         var wraps = new List<DerivedWrapParameter>();
         var paramCursor = 0; // method.Parameters の消費位置 (Between は 2 個消費する等)
 
-        for (var i = 0; i < predicates.Count; i++)
+        for (var i = 0; predicates is not null && i < predicates.Count; i++)
         {
             var pred = predicates[i];
             var column = FindColumn(entity, pred.PropName);
@@ -263,13 +319,37 @@ internal static class MethodNameQueryParser
             }
         }
 
+        // v3.2 PR#11: Update は本 PR 範囲では単一 SET column + 単一 Equal predicate のみ。
+        // multi-column SET / extended predicates (Between, Like 等) は将来 PR で対応。
+        if (verb == Verb.Update)
+        {
+            if (predicates is null || predicates.Count != 1)
+            {
+                failureReason = "Update verb requires exactly one predicate property (multi-predicate not supported in this version)";
+                return null;
+            }
+            if (predicates[0].Operator != DerivedPredicateOperator.Equal)
+            {
+                failureReason = "Update verb only supports Equal predicate (extended predicates like Between/Like are not supported in this version)";
+                return null;
+            }
+        }
+
         var tableName = ResolveTableName(entity, entityClassName, namingKind);
+        var whereClause = hasAllOnly ? string.Empty : " WHERE " + whereSb.ToString();
         var baseSql = verb switch
         {
-            Verb.Count => "SELECT COUNT(*) FROM " + tableName + " WHERE " + whereSb.ToString(),
-            Verb.Delete => "DELETE FROM " + tableName + " WHERE " + whereSb.ToString(),
-            _ => "SELECT " + BuildSelectList(entity) + " FROM " + tableName + " WHERE " + whereSb.ToString(),
+            Verb.Count => "SELECT COUNT(*) FROM " + tableName + whereClause,
+            Verb.Delete => "DELETE FROM " + tableName + whereClause,
+            Verb.Update => "UPDATE " + tableName + " SET " + updateSetColumn!.Value.ColumnName + " = "
+                           + dialect.ParameterPrefix + updateSetParamName + whereClause,
+            _ => "SELECT " + BuildSelectList(entity) + " FROM " + tableName + whereClause,
         };
+        // Update verb の場合は SET parameter を derived に追加 (順序: predicate → SET の順で詰まる)
+        if (verb == Verb.Update && updateSetColumn is not null && updateSetParamName is not null)
+        {
+            derived.Add(new DerivedParameter(updateSetParamName, updateSetColumn.Value.ColumnName));
+        }
         if (orderByClause is not null)
         {
             baseSql = baseSql + " ORDER BY " + orderByClause;
@@ -316,32 +396,117 @@ internal static class MethodNameQueryParser
     private static string MissingParamReason(Predicate pred)
         => "no method parameter matches predicate '" + pred.PropName + "'";
 
+    /// <summary>
+    /// v3.2 PR#11: "EmailById" / "StatusByEmail" 等を分割する。
+    /// 戻り値の Item1 は SET prop 名、 Item2 は "By" を除いた predicate 側。
+    /// 解決ルール: rest 内で "By" の出現位置を順に試し、 直前の部分文字列が entity のいずれかの prop 名に
+    /// 完全一致した最初の "By" を採用する。 これは "UpdateNotificationByName" のような "Not"/"By" を含む
+    /// prop と "By" 連結の混在を安全に扱うため。
+    /// </summary>
+    private static (string?, string?) ExtractUpdateSetProp(string rest, EntityShapeModel entity)
+    {
+        var cursor = 0;
+        while (cursor < rest.Length)
+        {
+            var idx = rest.IndexOf("By", cursor, StringComparison.Ordinal);
+            if (idx <= 0) break;
+            // "By" の次は大文字 (PredicateProp 開始) でなければならない
+            if (idx + 2 >= rest.Length || !char.IsUpper(rest[idx + 2]))
+            {
+                cursor = idx + 2;
+                continue;
+            }
+            var prefix = rest.Substring(0, idx);
+            if (FindColumn(entity, prefix) is not null)
+            {
+                return (prefix, rest.Substring(idx + 2));
+            }
+            cursor = idx + 2;
+        }
+        return (null, null);
+    }
+
+    /// <summary>
+    /// v3.2 PR#11: multi-key OrderBy。 入力は OrderBy を取り除いた suffix。
+    /// 文法: Prop (Asc|Desc)? ( "ThenBy" Prop (Asc|Desc)? )*
+    /// 例: "CreatedAtDescThenByName" → "created_at DESC, name ASC"
+    /// 単一キーの場合は従来通り 1 要素を出す。 一つでもキー解決失敗があれば null。
+    /// </summary>
     private static string? BuildOrderByClause(string suffix, EntityShapeModel entity)
     {
         if (suffix.Length == 0)
         {
             return null;
         }
-        var direction = "ASC";
-        if (suffix.EndsWith("Desc", StringComparison.Ordinal))
-        {
-            direction = "DESC";
-            suffix = suffix.Substring(0, suffix.Length - 4);
-        }
-        else if (suffix.EndsWith("Asc", StringComparison.Ordinal))
-        {
-            suffix = suffix.Substring(0, suffix.Length - 3);
-        }
-        if (suffix.Length == 0)
+
+        // "ThenBy" で分割して各 segment を 1 つの OrderBy key として処理する。
+        // 入力に "ThenBy" prefix が含まれることがある (= 1 個目の key が空) のを避けるため、
+        // 単純な IndexOf ループで slicing する。
+        var segments = SplitByThenBy(suffix);
+        if (segments.Count == 0)
         {
             return null;
         }
-        var col = FindColumn(entity, suffix);
-        if (col is null)
+
+        var sb = new StringBuilder();
+        for (var i = 0; i < segments.Count; i++)
         {
-            return null;
+            var seg = segments[i];
+            if (seg.Length == 0)
+            {
+                return null;
+            }
+            var direction = "ASC";
+            if (seg.EndsWith("Desc", StringComparison.Ordinal))
+            {
+                direction = "DESC";
+                seg = seg.Substring(0, seg.Length - 4);
+            }
+            else if (seg.EndsWith("Asc", StringComparison.Ordinal))
+            {
+                seg = seg.Substring(0, seg.Length - 3);
+            }
+            if (seg.Length == 0)
+            {
+                return null;
+            }
+            var col = FindColumn(entity, seg);
+            if (col is null)
+            {
+                return null;
+            }
+            if (i > 0) sb.Append(", ");
+            sb.Append(col.Value.ColumnName).Append(' ').Append(direction);
         }
-        return col.Value.ColumnName + " " + direction;
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// "CreatedAtDescThenByNameAsc" → ["CreatedAtDesc", "NameAsc"]。
+    /// "ThenBy" は常に大文字 'T' 始まりで現れることを仮定する (PascalCase メソッド名)。
+    /// </summary>
+    private static List<string> SplitByThenBy(string suffix)
+    {
+        var list = new List<string>();
+        var cursor = 0;
+        while (cursor < suffix.Length)
+        {
+            var idx = suffix.IndexOf("ThenBy", cursor, StringComparison.Ordinal);
+            if (idx < 0)
+            {
+                list.Add(suffix.Substring(cursor));
+                break;
+            }
+            list.Add(suffix.Substring(cursor, idx - cursor));
+            cursor = idx + "ThenBy".Length;
+            if (cursor >= suffix.Length)
+            {
+                // 末尾が "ThenBy" で終わる → 不正
+                list.Add(string.Empty);
+                break;
+            }
+        }
+        return list;
     }
 
     private static bool TryConsumeVerb(string methodName, out Verb verb, out string rest, out int? limit)
@@ -369,6 +534,13 @@ internal static class MethodNameQueryParser
         if (methodName.StartsWith("Delete", StringComparison.Ordinal))
         {
             verb = Verb.Delete;
+            rest = methodName.Substring(6);
+            return true;
+        }
+        // v3.2 PR#11: Update<SetProp>By<PredicateProp> (caller 側で SET prop を抜き出す)。
+        if (methodName.StartsWith("Update", StringComparison.Ordinal))
+        {
+            verb = Verb.Update;
             rest = methodName.Substring(6);
             return true;
         }

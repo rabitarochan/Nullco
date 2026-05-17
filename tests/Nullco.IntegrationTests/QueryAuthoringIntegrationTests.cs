@@ -375,4 +375,79 @@ public class QueryAuthoringIntegrationTests
         Assert.Single(rows);
         Assert.Equal("charlie", rows[0].Title);
     }
+
+    // --- v3.2 PR#11: Multi-key OrderBy / Update verb / Page<T>×Derivation (実 DB 経路で動作確認) ---
+
+    [Fact]
+    public async Task Derived_FindByStatusOrderByCategoryAscThenByIdDesc_orders_two_keys()
+    {
+        await using var conn = await OpenArticlesAsync();
+        var repo = new ArticleRepository(conn);
+        Seed(repo);
+
+        var rows = repo.FindByStatusOrderByCategoryAscThenByIdDesc("Published");
+
+        // Published 行は id=1(tech), 3(life), 4(tech) → category ASC (life→tech), id DESC
+        // life: id=3 のみ → [3]
+        // tech: id=4, 1 → [4, 1]
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(3, rows[0].Id);
+        Assert.Equal(4, rows[1].Id);
+        Assert.Equal(1, rows[2].Id);
+    }
+
+    [Fact]
+    public async Task Derived_UpdateStatusById_modifies_row_and_returns_rowcount()
+    {
+        await using var conn = await OpenArticlesAsync();
+        var repo = new ArticleRepository(conn);
+        Seed(repo);
+
+        var changed = repo.UpdateStatusById(2, "Published");
+        Assert.Equal(1, changed);
+
+        var updated = repo.FindByIdAuto(2);
+        Assert.NotNull(updated);
+        Assert.Equal("Published", updated!.Status);
+    }
+
+    [Fact]
+    public async Task Derived_UpdateTitleByCategory_modifies_multiple_rows()
+    {
+        await using var conn = await OpenArticlesAsync();
+        var repo = new ArticleRepository(conn);
+        Seed(repo);
+
+        // life カテゴリは 2 行 (id=3 charlie, id=5 echo)
+        var changed = repo.UpdateTitleByCategory("life", "UPDATED");
+        Assert.Equal(2, changed);
+
+        Assert.Equal("UPDATED", repo.FindByIdAuto(3)!.Title);
+        Assert.Equal("UPDATED", repo.FindByIdAuto(5)!.Title);
+        // tech カテゴリは変更されていない
+        Assert.Equal("alpha", repo.FindByIdAuto(1)!.Title);
+    }
+
+    [Fact]
+    public async Task Derived_PageFindByStatusOrderById_returns_paginated_result()
+    {
+        await using var conn = await OpenArticlesAsync();
+        var repo = new ArticleRepository(conn);
+        Seed(repo);
+
+        // Published は 3 件 (id=1,3,4)、 pageSize=2、 pageIndex=0 → 先頭 2 件
+        var page = repo.FindByStatusOrderById("Published", pageSize: 2, pageIndex: 0);
+
+        Assert.Equal(3, page.TotalCount);
+        Assert.Equal(2, page.Items.Count);
+        Assert.Equal(1, page.Items[0].Id);
+        Assert.Equal(3, page.Items[1].Id);
+        Assert.Equal(2, page.PageSize);
+        Assert.Equal(0, page.PageIndex);
+
+        var page2 = repo.FindByStatusOrderById("Published", pageSize: 2, pageIndex: 1);
+        Assert.Equal(3, page2.TotalCount);
+        Assert.Single(page2.Items);
+        Assert.Equal(4, page2.Items[0].Id);
+    }
 }

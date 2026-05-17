@@ -372,6 +372,211 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
         Assert.Contains("DELETE FROM users WHERE deleted_at IS NOT NULL", text);
     }
 
+    // ============================================================================
+    // v3.2 PR#11: Update verb / Multi-key OrderBy / Page<T>×Derivation 連動
+    // ============================================================================
+
+    [Fact]
+    public void Generator_derives_UpdateEmailById_emits_UPDATE_SET_WHERE_and_ExecuteNonQuery()
+    {
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{UserPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+                public partial User? FindById(int id);
+                public partial int UpdateEmailById(int id, string email);
+            }
+            """;
+        var result = RunGenerator(source);
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        var text = tree.GetText().ToString();
+        Assert.Contains("UPDATE users SET email = @email WHERE id = @id", text);
+        // Update は ExecuteNonQuery 経路 (rowcount return)
+        Assert.Contains("ExecuteNonQuery", text);
+    }
+
+    [Fact]
+    public void Generator_derives_UpdateEmailById_async_emits_Task_int_and_ExecuteNonQueryAsync()
+    {
+        var source = $$"""
+            using System.Data.Common;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Nullco;
+
+            {{UserPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+                public partial User? FindById(int id);
+                public partial Task<int> UpdateEmailById(int id, string email, CancellationToken cancellationToken = default);
+            }
+            """;
+        var result = RunGenerator(source);
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        var text = tree.GetText().ToString();
+        Assert.Contains("UPDATE users SET email = @email WHERE id = @id", text);
+        Assert.Contains("ExecuteNonQueryAsync", text);
+    }
+
+    [Fact]
+    public void Generator_derives_FindByStatusOrderByCreatedAtDescThenByName_emits_multikey_orderby()
+    {
+        // entity に CreatedAt が必要 → ExtendedPoco を使用
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{ExtendedPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+                public partial System.Collections.Generic.List<User> FindByEmailOrderByIdDescThenByName(string email);
+            }
+            """;
+        var result = RunGenerator(source);
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        var text = tree.GetText().ToString();
+        Assert.Contains("ORDER BY id DESC, name ASC", text);
+    }
+
+    // ---- Page<T> × Derivation ----
+
+    [Fact]
+    public void Generator_derives_PageFindByEmail_emits_COUNT_and_SELECT_with_LIMIT_OFFSET()
+    {
+        // Page<User> FindByEmail(string email, int pageSize, int pageIndex)
+        // → COUNT(*) FROM users WHERE email = @email
+        // → SELECT ... FROM users WHERE email = @email LIMIT @pageSize OFFSET ...
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+            using Nullco.Abstractions;
+
+            {{ExtendedPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+                public partial Page<User> FindByEmail(string email, int pageSize, int pageIndex);
+            }
+            """;
+        var result = RunGenerator(source);
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        var text = tree.GetText().ToString();
+        // COUNT クエリと SELECT クエリの両方が emit されること
+        Assert.Contains("SELECT COUNT(*) FROM (SELECT", text);
+        Assert.Contains("WHERE email = @email", text);
+        // LIMIT/OFFSET の動的構築 (dialect 固有のメンバー)
+        Assert.Contains("__limit", text);
+        Assert.Contains("__offset", text);
+        Assert.Contains("Page<", text);
+    }
+
+    [Fact]
+    public void Generator_derives_PageFindByStatus_no_NULL005_for_pageSize_pageIndex()
+    {
+        // pageSize / pageIndex は magic args として認識され、 NULL005 (unused parameter) が出ないこと
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+            using Nullco.Abstractions;
+
+            {{ExtendedPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+                public partial Page<User> FindByEmail(string email, int pageSize, int pageIndex);
+            }
+            """;
+        var result = RunGenerator(source);
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "NULL005");
+    }
+
+    [Fact]
+    public void Generator_derives_PageFindByEmail_with_SqlServer_dialect_emits_at_prefix_and_OFFSET_FETCH()
+    {
+        // dialect-aware derivation の検証: [NullcoDialect("SqlServer")] を class に付与すると
+        // @ prefix (SqlServer のパラメータ prefix) と OFFSET...ROWS / FETCH NEXT...ROWS が出ること
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+            using Nullco.Abstractions;
+
+            {{ExtendedPoco}}
+
+            [NullcoDialect("SqlServer")]
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+                public partial Page<User> FindByEmailOrderById(string email, int pageSize, int pageIndex);
+            }
+            """;
+        var result = RunGenerator(source);
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        var text = tree.GetText().ToString();
+        // SqlServer は @ prefix
+        Assert.Contains("WHERE email = @email", text);
+        Assert.Contains("ORDER BY id ASC", text);
+        // SqlServer の OFFSET / FETCH 構文 (FormatLimitClause)
+        Assert.Contains("OFFSET", text);
+        Assert.Contains("FETCH NEXT", text);
+    }
+
+    [Fact]
+    public void Generator_derives_PageFindByEmail_with_PostgreSql_dialect_emits_colon_prefix()
+    {
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+            using Nullco.Abstractions;
+
+            {{ExtendedPoco}}
+
+            [NullcoDialect("PostgreSql")]
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+                public partial Page<User> FindByEmailOrderById(string email, int pageSize, int pageIndex);
+            }
+            """;
+        var result = RunGenerator(source);
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        var text = tree.GetText().ToString();
+        // PostgreSql は : prefix
+        Assert.Contains("WHERE email = :email", text);
+    }
+
+    [Fact]
+    public void Generator_derives_PageFindByStatusOrderById_emits_ORDER_BY_inside_SELECT()
+    {
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+            using Nullco.Abstractions;
+
+            {{ExtendedPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+                public partial Page<User> FindByEmailOrderById(string email, int pageSize, int pageIndex);
+            }
+            """;
+        var result = RunGenerator(source);
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        var text = tree.GetText().ToString();
+        Assert.Contains("ORDER BY id ASC", text);
+    }
+
     [Fact]
     public void Generator_no_NULL005_on_StartsWith_source_param()
     {
