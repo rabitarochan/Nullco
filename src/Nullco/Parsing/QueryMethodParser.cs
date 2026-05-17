@@ -148,6 +148,10 @@ internal static class QueryMethodParser
             AppendSelectProjectionDiagnostics(shape, sqlTokens, location, preDiagnostics);
         }
 
+        // v3.2 PR#15: 動的 WHERE (MyBatis 風 {{if}}...{{/if}}) を含む場合は parse failure を NULL017 で報告。
+        // NULL013 stub fallback (汎用 derivation failure) とは独立した経路。
+        AppendDynamicWhereSyntaxDiagnostics(method.Name, sql, location, preDiagnostics);
+
         var sqlTokensCache = sqlTokens.Count == 0
             ? EquatableArray<SqlToken>.Empty
             : new EquatableArray<SqlToken>(ToArray(sqlTokens));
@@ -319,9 +323,9 @@ internal static class QueryMethodParser
     /// <summary>
     /// v3.2 PR#14: SP 経路の parameter bind。 SQL を解析しないため placeholder 突合は行わない。
     /// CancellationToken / DbTransaction / DbParameter ([NullcoOutput]) / その他スカラー の 4 種に分類する。
-    /// DbParameter 型 + [NullcoOutput] なしは NULL013 stub fallback (誤用検出) ─ ParameterBindingEmitter で別途扱う。
-    /// 簡素化のため v3.2 範囲では: DbParameter 型なら attribute 有無に関わらず ParameterKind.DbParameterRaw 扱い。
-    /// (attribute 強制チェックは NULL018 として PR#15 で別途検討、 本 PR では既存挙動踏襲で warning なし。)
+    /// 簡素化のため v3.2 範囲では: DbParameter 型なら attribute 有無に関わらず ParameterKind.DbParameterRaw 扱い (Raw bind を維持)。
+    /// v3.2 PR#15: attribute 無しの場合は NULL018 warning を発火し、 ユーザーに明示記述を促す
+    /// (Raw bind 挙動は変えない、 将来 Error 昇格余地あり)。
     /// </summary>
     private static ParameterBinder.BindResult BindSpParameters(
         IMethodSymbol method,
@@ -335,6 +339,8 @@ internal static class QueryMethodParser
         var txSymbol = compilation.GetTypeByMetadataName(ParameterBinder.DbTransactionMetadataName);
         var dbParamSymbol = compilation.GetTypeByMetadataName(DbParameterMetadataName);
         var enumeratorCancellationSymbol = compilation.GetTypeByMetadataName(ParameterBinder.EnumeratorCancellationAttributeMetadataName);
+        // v3.2 PR#15: [NullcoOutput] attribute シンボル (post-init source 由来) を解決する。
+        var nullcoOutputSymbol = compilation.GetTypeByMetadataName(NullcoOutputAttributeMetadataName);
 
         string? ctName = null;
         string? txName = null;
@@ -374,6 +380,17 @@ internal static class QueryMethodParser
             {
                 var typeFqName = FormatType(p.Type);
                 var isNullable = p.Type.NullableAnnotation == NullableAnnotation.Annotated && p.Type.IsReferenceType;
+                // v3.2 PR#15: [NullcoOutput] attribute 無しの場合は NULL018 warning。
+                // Raw bind 経路は変えない (既存挙動維持)、 warning emit のみ追加。
+                if (nullcoOutputSymbol is not null && !HasNullcoOutputAttribute(p, nullcoOutputSymbol))
+                {
+                    var paramLocation = p.Locations.FirstOrDefault();
+                    var paramLocationInfo = paramLocation is null ? (LocationInfo?)null : LocationInfo.CreateFrom(paramLocation);
+                    diagnostics.Add(new DiagnosticInfo(
+                        NullcoDiagnostics.Null018DbParameterMissingNullcoOutput,
+                        paramLocationInfo,
+                        new EquatableArray<string>(new[] { p.Name })));
+                }
                 resultParams.Add(new ParameterModel(
                     Name: p.Name,
                     TypeFullName: typeFqName,
@@ -421,6 +438,22 @@ internal static class QueryMethodParser
     private static bool HasEnumeratorCancellationFlag(IParameterSymbol p, INamedTypeSymbol? attrSymbol)
     {
         if (attrSymbol is null) return false;
+        foreach (var a in p.GetAttributes())
+        {
+            if (a.AttributeClass is not null && SymbolEqualityComparer.Default.Equals(a.AttributeClass, attrSymbol))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// v3.2 PR#15: SP 経路の DbParameter 引数に <c>[NullcoOutput]</c> attribute が付いているか判定する。
+    /// 付いていない場合 NULL018 warning を発火する (Raw bind 挙動は維持)。
+    /// </summary>
+    private static bool HasNullcoOutputAttribute(IParameterSymbol p, INamedTypeSymbol attrSymbol)
+    {
         foreach (var a in p.GetAttributes())
         {
             if (a.AttributeClass is not null && SymbolEqualityComparer.Default.Equals(a.AttributeClass, attrSymbol))
@@ -482,6 +515,26 @@ internal static class QueryMethodParser
         };
         if (keyword is not null) return keyword;
         return type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SpFullyQualifiedNoGlobal);
+    }
+
+    /// <summary>
+    /// v3.2 PR#15: SQL に 動的 WHERE DSL ({{if cond}}...{{/if}}) を含み、 かつ parse 失敗した場合に
+    /// NULL017 (動的 WHERE 構文エラー) を診断列に追加する。 動的構文を含まない SQL はノーオペレーション。
+    /// </summary>
+    internal static void AppendDynamicWhereSyntaxDiagnostics(
+        string methodName,
+        string? sql,
+        LocationInfo? location,
+        List<DiagnosticInfo> diagnostics)
+    {
+        if (string.IsNullOrEmpty(sql)) return;
+        if (!DynamicSqlParser.ContainsDynamicSyntax(sql)) return;
+        var template = DynamicSqlParser.Parse(sql);
+        if (!template.HasParseError) return;
+        diagnostics.Add(new DiagnosticInfo(
+            NullcoDiagnostics.Null017DynamicWhereSyntaxError,
+            location,
+            new EquatableArray<string>(new[] { methodName, template.ParseErrorMessage ?? string.Empty })));
     }
 
     private static void AppendSelectProjectionDiagnostics(

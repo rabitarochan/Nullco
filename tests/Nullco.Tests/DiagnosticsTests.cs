@@ -12,13 +12,15 @@ public class DiagnosticsTests : GeneratorTestBase
     [Fact]
     public void All_NULL_descriptors_are_defined()
     {
-        // v3.0 で NULL012 を deprecate (Removed)。 現存する descriptor 全件と一致することを確認。
+        // v3.0 で NULL012 を deprecate (Removed)。 v3.2 PR#15 で NULL016/017/018 を追加。
+        // 現存する descriptor 全件と一致することを確認。
         var d = typeof(Nullco.Diagnostics.Diagnostics);
         var expected = new[]
         {
             "NULL001", "NULL002", "NULL003", "NULL004", "NULL005", "NULL006",
             "NULL007", "NULL008", "NULL009", "NULL010", "NULL011",
             "NULL013",
+            "NULL016", "NULL017", "NULL018",
         };
         var actual = d.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
             .Where(f => f.FieldType == typeof(DiagnosticDescriptor))

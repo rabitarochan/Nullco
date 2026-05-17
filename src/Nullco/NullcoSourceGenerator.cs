@@ -239,7 +239,22 @@ public class NullcoSourceGenerator : IIncrementalGenerator
 
         if (resolvedSql is null)
         {
-            // ファイル未発見: NULL009 (empty SQL) を後付けで載せ、 HasMethodLevelError を立てる
+            // v3.2 PR#15: ファイル未発見は NULL016 専用 diagnostic に分離。
+            // 旧 NULL009 (empty SQL) との排他: ファイル自体がある場合のみ NULL009、
+            // ファイル未発見は NULL016。 generation は停止 (HasMethodLevelError = true)。
+            var notFoundDiag = new DiagnosticInfo(
+                NullcoDiagnostics.Null016QueryFileNotFound,
+                raw.Method.Location,
+                new EquatableArray<string>(new[] { raw.QueryFilePath! }));
+            var merged = AppendDiagnostic(raw.BindDiagnostics, notFoundDiag);
+            return raw with { BindDiagnostics = merged, HasMethodLevelError = true };
+        }
+
+        // v3.2 PR#15: ファイル発見はしたが SQL が空 (or whitespace only) → NULL009 (empty SQL)。
+        // 既存 QueryMethodParser.Parse は queryFilePath != null の場合 NULL009 を遅延させる
+        // ため、 ここで AdditionalTexts 解決後に再評価する。
+        if (string.IsNullOrWhiteSpace(resolvedSql))
+        {
             var emptyDiag = new DiagnosticInfo(
                 NullcoDiagnostics.Null009EmptyQuery,
                 raw.Method.Location,
@@ -256,7 +271,31 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             ? EquatableArray<SqlToken>.Empty
             : new EquatableArray<SqlToken>(TokensArray(expandedSql));
         var newMethod = raw.Method with { Sql = expandedSql, SqlTokens = tokens };
+        // v3.2 PR#15: SQL に動的 WHERE DSL が含まれていて parse 失敗するなら NULL017 を後付け追加する。
+        // QueryMethodParser.Parse 段では SQL が空 (file 未解決) のためチェックできず、 ここで再評価する。
+        var dynamicDiag = TryBuildDynamicWhereSyntaxDiagnostic(raw.Method.MethodName, expandedSql, raw.Method.Location);
+        if (dynamicDiag is { } d)
+        {
+            var merged = AppendDiagnostic(raw.BindDiagnostics, d);
+            return raw with { Method = newMethod, BindDiagnostics = merged };
+        }
         return raw with { Method = newMethod };
+    }
+
+    /// <summary>
+    /// v3.2 PR#15: 動的 WHERE syntax error 専用診断 (NULL017) を組み立てる。 該当なしの場合 null。
+    /// QueryMethodParser.AppendDynamicWhereSyntaxDiagnostics と同等の判定を pipeline 後段で再利用するためのヘルパ。
+    /// </summary>
+    private static DiagnosticInfo? TryBuildDynamicWhereSyntaxDiagnostic(string methodName, string? sql, LocationInfo? location)
+    {
+        if (string.IsNullOrEmpty(sql)) return null;
+        if (!DynamicSqlParser.ContainsDynamicSyntax(sql)) return null;
+        var template = DynamicSqlParser.Parse(sql);
+        if (!template.HasParseError) return null;
+        return new DiagnosticInfo(
+            NullcoDiagnostics.Null017DynamicWhereSyntaxError,
+            location,
+            new EquatableArray<string>(new[] { methodName, template.ParseErrorMessage ?? string.Empty }));
     }
 
     private static SqlToken[] TokensArray(string sql)

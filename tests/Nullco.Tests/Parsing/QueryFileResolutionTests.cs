@@ -41,8 +41,9 @@ public class QueryFileResolutionTests : GeneratorTestBase
     }
 
     [Fact]
-    public void QueryFile_attribute_with_missing_file_yields_empty_SQL_and_NULL009()
+    public void QueryFile_attribute_with_missing_file_emits_NULL016_not_NULL009()
     {
+        // v3.2 PR#15: NULL016 (ファイル未発見専用) に分離。 NULL009 (empty SQL) は発火しない。
         var source = """
             using System.Data.Common;
             using Nullco;
@@ -69,7 +70,92 @@ public class QueryFileResolutionTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source, props, files);
 
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL016");
+        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NULL009");
+    }
+
+    [Fact]
+    public void NULL016_message_includes_attribute_path()
+    {
+        var source = """
+            using System.Data.Common;
+            using Nullco;
+
+            namespace Sample;
+
+            public partial class FakeRepository
+            {
+                private DbConnection _connection = null!;
+
+                [NullcoQueryFile("Queries/NotThere.sql")]
+                public partial int GetX();
+            }
+            """;
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        var diag = driver.Diagnostics.FirstOrDefault(d => d.Id == "NULL016");
+        Assert.NotNull(diag);
+        Assert.Contains("Queries/NotThere.sql", diag!.GetMessage());
+    }
+
+    [Fact]
+    public void NULL016_is_error_severity()
+    {
+        var source = """
+            using System.Data.Common;
+            using Nullco;
+
+            namespace Sample;
+
+            public partial class FakeRepository
+            {
+                private DbConnection _connection = null!;
+
+                [NullcoQueryFile("does-not-exist.sql")]
+                public partial int GetX();
+            }
+            """;
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        var diag = driver.Diagnostics.FirstOrDefault(d => d.Id == "NULL016");
+        Assert.NotNull(diag);
+        Assert.Equal(Microsoft.CodeAnalysis.DiagnosticSeverity.Error, diag!.Severity);
+    }
+
+    [Fact]
+    public void NULL009_still_fires_when_file_is_found_but_empty()
+    {
+        // 排他性: ファイル自体は存在するが SQL が空 → NULL009 (NULL016 ではない)
+        var source = """
+            using System.Data.Common;
+            using Nullco;
+
+            namespace Sample;
+
+            public partial class FakeRepository
+            {
+                private DbConnection _connection = null!;
+
+                [NullcoQueryFile("Queries/Empty.sql")]
+                public partial int GetEmpty();
+            }
+            """;
+
+        var props = new Dictionary<string, string>
+        {
+            ["build_property.NullcoDialect"] = "Sqlite",
+        };
+        var files = new Dictionary<string, string>
+        {
+            ["/proj/Queries/Empty.sql"] = string.Empty,
+        };
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source, props, files);
+
         Assert.Contains(driver.Diagnostics, d => d.Id == "NULL009");
+        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NULL016");
     }
 
     [Fact]

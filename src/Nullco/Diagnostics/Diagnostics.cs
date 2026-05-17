@@ -101,4 +101,36 @@ internal static class Diagnostics
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
+
+    // v3.2 PR#15: [NullcoQueryFile] で指定された file が AdditionalFiles 内に見つからない場合に発火する
+    // 専用 diagnostic。 従来は NULL009 (empty SQL) で代用していたが、 ユーザーへの原因伝達が曖昧だったため
+    // ファイル未発見専用に分離する。 file 自体は存在するが SQL が空の場合は引き続き NULL009 が発火する。
+    public static readonly DiagnosticDescriptor Null016QueryFileNotFound = new(
+        id: "NULL016",
+        title: "NullcoQueryFile cannot find SQL file",
+        messageFormat: "NullcoQueryFile cannot find '{0}' in AdditionalFiles",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    // v3.2 PR#15: 動的 WHERE DSL ({{if cond}}...{{/if}}) の構文エラー時に発火する専用 diagnostic。
+    // 従来は NULL013 stub fallback (汎用 derivation failure) で代用していたが、 動的 WHERE は
+    // 属性付き [NullcoQuery] 経路にも存在するため、 derivation とは独立した専用 ID として分離する。
+    public static readonly DiagnosticDescriptor Null017DynamicWhereSyntaxError = new(
+        id: "NULL017",
+        title: "Dynamic WHERE syntax error",
+        messageFormat: "Dynamic WHERE syntax error in '{0}': {1}",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    // v3.2 PR#15: SP 経路で DbParameter 型パラメータが [NullcoOutput] attribute なしで宣言された場合の
+    // 教育目的 warning。 既存挙動 (Raw bind) は維持し、 将来 Error 昇格余地を残す。
+    public static readonly DiagnosticDescriptor Null018DbParameterMissingNullcoOutput = new(
+        id: "NULL018",
+        title: "DbParameter should be annotated with [NullcoOutput]",
+        messageFormat: "DbParameter parameter '{0}' should be annotated with [NullcoOutput] for clarity",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
 }
