@@ -11,6 +11,10 @@
     <PackageReference Include="Basic.Reference.Assemblies.Net80" Version="1.8.7" />
     <PackageReference Include="coverlet.collector" Version="6.0.2" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" />
+    <!-- v3.3 H-16: CodeFix テスト基盤。 Workspaces 4.14.0 を明示参照することで
+         Testing パッケージが引きずる古い Microsoft.CodeAnalysis.* (NU1701) を 4.14.0 に揃える。 -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="4.14.0" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.CodeFix.Testing.XUnit" Version="1.1.2" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
     <PackageReference Include="Verify.SourceGenerators" Version="2.5.0" />
     <PackageReference Include="Verify.Xunit" Version="31.12.5" />

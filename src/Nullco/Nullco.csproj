@@ -30,13 +30,23 @@
 
         <!-- analyzer-only package は lib/ref を持たないが、 H-12 以降は
              Nullco.Abstractions を dependency として宣言する。 lib/ref 不在と
-             dependency 宣言の不整合で NU5128 が出るのは設計通りなので抑止。 -->
-        <NoWarn>$(NoWarn);NU5128</NoWarn>
+             dependency 宣言の不整合で NU5128 が出るのは設計通りなので抑止。
+
+             v3.3 H-16: CodeFix を同一アセンブリに同梱する設計のため、
+             Microsoft.CodeAnalysis.CSharp.Workspaces 参照に対する RS1038 警告
+             (compiler extension が Workspaces を参照するな) を抑止。 industry standard の
+             analyzer + codefix 同 nupkg 配布パターン (Microsoft.CodeAnalysis.NetAnalyzers 等)
+             で必要、 ユーザーは IDE (VS / Rider) でのみ Workspaces を提供されるため
+             コマンドラインビルド時に Workspaces 由来コード (CodeFix) が読み込まれない動作で問題ない。 -->
+        <NoWarn>$(NoWarn);NU5128;RS1038</NoWarn>
     </PropertyGroup>
 
     <ItemGroup>
         <!-- Roslyn は analyzer 実行時にのみ必要。 消費者に伝搬させない。 -->
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" PrivateAssets="all" />
+        <!-- v3.3 H-16: CodeFix (MethodPartialCodeFixProvider 等) で Workspaces API
+             (DocumentEditor / SyntaxEditor) を使うため追加。 PrivateAssets="all" で消費者に伝搬させない。 -->
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="4.14.0" PrivateAssets="all" />
     </ItemGroup>
 
     <ItemGroup>
@@ -63,8 +73,7 @@
              PrivateAssets="none" を明示して消費者側にも伝搬させる (= dependency 化)。
              analyzer dll 自体に Abstractions.dll は巻き込まれない: 上の <None> 要素で
              $(AssemblyName).dll = Nullco.dll のみを analyzers/dotnet/cs に pack しているため。 -->
-        <ProjectReference Include="..\Nullco.Abstractions\Nullco.Abstractions.csproj"
-                          PrivateAssets="none" />
+        <ProjectReference Include="..\Nullco.Abstractions\Nullco.Abstractions.csproj" PrivateAssets="none" />
     </ItemGroup>
 
 </Project>
