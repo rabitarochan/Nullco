@@ -1008,6 +1008,200 @@ public class MethodEmitterTests
         Assert.Contains("cmd.ExecuteScalar()", output);
     }
 
+    // ---------------- v3.4 PR#24: PostgreSql INSERT ... RETURNING 対応 ----------------
+
+    private static QueryMethodModel InsertReturningIntMethod() =>
+        new(
+            MethodName: "InsertReturningId",
+            Sql: "INSERT INTO users (name) VALUES (@name) RETURNING id",
+            // user method declared `int InsertReturningId(string name)` → Scalar shape
+            ReturnShape: new ReturnShape(ReturnShapeKind.Scalar, "int", IsAsync: false, IsNullable: false, IsCollection: false),
+            Entity: null,
+            Parameters: new EquatableArray<ParameterModel>(new[]
+            {
+                new ParameterModel("name", "string", ParameterKind.Scalar, IsNullable: false),
+            }),
+            SignatureParameters: new EquatableArray<MethodSignatureParameter>(new[]
+            {
+                DataSig("name", "string"),
+            }),
+            CancellationTokenParamName: null,
+            TransactionParamName: null,
+            DialectTypeName: null,
+            Location: default);
+
+    [Fact]
+    public void Insert_returning_int_emits_ExecuteScalar_not_ExecuteNonQuery()
+    {
+        var writer = new IndentedWriter();
+
+        MethodEmitter.Emit(writer, InsertReturningIntMethod(), DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        Assert.Contains("public partial int InsertReturningId(string name)", output);
+        Assert.Contains("cmd.CommandText = \"INSERT INTO users (name) VALUES (@name) RETURNING id\";", output);
+        // RETURNING があるので Scalar 経路 (ExecuteScalar)
+        Assert.Contains("var __result = cmd.ExecuteScalar();", output);
+        // NonQuery 経路は使わない (rowcount を返さない)
+        Assert.DoesNotContain("ExecuteNonQuery", output);
+        // Scalar の結果変換が出る
+        Assert.Contains("return (int)global::System.Convert.ChangeType(__result, typeof(int), global::System.Globalization.CultureInfo.InvariantCulture);", output);
+    }
+
+    [Fact]
+    public void Insert_returning_async_long_emits_ExecuteScalarAsync()
+    {
+        var writer = new IndentedWriter();
+        var method = InsertReturningIntMethod() with
+        {
+            MethodName = "InsertReturningIdAsync",
+            Sql = "INSERT INTO users (name) VALUES (@name) RETURNING id",
+            ReturnShape = new ReturnShape(ReturnShapeKind.Scalar, "long", IsAsync: true, IsNullable: false, IsCollection: false),
+            SignatureParameters = new EquatableArray<MethodSignatureParameter>(new[]
+            {
+                DataSig("name", "string"),
+                CtSig("ct"),
+            }),
+            CancellationTokenParamName = "ct",
+        };
+
+        MethodEmitter.Emit(writer, method, DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        Assert.Contains("public async partial global::System.Threading.Tasks.Task<long> InsertReturningIdAsync(string name, global::System.Threading.CancellationToken ct)", output);
+        Assert.Contains("await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);", output);
+        Assert.DoesNotContain("ExecuteNonQuery", output);
+    }
+
+    private static QueryMethodModel InsertReturningEntityMethod() =>
+        new(
+            MethodName: "InsertReturningUser",
+            // INSERT ... RETURNING id, name, email → 1 行を SingleEntity で受ける
+            Sql: "INSERT INTO users (name, email) VALUES (@name, @email) RETURNING id, name, email",
+            ReturnShape: new ReturnShape(ReturnShapeKind.SingleEntity, "Sample.User", IsAsync: false, IsNullable: true, IsCollection: false),
+            Entity: UserEntity(),
+            Parameters: new EquatableArray<ParameterModel>(new[]
+            {
+                new ParameterModel("name", "string", ParameterKind.Scalar, IsNullable: false),
+                new ParameterModel("email", "string", ParameterKind.Scalar, IsNullable: true),
+            }),
+            SignatureParameters: new EquatableArray<MethodSignatureParameter>(new[]
+            {
+                DataSig("name", "string"),
+                DataSig("email", "string", isNullable: true),
+            }),
+            CancellationTokenParamName: null,
+            TransactionParamName: null,
+            DialectTypeName: null,
+            Location: default);
+
+    [Fact]
+    public void Insert_returning_single_entity_emits_ExecuteReader_single_row()
+    {
+        var writer = new IndentedWriter();
+
+        MethodEmitter.Emit(writer, InsertReturningEntityMethod(), DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        Assert.Contains("public partial global::Sample.User? InsertReturningUser(", output);
+        Assert.Contains("using var reader = cmd.ExecuteReader(global::System.Data.CommandBehavior.SingleRow);", output);
+        Assert.Contains("if (!reader.Read()) return null;", output);
+        Assert.Contains("return new global::Sample.User(", output);
+        Assert.DoesNotContain("ExecuteNonQuery", output);
+        Assert.DoesNotContain("ExecuteScalar", output);
+    }
+
+    [Fact]
+    public void Insert_returning_void_still_emits_ExecuteNonQuery()
+    {
+        // 戻り値 void → RETURNING があっても result set は捨てて ExecuteNonQuery で OK
+        var writer = new IndentedWriter();
+        var method = new QueryMethodModel(
+            MethodName: "InsertReturningVoid",
+            Sql: "INSERT INTO users (name) VALUES (@name) RETURNING id",
+            ReturnShape: new ReturnShape(ReturnShapeKind.Void, string.Empty, IsAsync: false, IsNullable: false, IsCollection: false),
+            Entity: null,
+            Parameters: new EquatableArray<ParameterModel>(new[]
+            {
+                new ParameterModel("name", "string", ParameterKind.Scalar, IsNullable: false),
+            }),
+            SignatureParameters: new EquatableArray<MethodSignatureParameter>(new[]
+            {
+                DataSig("name", "string"),
+            }),
+            CancellationTokenParamName: null,
+            TransactionParamName: null,
+            DialectTypeName: null,
+            Location: default);
+
+        MethodEmitter.Emit(writer, method, DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        Assert.Contains("public partial void InsertReturningVoid(string name)", output);
+        Assert.Contains("cmd.ExecuteNonQuery();", output);
+        Assert.DoesNotContain("ExecuteScalar", output);
+        Assert.DoesNotContain("ExecuteReader", output);
+    }
+
+    [Fact]
+    public void Delete_returning_int_emits_ExecuteScalar()
+    {
+        // DELETE ... RETURNING id も Scalar 経路に流れる
+        var writer = new IndentedWriter();
+        var method = InsertReturningIntMethod() with
+        {
+            MethodName = "DeleteReturningId",
+            Sql = "DELETE FROM users WHERE id = @id RETURNING id",
+            Parameters = new EquatableArray<ParameterModel>(new[]
+            {
+                new ParameterModel("id", "int", ParameterKind.Scalar, IsNullable: false),
+            }),
+            SignatureParameters = new EquatableArray<MethodSignatureParameter>(new[]
+            {
+                DataSig("id", "int"),
+            }),
+        };
+
+        MethodEmitter.Emit(writer, method, DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        Assert.Contains("public partial int DeleteReturningId(int id)", output);
+        Assert.Contains("var __result = cmd.ExecuteScalar();", output);
+        Assert.DoesNotContain("ExecuteNonQuery", output);
+    }
+
+    [Fact]
+    public void Insert_without_returning_still_emits_ExecuteNonQuery_rowcount()
+    {
+        // 既存挙動: RETURNING が無ければ NonQuery 経路 (rowcount)。 regression 防止。
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, NonQueryDeleteMethod(), DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        Assert.Contains("var __result = cmd.ExecuteNonQuery();", output);
+        Assert.DoesNotContain("ExecuteScalar", output);
+    }
+
+    [Fact]
+    public void Returning_inside_string_literal_does_not_trigger_scalar_path()
+    {
+        // 文字列リテラル内の RETURNING は SQL キーワードではないので NonQuery 経路維持
+        var writer = new IndentedWriter();
+        var method = NonQueryDeleteMethod() with
+        {
+            MethodName = "InsertWithReturningInString",
+            Sql = "INSERT INTO articles (title) VALUES ('hello RETURNING world')",
+            Parameters = EquatableArray<ParameterModel>.Empty,
+            SignatureParameters = EquatableArray<MethodSignatureParameter>.Empty,
+        };
+
+        MethodEmitter.Emit(writer, method, DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        Assert.Contains("var __result = cmd.ExecuteNonQuery();", output);
+        Assert.DoesNotContain("ExecuteScalar", output);
+    }
+
     [Fact]
     public void Sp_with_transaction_emits_transaction_assignment_before_parameter_binding()
     {

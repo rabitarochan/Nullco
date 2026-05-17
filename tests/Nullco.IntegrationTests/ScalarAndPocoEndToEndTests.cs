@@ -91,4 +91,32 @@ public class ScalarAndPocoEndToEndTests
         await repo.UpdateNameAsync(1, "alice2", CancellationToken.None);
         Assert.Equal("alice2", repo.FindName(1));
     }
+
+    // ----- v3.4 PR#24: INSERT ... RETURNING (Sqlite 3.35+) -----
+
+    [Fact]
+    public async Task Insert_returning_id_returns_scalar_id_not_rowcount()
+    {
+        await using var conn = await OpenSeededAsync();
+        var repo = new UserRepository(conn);
+
+        var returned = repo.InsertReturningId(new User(10, "elaine", "e@e.com"));
+        // RETURNING id → id 値が返る (rowcount の 1 ではない)
+        Assert.Equal(10, returned);
+        Assert.NotNull(repo.FindById(10));
+    }
+
+    [Fact]
+    public async Task Insert_returning_row_returns_full_entity()
+    {
+        await using var conn = await OpenSeededAsync();
+        var repo = new UserRepository(conn);
+
+        var row = repo.InsertReturningRow(new User(11, "frank", "f@e.com"));
+
+        Assert.NotNull(row);
+        Assert.Equal(11, row!.Id);
+        Assert.Equal("frank", row.Name);
+        Assert.Equal("f@e.com", row.Email);
+    }
 }

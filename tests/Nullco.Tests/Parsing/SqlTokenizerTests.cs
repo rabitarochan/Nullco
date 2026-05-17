@@ -520,4 +520,88 @@ public class SqlTokenizerTests
     {
         Assert.Equal(string.Empty, SqlTokenizer.StripTrailingOrderBy(string.Empty));
     }
+
+    // ---------- v3.4 PR#24: ContainsReturning (PostgreSql `INSERT ... RETURNING` 検出) ----------
+
+    [Fact]
+    public void ContainsReturning_returns_false_for_blank_or_null()
+    {
+        Assert.False(SqlTokenizer.ContainsReturning(string.Empty));
+        Assert.False(SqlTokenizer.ContainsReturning("   "));
+    }
+
+    [Fact]
+    public void ContainsReturning_detects_simple_insert_returning_id()
+    {
+        var sql = "INSERT INTO users (name) VALUES (@name) RETURNING id";
+        Assert.True(SqlTokenizer.ContainsReturning(sql));
+    }
+
+    [Fact]
+    public void ContainsReturning_is_case_insensitive()
+    {
+        Assert.True(SqlTokenizer.ContainsReturning("INSERT INTO t (a) VALUES (@a) returning id"));
+        Assert.True(SqlTokenizer.ContainsReturning("INSERT INTO t (a) VALUES (@a) Returning id"));
+        Assert.True(SqlTokenizer.ContainsReturning("INSERT INTO t (a) VALUES (@a) RETURNING id"));
+    }
+
+    [Fact]
+    public void ContainsReturning_returns_false_for_plain_insert_without_returning()
+    {
+        Assert.False(SqlTokenizer.ContainsReturning("INSERT INTO users (id, name) VALUES (1, 'bob')"));
+    }
+
+    [Fact]
+    public void ContainsReturning_ignores_returning_inside_string_literal()
+    {
+        // 文字列リテラル内の RETURNING は SQL キーワードではない
+        var sql = "INSERT INTO articles (title) VALUES ('hello RETURNING something')";
+        Assert.False(SqlTokenizer.ContainsReturning(sql));
+    }
+
+    [Fact]
+    public void ContainsReturning_ignores_returning_inside_line_comment()
+    {
+        var sql = "INSERT INTO t (a) VALUES (1) -- TODO: add RETURNING id\n";
+        Assert.False(SqlTokenizer.ContainsReturning(sql));
+    }
+
+    [Fact]
+    public void ContainsReturning_ignores_returning_inside_block_comment()
+    {
+        var sql = "INSERT INTO t (a) /* RETURNING id */ VALUES (1)";
+        Assert.False(SqlTokenizer.ContainsReturning(sql));
+    }
+
+    [Fact]
+    public void ContainsReturning_does_not_match_returning_as_substring()
+    {
+        // "RETURNINGFOO" のような部分文字列はキーワードとして識別されない
+        Assert.False(SqlTokenizer.ContainsReturning("SELECT id FROM RETURNINGFOO"));
+        Assert.False(SqlTokenizer.ContainsReturning("SELECT id FROM FOORETURNING"));
+    }
+
+    [Fact]
+    public void ContainsReturning_detects_returning_when_used_as_identifier_too()
+    {
+        // テーブル / column 名が "returning" の場合でも true を返す (識別子も同じトークン)。
+        // ただし呼び出し側 (MethodEmitter.IsRowCountScalar) は !StartsWithSelect && ContainsReturning で判定するため、
+        // SELECT 始まりの文では NonQuery 経路に来ず、 影響しない。
+        Assert.True(SqlTokenizer.ContainsReturning("SELECT id FROM returning"));
+    }
+
+    [Fact]
+    public void ContainsReturning_supports_token_list_overload()
+    {
+        // N-4: cache 健全性のため tokens 受け版を提供
+        var sql = "INSERT INTO users (name) VALUES (@name) RETURNING id";
+        var tokens = SqlTokenizer.Tokenize(sql);
+        Assert.True(SqlTokenizer.ContainsReturning(tokens));
+    }
+
+    [Fact]
+    public void ContainsReturning_token_list_overload_returns_false_for_empty()
+    {
+        Assert.False(SqlTokenizer.ContainsReturning(System.Array.Empty<SqlToken>()));
+    }
 }

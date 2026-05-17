@@ -202,6 +202,46 @@ internal static class SqlTokenizer
         return false;
     }
 
+    /// <summary>
+    /// v3.4 PR#24: PostgreSql の <c>INSERT/UPDATE/DELETE ... RETURNING ...</c> を検出する。
+    /// 文字列リテラル / コメント内の "RETURNING" は無視し、 識別子 / キーワードとして
+    /// 単独 token になっている "RETURNING" を case-insensitive で検出する。
+    /// </summary>
+    public static bool ContainsReturning(string sql)
+    {
+        if (string.IsNullOrEmpty(sql))
+        {
+            return false;
+        }
+        return ContainsReturning(Tokenize(sql));
+    }
+
+    /// <summary>
+    /// v3.4 PR#24: <see cref="ContainsReturning(string)"/> の tokens 受けオーバーロード。
+    /// N-4 cache 健全性のため、 既に <see cref="Tokenize"/> 済の token 列を再走査せずに済む。
+    /// </summary>
+    public static bool ContainsReturning(IReadOnlyList<SqlToken> tokens)
+    {
+        if (tokens.Count == 0)
+        {
+            return false;
+        }
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            var t = tokens[i];
+            // Identifier / Keyword のみ検査。 文字列リテラル / コメント / placeholder 等は対象外。
+            if (t.Kind != SqlTokenKind.Identifier && t.Kind != SqlTokenKind.Keyword)
+            {
+                continue;
+            }
+            if (Eq(t.Text, "RETURNING"))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static IReadOnlyList<string> ExtractPlaceholderNames(string sql)
     {
         if (string.IsNullOrEmpty(sql))

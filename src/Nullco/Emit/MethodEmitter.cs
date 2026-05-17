@@ -334,7 +334,19 @@ internal static class MethodEmitter
         {
             return false;
         }
-        return !SqlTokenizer.StartsWithSelect(method.Sql);
+        // v3.4 PR#24: SELECT 始まり、 もしくは PostgreSql の `... RETURNING ...` を含む場合は
+        // result set があるので ExecuteScalar 経路 (= !IsRowCountScalar) に流す。
+        // N-4 cache 健全性: token 列を一度だけ走査するため cache 済 tokens を利用する。
+        var tokens = GetCachedTokens(method);
+        if (SqlTokenizer.StartsWithSelect(tokens))
+        {
+            return false;
+        }
+        if (SqlTokenizer.ContainsReturning(tokens))
+        {
+            return false;
+        }
+        return true;
     }
 
     // v3.2 PR#10: StartsWith/EndsWith/Contains 述語の wrap 変数を method body 冒頭で emit する。

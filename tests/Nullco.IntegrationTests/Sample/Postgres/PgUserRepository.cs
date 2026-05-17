@@ -40,6 +40,15 @@ public partial class PgUserRepository
     [NullcoQuery("DELETE FROM users WHERE id = @id")]
     public partial int Delete(int id);
 
+    // v3.4 PR#24: PostgreSql `INSERT ... RETURNING id` を Scalar 戻り (int) で受ける。
+    // 既存 Insert (rowcount) と並列して同経路で動くことを container 環境で確認する。
+    [NullcoQuery("INSERT INTO users (id, name, email) VALUES (@id, @name, @email) RETURNING id")]
+    public partial int InsertReturningId(PgUser user);
+
+    // RETURNING で複数 column を返し SingleEntity で受ける経路。
+    [NullcoQuery("INSERT INTO users (id, name, email) VALUES (@id, @name, @email) RETURNING id, name, email")]
+    public partial PgUser? InsertReturningRow(PgUser user);
+
     // ----- Dynamic WHERE (PR#13) -----
 
     [NullcoQuery(

@@ -78,6 +78,34 @@ INSERT INTO articles (id, title, status, category) VALUES
         Assert.Null(users.Single(u => u.Id == 2).Email);
     }
 
+    // v3.4 PR#24: PostgreSql INSERT ... RETURNING の実 DB 検証 (Sqlite end-to-end と並列)。
+    [SkippableFact]
+    public async Task InsertReturningId_returns_returned_id_not_rowcount()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new PgUserRepository(conn);
+
+        var returned = repo.InsertReturningId(new PgUser(123, "yuki", "y@e.com"));
+        Assert.Equal(123, returned);
+        Assert.NotNull(repo.FindById(123));
+    }
+
+    [SkippableFact]
+    public async Task InsertReturningRow_returns_full_entity()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new PgUserRepository(conn);
+
+        var row = repo.InsertReturningRow(new PgUser(124, "rin", "r@e.com"));
+
+        Assert.NotNull(row);
+        Assert.Equal(124, row!.Id);
+        Assert.Equal("rin", row.Name);
+        Assert.Equal("r@e.com", row.Email);
+    }
+
     [SkippableFact]
     public async Task Insert_Update_Delete_returns_expected_rowcounts()
     {
