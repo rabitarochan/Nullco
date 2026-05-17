@@ -12,12 +12,12 @@ public class DiagnosticsTests : GeneratorTestBase
     [Fact]
     public void All_NULL_descriptors_are_defined()
     {
-        // 全 12 件の Descriptor が Diagnostics に揃っていることを確認
+        // v3.0 で NULL012 を deprecate (Removed)。 現存する descriptor 全件と一致することを確認。
         var d = typeof(Nullco.Diagnostics.Diagnostics);
         var expected = new[]
         {
             "NULL001", "NULL002", "NULL003", "NULL004", "NULL005", "NULL006",
-            "NULL007", "NULL008", "NULL009", "NULL010", "NULL011", "NULL012",
+            "NULL007", "NULL008", "NULL009", "NULL010", "NULL011",
             "NULL013",
         };
         var actual = d.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
@@ -30,6 +30,7 @@ public class DiagnosticsTests : GeneratorTestBase
             Assert.Contains(id, actual);
         }
         Assert.Equal(expected.Length, actual.Length);
+        Assert.DoesNotContain("NULL012", actual);
     }
 
     [Fact]
@@ -248,13 +249,6 @@ public class DiagnosticsTests : GeneratorTestBase
     }
 
     [Fact]
-    public void NULL012_descriptor_is_defined_even_if_not_currently_fired()
-    {
-        Assert.Equal("NULL012", Nullco.Diagnostics.Diagnostics.Null012IntReturnForSelect.Id);
-        Assert.Equal(DiagnosticSeverity.Warning, Nullco.Diagnostics.Diagnostics.Null012IntReturnForSelect.DefaultSeverity);
-    }
-
-    [Fact]
     public void NULL008_descriptor_is_defined_even_if_not_currently_fired()
     {
         Assert.Equal("NULL008", Nullco.Diagnostics.Diagnostics.Null008EntityColumnUnresolved.Id);
@@ -414,5 +408,57 @@ public class DiagnosticsTests : GeneratorTestBase
         var (driver, _) = RunGeneratorWithDiagnostics(source);
 
         Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NULL013");
+    }
+
+    [Fact]
+    public void NULL013_failure_suppresses_CS8795_via_stub_partial_implementation()
+    {
+        // v3.0 N-2: derivation 失敗時 (NULL013 発火) に partial method の stub 実装を emit し、
+        // ユーザーコード側で CS8795 (partial method without implementation) が消えることを検証する。
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{UserPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                public partial User? FindByNonexistentColumn(string nonexistentColumn);
+            }
+            """;
+
+        var (driver, compileDiagnostics) = RunGeneratorWithDiagnostics(source);
+
+        // NULL013 は従来通り発火 (ユーザーへ derivation 失敗の理由を伝える)
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL013");
+        // partial stub が emit されているため CS8795 は出ない
+        Assert.DoesNotContain(compileDiagnostics, d => d.Id == "CS8795");
+    }
+
+    [Fact]
+    public void NULL013_failure_stub_suppresses_CS8795_for_predicate_parameter_mismatch()
+    {
+        // 三角測量: 別経路 (predicate 数と method parameter 数の不一致) でも stub emit され
+        // CS8795 が抑止されること。
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{UserPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+
+                public partial User? FindByName();
+            }
+            """;
+
+        var (driver, compileDiagnostics) = RunGeneratorWithDiagnostics(source);
+
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL013");
+        Assert.DoesNotContain(compileDiagnostics, d => d.Id == "CS8795");
     }
 }

@@ -10,4 +10,5 @@ internal readonly record struct QueryMethodModel(
     string? CancellationTokenParamName,
     string? TransactionParamName,
     string? DialectTypeName,
-    LocationInfo Location);
+    LocationInfo Location,
+    string? DerivationFailureReason = null);

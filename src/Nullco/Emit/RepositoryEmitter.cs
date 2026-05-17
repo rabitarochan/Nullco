@@ -59,6 +59,11 @@ internal static class RepositoryEmitter
 
     private static bool IsEmittable(QueryMethodModel method)
     {
+        // Derivation 失敗 stub は ReturnShape に関わらず emit する (CS8795 抑止のため)
+        if (method.DerivationFailureReason is not null)
+        {
+            return true;
+        }
         switch (method.ReturnShape.Kind)
         {
             case ReturnShapeKind.SingleEntity:

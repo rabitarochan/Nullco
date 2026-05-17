@@ -94,14 +94,6 @@ internal static class Diagnostics
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
-    public static readonly DiagnosticDescriptor Null012IntReturnForSelect = new(
-        id: "NULL012",
-        title: "int return for SELECT-like SQL",
-        messageFormat: "Method '{0}' returns int (ExecuteNonQuery rowcount) but SQL appears to be a SELECT",
-        category: Category,
-        defaultSeverity: DiagnosticSeverity.Warning,
-        isEnabledByDefault: true);
-
     public static readonly DiagnosticDescriptor Null013QueryDerivationFailed = new(
         id: "NULL013",
         title: "Query Derivation could not parse method",

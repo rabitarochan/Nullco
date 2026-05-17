@@ -122,33 +122,34 @@ internal static class QueryDerivationParser
         {
             if (hasRecognizedVerb && failureReason is not null)
             {
-                // verb は認識できたが parse 失敗 → ユーザーに NULL013 で理由を伝える。
-                // この場合は RawQueryMethod を返さず、 代わりに 別経路で diagnostic を運ぶ必要があるが、
-                // 既存パイプラインに合わせて Diagnostic 付きの空 (HasMethodLevelError=true) を返す。
+                // verb は認識できたが parse 失敗 → ユーザーに NULL013 を出しつつ、
+                // partial method の stub 実装を emit して CS8795 を抑止する (v3.0 N-2)。
                 var derivLocation = LocationInfo.CreateFrom(methodNode) ?? default;
                 var diag = new DiagnosticInfo(
                     NullcoDiagnostics.Null013QueryDerivationFailed,
                     derivLocation,
                     new EquatableArray<string>(new[] { method.Name, failureReason }));
-                var emptyMethod = new QueryMethodModel(
+                var stubBind = ParameterBinder.Bind(method, sql: string.Empty, compilation, cancellationToken);
+                var stubMethod = new QueryMethodModel(
                     MethodName: method.Name,
                     Sql: string.Empty,
                     ReturnShape: returnShape,
                     Entity: entity,
-                    Parameters: EquatableArray<ParameterModel>.Empty,
-                    SignatureParameters: EquatableArray<MethodSignatureParameter>.Empty,
-                    CancellationTokenParamName: null,
-                    TransactionParamName: null,
+                    Parameters: stubBind.Parameters,
+                    SignatureParameters: stubBind.SignatureParameters,
+                    CancellationTokenParamName: stubBind.CancellationTokenParamName,
+                    TransactionParamName: stubBind.TransactionParamName,
                     DialectTypeName: null,
-                    Location: derivLocation);
+                    Location: derivLocation,
+                    DerivationFailureReason: failureReason);
                 return new RawQueryMethod(
                     ContainingNamespace: ns,
                     ContainingClassName: containingType.Name,
                     ContainingAccessibility: containingType.DeclaredAccessibility.ToString().ToLowerInvariant(),
                     ContainingArity: containingType.Arity,
-                    Method: emptyMethod,
+                    Method: stubMethod,
                     BindDiagnostics: new EquatableArray<DiagnosticInfo>(new[] { diag }),
-                    HasMethodLevelError: true,
+                    HasMethodLevelError: false,
                     ContainingDialectName: dialectName,
                     QueryFilePath: null);
             }

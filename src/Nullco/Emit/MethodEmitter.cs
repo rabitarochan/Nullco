@@ -13,6 +13,13 @@ internal static class MethodEmitter
 
     public static void Emit(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connectionMemberName, NullcoBuildOptions options)
     {
+        // Derivation 失敗 stub: NULL013 を別経路で出しつつ、 partial の実装を埋めて CS8795 を抑止する
+        if (method.DerivationFailureReason is not null)
+        {
+            EmitDerivationStub(writer, method);
+            return;
+        }
+
         // options.ConfigureAwait == true → user は context を保持したい → .ConfigureAwait(false) を付与しない
         // options.ConfigureAwait == false (default) → ライブラリ層なので .ConfigureAwait(false) を全 await に付与
         var suffix = options.ConfigureAwait ? string.Empty : ".ConfigureAwait(false)";
@@ -46,6 +53,24 @@ internal static class MethodEmitter
                 return;
             default:
                 return;
+        }
+    }
+
+    private static void EmitDerivationStub(IndentedWriter writer, QueryMethodModel method)
+    {
+        EmitSignature(writer, method);
+        using (writer.BeginBlock())
+        {
+            var reason = method.DerivationFailureReason ?? string.Empty;
+            var message = "Query Derivation failed for '" + method.MethodName + "': " + reason;
+            writer.Write("throw new global::System.NotSupportedException(")
+                  .Write(EscapeStringLiteral(message))
+                  .WriteLine(");");
+            if (method.ReturnShape.Kind == ReturnShapeKind.AsyncEnumerable)
+            {
+                // unreachable だが、 async iterator は yield を含まないと CS1622 等を招くため明示
+                writer.WriteLine("yield break;");
+            }
         }
     }
 

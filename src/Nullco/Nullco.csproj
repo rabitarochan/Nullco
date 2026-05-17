@@ -44,6 +44,7 @@
     <ItemGroup>
         <!-- Roslyn Analyzer Release Tracking (RS2008 解消用) -->
         <AdditionalFiles Include="AnalyzerReleases.Shipped.md" />
+        <AdditionalFiles Include="AnalyzerReleases.Unshipped.md" />
     </ItemGroup>
 
 </Project>
