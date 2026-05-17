@@ -3,14 +3,22 @@ using System.Collections.Generic;
 namespace Nullco.Parsing;
 
 /// <summary>
-/// v3.2 N-8: derivation 述語キーワード (And/Or、 PR#10 で Between/Like/In/IsNull/Not/Exists を追加予定) を
-/// 開始位置から longest-match で認識する Trie。 性能要件は緩い (build 時、 メソッド名長 ≪ 100 文字)。
-/// 既定の <see cref="AndOr"/> static instance を <see cref="MethodNameQueryParser"/> から共有する。
+/// v3.2 N-8: derivation 述語キーワード (And/Or、 PR#10 で Between/Like/In/IsNull/IsNotNull/Not/NotLike/NotIn/
+/// StartsWith/EndsWith/Contains を追加) を開始位置から longest-match で認識する Trie。 性能要件は緩い
+/// (build 時、 メソッド名長 ≪ 100 文字)。 既定の <see cref="AndOr"/> および拡張版 <see cref="WithExtendedPredicates"/>
+/// static instance を <see cref="MethodNameQueryParser"/> から共有する。
 /// </summary>
 internal sealed class PredicateKeywordTrie
 {
-    /// <summary>And/Or のみを登録した共有 Trie。 v3.2 N-8 時点ではこれが本番経路で使われる唯一の instance。</summary>
+    /// <summary>And/Or のみを登録した共有 Trie。 v3.2 N-8 時点ではこれが本番経路で使われていた。</summary>
     public static readonly PredicateKeywordTrie AndOr = CreateAndOr();
+
+    /// <summary>
+    /// v3.2 PR#10: And/Or に加え 11 種の述語キーワード
+    /// (Between / Like / In / IsNull / IsNotNull / Not / NotLike / NotIn / StartsWith / EndsWith / Contains) を登録。
+    /// longest-match により IsNotNull > IsNull、 NotLike > NotIn > Not の優先性を担保する。
+    /// </summary>
+    public static readonly PredicateKeywordTrie WithExtendedPredicates = CreateWithExtendedPredicates();
 
     private readonly Node _root = new();
 
@@ -62,6 +70,27 @@ internal sealed class PredicateKeywordTrie
         var t = new PredicateKeywordTrie();
         t.RegisterKeyword("And");
         t.RegisterKeyword("Or");
+        return t;
+    }
+
+    private static PredicateKeywordTrie CreateWithExtendedPredicates()
+    {
+        var t = new PredicateKeywordTrie();
+        // connectives
+        t.RegisterKeyword("And");
+        t.RegisterKeyword("Or");
+        // predicate keywords (v3.2 PR#10)
+        t.RegisterKeyword("Between");
+        t.RegisterKeyword("Like");
+        t.RegisterKeyword("In");
+        t.RegisterKeyword("IsNull");
+        t.RegisterKeyword("IsNotNull");
+        t.RegisterKeyword("Not");
+        t.RegisterKeyword("NotLike");
+        t.RegisterKeyword("NotIn");
+        t.RegisterKeyword("StartsWith");
+        t.RegisterKeyword("EndsWith");
+        t.RegisterKeyword("Contains");
         return t;
     }
 

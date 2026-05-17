@@ -116,4 +116,282 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
 
         Assert.Contains("FROM account WHERE id = @id", text);
     }
+
+    // ============================================================================
+    // v3.2 PR#10: Query Derivation 述語拡張 (Between/Like/In/IsNull/IsNotNull/Not/
+    //                                       NotLike/NotIn/StartsWith/EndsWith/Contains)
+    // ============================================================================
+
+    private const string ExtendedPoco = """
+        namespace Sample;
+        [Nullco.NullcoTable("users")]
+        public record User(int Id, string Name, string? Email, int Age, System.DateTime? DeletedAt);
+        """;
+
+    [Fact]
+    public void Generator_derives_FindByAgeBetween_with_BETWEEN_AND()
+    {
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{ExtendedPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+                public partial System.Collections.Generic.List<User> FindByAgeBetween(int low, int high);
+            }
+            """;
+        var result = RunGenerator(source);
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        var text = tree.GetText().ToString();
+        Assert.Contains("WHERE age BETWEEN @low AND @high", text);
+    }
+
+    [Fact]
+    public void Generator_derives_FindByDeletedAtIsNull_with_IS_NULL()
+    {
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{ExtendedPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+                public partial System.Collections.Generic.List<User> FindByDeletedAtIsNull();
+            }
+            """;
+        var result = RunGenerator(source);
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        var text = tree.GetText().ToString();
+        Assert.Contains("WHERE deleted_at IS NULL", text);
+    }
+
+    [Fact]
+    public void Generator_derives_FindByDeletedAtIsNotNull_with_IS_NOT_NULL()
+    {
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{ExtendedPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+                public partial System.Collections.Generic.List<User> FindByDeletedAtIsNotNull();
+            }
+            """;
+        var result = RunGenerator(source);
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        var text = tree.GetText().ToString();
+        Assert.Contains("WHERE deleted_at IS NOT NULL", text);
+    }
+
+    [Fact]
+    public void Generator_derives_FindByNameLike()
+    {
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{ExtendedPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+                public partial System.Collections.Generic.List<User> FindByNameLike(string name);
+            }
+            """;
+        var result = RunGenerator(source);
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        var text = tree.GetText().ToString();
+        Assert.Contains("WHERE name LIKE @name", text);
+    }
+
+    [Fact]
+    public void Generator_derives_FindByEmailNot_with_not_equal()
+    {
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{ExtendedPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+                public partial System.Collections.Generic.List<User> FindByEmailNot(string email);
+            }
+            """;
+        var result = RunGenerator(source);
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        var text = tree.GetText().ToString();
+        Assert.Contains("WHERE email != @email", text);
+    }
+
+    [Fact]
+    public void Generator_derives_FindByIdIn_with_IN_clause_expansion()
+    {
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{ExtendedPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+                public partial System.Collections.Generic.List<User> FindByIdIn(System.Collections.Generic.IEnumerable<int> id);
+            }
+            """;
+        var result = RunGenerator(source);
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        var text = tree.GetText().ToString();
+        // IN expansion 経路: SQL は静的に "IN (@id)" を含まず、 動的 SQL builder が
+        // "WHERE id IN (" + "@id_0, @id_1, ..." + ")" を組み立てる
+        Assert.Contains("WHERE id IN (", text);
+        // 動的 SQL 経路: __id の expansion + パラメータループが emit されていること
+        Assert.Contains("__id", text);
+        Assert.Contains("@id_", text);
+    }
+
+    [Fact]
+    public void Generator_derives_FindByNameStartsWith_emits_wrap_local()
+    {
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{ExtendedPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+                public partial System.Collections.Generic.List<User> FindByNameStartsWith(string name);
+            }
+            """;
+        var result = RunGenerator(source);
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        var text = tree.GetText().ToString();
+        Assert.Contains("WHERE name LIKE @__nameStartsWith", text);
+        // wrap 用 ローカル変数が冒頭で emit されていること (C# 側 wrap、 dialect 非依存)
+        Assert.Contains("var __nameStartsWith = (name ?? \"\") + \"%\";", text);
+    }
+
+    [Fact]
+    public void Generator_derives_FindByNameEndsWith_emits_wrap_local()
+    {
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{ExtendedPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+                public partial System.Collections.Generic.List<User> FindByNameEndsWith(string name);
+            }
+            """;
+        var result = RunGenerator(source);
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        var text = tree.GetText().ToString();
+        Assert.Contains("WHERE name LIKE @__nameEndsWith", text);
+        Assert.Contains("var __nameEndsWith = \"%\" + (name ?? \"\");", text);
+    }
+
+    [Fact]
+    public void Generator_derives_FindByNameContains_emits_wrap_local()
+    {
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{ExtendedPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+                public partial System.Collections.Generic.List<User> FindByNameContains(string name);
+            }
+            """;
+        var result = RunGenerator(source);
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        var text = tree.GetText().ToString();
+        Assert.Contains("WHERE name LIKE @__nameContains", text);
+        Assert.Contains("var __nameContains = \"%\" + (name ?? \"\") + \"%\";", text);
+    }
+
+    [Fact]
+    public void Generator_derives_CountByEmailIsNotNull_returns_int()
+    {
+        // Count<By> は entity 解決に sibling 推測を使うため、 同 class 内に entity を返す
+        // partial method を 1 つ用意する (= 既存 v2.3-E と同じ書き方)。
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{ExtendedPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+                public partial User? FindById(int id);
+                public partial int CountByEmailIsNotNull();
+            }
+            """;
+        var result = RunGenerator(source);
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        var text = tree.GetText().ToString();
+        Assert.Contains("SELECT COUNT(*) FROM users WHERE email IS NOT NULL", text);
+    }
+
+    [Fact]
+    public void Generator_derives_DeleteByDeletedAtIsNotNull()
+    {
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{ExtendedPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+                public partial User? FindById(int id);
+                public partial int DeleteByDeletedAtIsNotNull();
+            }
+            """;
+        var result = RunGenerator(source);
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
+        var text = tree.GetText().ToString();
+        Assert.Contains("DELETE FROM users WHERE deleted_at IS NOT NULL", text);
+    }
+
+    [Fact]
+    public void Generator_no_NULL005_on_StartsWith_source_param()
+    {
+        // wrap source パラメータ (name) は SQL に出現しないが、 wrap parameter として消費される。
+        // NULL005 (parameter unused) を発火させないこと。
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{ExtendedPoco}}
+
+            public partial class UserRepository
+            {
+                private readonly DbConnection _connection = null!;
+                public partial System.Collections.Generic.List<User> FindByNameStartsWith(string name);
+            }
+            """;
+        var result = RunGenerator(source);
+        // 診断にNULL005 が含まれないこと
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "NULL005");
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "NULL004");
+    }
 }

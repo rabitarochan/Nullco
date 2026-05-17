@@ -14,4 +14,7 @@ internal readonly record struct QueryMethodModel(
     string? DialectTypeName,
     LocationInfo Location,
     EquatableArray<SqlToken> SqlTokens = default,
-    string? DerivationFailureReason = null);
+    string? DerivationFailureReason = null,
+    // v3.2 PR#10: StartsWith/EndsWith/Contains 述語のための wrap parameter 群。
+    // MethodEmitter が method body 冒頭で local var を emit し、 DbParameter にその値を bind する。
+    EquatableArray<MethodNameQueryParser.DerivedWrapParameter> DerivedWrapParameters = default);

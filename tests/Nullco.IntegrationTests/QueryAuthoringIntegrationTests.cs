@@ -252,4 +252,127 @@ public class QueryAuthoringIntegrationTests
         Assert.Equal(1, hit!.Id);
         Assert.Null(miss);
     }
+
+    // --- v3.2 PR#10: Query Derivation 述語拡張 (実 DB 経路で動作確認) ---
+
+    [Fact]
+    public async Task Derived_FindByIdBetween_returns_inclusive_range()
+    {
+        await using var conn = await OpenArticlesAsync();
+        var repo = new ArticleRepository(conn);
+        Seed(repo);
+
+        var rows = repo.FindByIdBetween(2, 4);
+
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(new[] { 2, 3, 4 }, rows.Select(r => r.Id).OrderBy(x => x).ToArray());
+    }
+
+    [Fact]
+    public async Task Derived_FindByTitleLike_returns_matching_patterns()
+    {
+        await using var conn = await OpenArticlesAsync();
+        var repo = new ArticleRepository(conn);
+        Seed(repo);
+
+        // ユーザーが % パターンを直接渡す (LIKE は wrap なし)
+        var rows = repo.FindByTitleLike("%a%");
+
+        Assert.NotEmpty(rows);
+        Assert.All(rows, r => Assert.Contains("a", r.Title));
+    }
+
+    [Fact]
+    public async Task Derived_FindByStatusIn_returns_collection_match()
+    {
+        await using var conn = await OpenArticlesAsync();
+        var repo = new ArticleRepository(conn);
+        Seed(repo);
+
+        var rows = repo.FindByStatusIn(new[] { "Published", "Draft" });
+
+        Assert.Equal(4, rows.Count);
+        Assert.All(rows, r => Assert.Contains(r.Status, new[] { "Published", "Draft" }));
+    }
+
+    [Fact]
+    public async Task Derived_FindByStatusNotIn_excludes_collection_match()
+    {
+        await using var conn = await OpenArticlesAsync();
+        var repo = new ArticleRepository(conn);
+        Seed(repo);
+
+        var rows = repo.FindByStatusNotIn(new[] { "Published" });
+
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, r => Assert.NotEqual("Published", r.Status));
+    }
+
+    [Fact]
+    public async Task Derived_FindByStatusNot_excludes_equal_match()
+    {
+        await using var conn = await OpenArticlesAsync();
+        var repo = new ArticleRepository(conn);
+        Seed(repo);
+
+        var rows = repo.FindByStatusNot("Published");
+
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, r => Assert.NotEqual("Published", r.Status));
+    }
+
+    [Fact]
+    public async Task Derived_FindByTitleNotLike_excludes_pattern_match()
+    {
+        await using var conn = await OpenArticlesAsync();
+        var repo = new ArticleRepository(conn);
+        Seed(repo);
+
+        // "alpha" は除外される
+        var rows = repo.FindByTitleNotLike("alpha");
+
+        Assert.Equal(4, rows.Count);
+        Assert.All(rows, r => Assert.NotEqual("alpha", r.Title));
+    }
+
+    [Fact]
+    public async Task Derived_FindByTitleStartsWith_wraps_pattern_in_csharp()
+    {
+        // C# 側で title + "%" でwrap、 SQL は dialect 非依存
+        await using var conn = await OpenArticlesAsync();
+        var repo = new ArticleRepository(conn);
+        Seed(repo);
+
+        var rows = repo.FindByTitleStartsWith("a");
+
+        Assert.Single(rows);
+        Assert.Equal("alpha", rows[0].Title);
+    }
+
+    [Fact]
+    public async Task Derived_FindByTitleEndsWith_wraps_pattern_in_csharp()
+    {
+        await using var conn = await OpenArticlesAsync();
+        var repo = new ArticleRepository(conn);
+        Seed(repo);
+
+        // "echo" だけが "o" で終わる…と思いきや "bravo" / "charlie" も含まれる
+        var rows = repo.FindByTitleEndsWith("o");
+
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, r => Assert.EndsWith("o", r.Title));
+    }
+
+    [Fact]
+    public async Task Derived_FindByTitleContains_wraps_pattern_in_csharp()
+    {
+        await using var conn = await OpenArticlesAsync();
+        var repo = new ArticleRepository(conn);
+        Seed(repo);
+
+        var rows = repo.FindByTitleContains("ar");
+
+        Assert.Single(rows);
+        Assert.Equal("charlie", rows[0].Title);
+    }
 }

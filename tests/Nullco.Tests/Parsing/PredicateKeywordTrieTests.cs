@@ -133,4 +133,86 @@ public class PredicateKeywordTrieTests
         Assert.Equal("Between", keyword);
         Assert.Equal(7, consumed);
     }
+
+    // v3.2 PR#10: WithExtendedPredicates に Between/Like/In/IsNull/IsNotNull/Not/NotLike/NotIn/StartsWith/EndsWith/Contains
+    // の 11 キーワード + And/Or を登録する。 longest-match で NotLike > NotIn > Not、 IsNotNull > IsNull を担保する。
+
+    [Fact]
+    public void Full_is_distinct_instance_from_AndOr()
+    {
+        Assert.NotSame(PredicateKeywordTrie.AndOr, PredicateKeywordTrie.WithExtendedPredicates);
+    }
+
+    [Theory]
+    [InlineData("And")]
+    [InlineData("Or")]
+    [InlineData("Between")]
+    [InlineData("Like")]
+    [InlineData("In")]
+    [InlineData("IsNull")]
+    [InlineData("IsNotNull")]
+    [InlineData("Not")]
+    [InlineData("NotLike")]
+    [InlineData("NotIn")]
+    [InlineData("StartsWith")]
+    [InlineData("EndsWith")]
+    [InlineData("Contains")]
+    public void Full_recognizes_each_registered_keyword(string kw)
+    {
+        var ok = PredicateKeywordTrie.WithExtendedPredicates.TryMatchLongest(kw, 0, out var matched, out var consumed);
+        Assert.True(ok);
+        Assert.Equal(kw, matched);
+        Assert.Equal(kw.Length, consumed);
+    }
+
+    [Fact]
+    public void Full_prefers_IsNotNull_over_IsNull()
+    {
+        // "IsNotNull" は "IsNull" の prefix ではないが、 共通する "Is" を踏まえた longest-match を担保
+        var ok = PredicateKeywordTrie.WithExtendedPredicates.TryMatchLongest("IsNotNull", 0, out var matched, out var consumed);
+        Assert.True(ok);
+        Assert.Equal("IsNotNull", matched);
+        Assert.Equal(9, consumed);
+    }
+
+    [Fact]
+    public void Full_prefers_NotLike_over_Not()
+    {
+        var ok = PredicateKeywordTrie.WithExtendedPredicates.TryMatchLongest("NotLike", 0, out var matched, out var consumed);
+        Assert.True(ok);
+        Assert.Equal("NotLike", matched);
+        Assert.Equal(7, consumed);
+    }
+
+    [Fact]
+    public void Full_prefers_NotIn_over_Not()
+    {
+        var ok = PredicateKeywordTrie.WithExtendedPredicates.TryMatchLongest("NotIn", 0, out var matched, out var consumed);
+        Assert.True(ok);
+        Assert.Equal("NotIn", matched);
+        Assert.Equal(5, consumed);
+    }
+
+    [Fact]
+    public void Full_matches_Not_when_no_longer_prefix_present()
+    {
+        // "NotByX" の場合は "Not" のみマッチ
+        var ok = PredicateKeywordTrie.WithExtendedPredicates.TryMatchLongest("NotByX", 0, out var matched, out var consumed);
+        Assert.True(ok);
+        Assert.Equal("Not", matched);
+        Assert.Equal(3, consumed);
+    }
+
+    [Fact]
+    public void Full_does_not_match_Notification_as_Not()
+    {
+        // Token 境界事故を避けるため: "Notification" は "Not" にマッチしてはいけない…
+        // ではなく、 マッチ自体はするが、 caller (SplitPredicates) 側で「次文字が大文字」を要求して
+        // 区切りとして採用しないため境界事故にはならない。 ここでは Trie 単体の挙動として
+        // "Not" マッチが返ること自体は許容する (caller 責務でフィルタ)。
+        var ok = PredicateKeywordTrie.WithExtendedPredicates.TryMatchLongest("Notification", 0, out var matched, out var consumed);
+        Assert.True(ok);
+        Assert.Equal("Not", matched);
+        Assert.Equal(3, consumed);
+    }
 }

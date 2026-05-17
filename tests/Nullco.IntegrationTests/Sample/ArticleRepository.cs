@@ -52,4 +52,26 @@ public partial class ArticleRepository
     public partial System.Collections.Generic.List<Article> Top2ByStatus(string status);
 
     public partial Article? FirstByTitle(string title);
+
+    // --- v3.2 PR#10: Query Derivation 述語拡張 ---
+    // Between / Like / In / IsNull / IsNotNull / Not / NotLike / NotIn / StartsWith / EndsWith / Contains
+    // 既存 Article entity は id (int) / title / status / category を持つ。 Between は id を low/high で取る。
+
+    public partial System.Collections.Generic.List<Article> FindByIdBetween(int low, int high);
+
+    public partial System.Collections.Generic.List<Article> FindByTitleLike(string title);
+
+    public partial System.Collections.Generic.List<Article> FindByStatusIn(System.Collections.Generic.IEnumerable<string> status);
+
+    public partial System.Collections.Generic.List<Article> FindByStatusNotIn(System.Collections.Generic.IEnumerable<string> status);
+
+    public partial System.Collections.Generic.List<Article> FindByStatusNot(string status);
+
+    public partial System.Collections.Generic.List<Article> FindByTitleNotLike(string title);
+
+    public partial System.Collections.Generic.List<Article> FindByTitleStartsWith(string title);
+
+    public partial System.Collections.Generic.List<Article> FindByTitleEndsWith(string title);
+
+    public partial System.Collections.Generic.List<Article> FindByTitleContains(string title);
 }

@@ -93,6 +93,26 @@ internal static class MethodEmitter
         return !SqlTokenizer.StartsWithSelect(method.Sql);
     }
 
+    // v3.2 PR#10: StartsWith/EndsWith/Contains 述語の wrap 変数を method body 冒頭で emit する。
+    // 例: var __nameStartsWith = (name ?? "") + "%";
+    // SQL リテラル連結 (||/+) を避けるため、 全 dialect で同一動作する C# 側 wrap 戦略を採用。
+    private static void EmitDerivedWrapPreamble(IndentedWriter writer, QueryMethodModel method)
+    {
+        var wraps = method.DerivedWrapParameters;
+        for (var i = 0; i < wraps.Length; i++)
+        {
+            var w = wraps[i];
+            var expr = w.Kind switch
+            {
+                Nullco.Parsing.DerivedWrapKind.StartsWith => "(" + w.SourceParamName + " ?? \"\") + \"%\"",
+                Nullco.Parsing.DerivedWrapKind.EndsWith => "\"%\" + (" + w.SourceParamName + " ?? \"\")",
+                Nullco.Parsing.DerivedWrapKind.Contains => "\"%\" + (" + w.SourceParamName + " ?? \"\") + \"%\"",
+                _ => w.SourceParamName,
+            };
+            writer.Write("var ").Write(w.LocalVarName).Write(" = ").Write(expr).WriteLine(";");
+        }
+    }
+
     // ---------- Scalar (ExecuteScalar) ----------
     private static void EmitScalar(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string awaitSuffix, NullcoBuildOptions options)
     {
@@ -104,6 +124,7 @@ internal static class MethodEmitter
         EmitSignature(writer, method);
         using (writer.BeginBlock())
         {
+            EmitDerivedWrapPreamble(writer, method);
             EmitCommandSetup(writer, method, dialect, connection, isAsync, options);
             EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
 
@@ -159,6 +180,7 @@ internal static class MethodEmitter
         EmitSignature(writer, method);
         using (writer.BeginBlock())
         {
+            EmitDerivedWrapPreamble(writer, method);
             EmitCommandSetup(writer, method, dialect, connection, isAsync, options);
             EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
 
@@ -206,6 +228,7 @@ internal static class MethodEmitter
 
         using (writer.BeginBlock())
         {
+            EmitDerivedWrapPreamble(writer, method);
             EmitCommandSetup(writer, method, dialect, connection, isAsync, options);
             EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
 
@@ -243,6 +266,7 @@ internal static class MethodEmitter
 
         using (writer.BeginBlock())
         {
+            EmitDerivedWrapPreamble(writer, method);
             EmitCommandSetup(writer, method, dialect, connection, isAsync, options);
             EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
 
@@ -280,6 +304,7 @@ internal static class MethodEmitter
         EmitSignature(writer, method);
         using (writer.BeginBlock())
         {
+            EmitDerivedWrapPreamble(writer, method);
             EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
 
             // __items / __total は外側スコープに置き、 return で参照する
@@ -456,6 +481,7 @@ internal static class MethodEmitter
 
         using (writer.BeginBlock())
         {
+            EmitDerivedWrapPreamble(writer, method);
             EmitCommandSetup(writer, method, dialect, connection, isAsync: true, options);
             EmitOpenConnection(writer, connection, isAsync: true, ctVar, awaitSuffix);
 

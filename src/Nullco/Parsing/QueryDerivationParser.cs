@@ -176,19 +176,41 @@ internal static class QueryDerivationParser
 
         var bind = ParameterBinder.Bind(method, sql, compilation, cancellationToken, isPageReturnShape: returnShape.Kind == ReturnShapeKind.PageOfEntity);
 
+        // v3.2 PR#10: derived query が StartsWith/EndsWith/Contains 述語 (= wrap parameter) を持つ場合、
+        // SQL の placeholder は @__paramStartsWith 等を含むが、 method 引数には対応しない。
+        // 対処: (1) bind.Parameters から wrap source の元引数を取り除き、 wrap 用 ParameterModel を追加、
+        //       (2) ParameterBinder が出した NULL004 (wrap placeholder 未対応) / NULL005 (source param unused)
+        //           を抑止する。
+        var derivedWraps = derived.Value.WrapParameters;
+        var adjustedParameters = bind.Parameters;
+        var adjustedDiagnostics = bind.Diagnostics;
+        if (derivedWraps.Length > 0)
+        {
+            var sourceParamNames = new System.Collections.Generic.HashSet<string>(System.StringComparer.Ordinal);
+            var wrapLocalNames = new System.Collections.Generic.HashSet<string>(System.StringComparer.Ordinal);
+            for (var i = 0; i < derivedWraps.Length; i++)
+            {
+                sourceParamNames.Add(derivedWraps[i].SourceParamName);
+                wrapLocalNames.Add(derivedWraps[i].LocalVarName);
+            }
+            adjustedParameters = AdjustParametersForWraps(bind.Parameters, derivedWraps, sourceParamNames);
+            adjustedDiagnostics = FilterWrapDiagnostics(bind.Diagnostics, sourceParamNames, wrapLocalNames);
+        }
+
         var queryMethod = new QueryMethodModel(
             MethodName: method.Name,
             Sql: sql,
             ReturnShape: returnShape,
             Entity: entity,
-            Parameters: bind.Parameters,
+            Parameters: adjustedParameters,
             SignatureParameters: bind.SignatureParameters,
             CancellationTokenParamName: bind.CancellationTokenParamName,
             TransactionParamName: bind.TransactionParamName,
             DialectTypeName: null,
-            Location: location);
+            Location: location,
+            DerivedWrapParameters: derivedWraps);
 
-        var combined = MergeDiagnostics(preDiagnostics, bind.Diagnostics);
+        var combined = MergeDiagnostics(preDiagnostics, adjustedDiagnostics);
         var hasMethodLevelError = HasFatalMethodLevelDiagnostic(combined);
 
         return new RawQueryMethod(
@@ -322,6 +344,61 @@ internal static class QueryDerivationParser
             }
         }
         return null;
+    }
+
+    /// <summary>
+    /// v3.2 PR#10: wrap source の元引数 (例 "name") を bind.Parameters から除外し、 wrap parameter
+    /// (例 "__nameStartsWith" / string / Scalar / non-nullable) を末尾に追加する。
+    /// 元引数は SignatureParameters には残るため、 ユーザー API には影響しない。
+    /// </summary>
+    private static EquatableArray<ParameterModel> AdjustParametersForWraps(
+        EquatableArray<ParameterModel> original,
+        EquatableArray<MethodNameQueryParser.DerivedWrapParameter> wraps,
+        System.Collections.Generic.HashSet<string> sourceParamNames)
+    {
+        var list = new List<ParameterModel>(original.Length + wraps.Length);
+        for (var i = 0; i < original.Length; i++)
+        {
+            var p = original[i];
+            if (sourceParamNames.Contains(p.Name)) continue;
+            list.Add(p);
+        }
+        for (var i = 0; i < wraps.Length; i++)
+        {
+            var w = wraps[i];
+            list.Add(new ParameterModel(
+                Name: w.LocalVarName,
+                TypeFullName: "string",
+                Kind: ParameterKind.Scalar,
+                IsNullable: false,
+                ExpandedProperties: EquatableArray<PocoPropertyBinding>.Empty));
+        }
+        return new EquatableArray<ParameterModel>(list.ToArray());
+    }
+
+    /// <summary>
+    /// v3.2 PR#10: wrap source 名による NULL005 (unused parameter) と wrap local 名による NULL004
+    /// (placeholder unmatched) は false-positive のため除外する。
+    /// </summary>
+    private static EquatableArray<DiagnosticInfo> FilterWrapDiagnostics(
+        EquatableArray<DiagnosticInfo> diagnostics,
+        System.Collections.Generic.HashSet<string> sourceParamNames,
+        System.Collections.Generic.HashSet<string> wrapLocalNames)
+    {
+        if (diagnostics.Length == 0) return diagnostics;
+        var list = new List<DiagnosticInfo>(diagnostics.Length);
+        for (var i = 0; i < diagnostics.Length; i++)
+        {
+            var d = diagnostics[i];
+            if (d.MessageArgs.Length == 1)
+            {
+                var arg = d.MessageArgs[0];
+                if (d.Descriptor.Id == "NULL005" && sourceParamNames.Contains(arg)) continue;
+                if (d.Descriptor.Id == "NULL004" && wrapLocalNames.Contains(arg)) continue;
+            }
+            list.Add(d);
+        }
+        return list.Count == 0 ? EquatableArray<DiagnosticInfo>.Empty : new EquatableArray<DiagnosticInfo>(list.ToArray());
     }
 
     private static EquatableArray<DiagnosticInfo> MergeDiagnostics(List<DiagnosticInfo> head, EquatableArray<DiagnosticInfo> tail)

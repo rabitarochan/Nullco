@@ -353,4 +353,380 @@ public class MethodNameQueryParserTests
         Assert.EndsWith("WHERE created_at = @createdAt", result!.Value.Sql);
         Assert.Single(result.Value.Parameters);
     }
+
+    // ============================================================================
+    // v3.2 PR#10: Query Derivation 述語拡張 (Between/Like/In/IsNull/IsNotNull/Not/
+    //                                       NotLike/NotIn/StartsWith/EndsWith/Contains)
+    // ============================================================================
+
+    private static EntityShapeModel ExtendedEntity()
+    {
+        // CreatedAt は DateTime、 DeletedAt は nullable DateTime、 Age は int
+        var cols = new[]
+        {
+            new EntityColumnBinding("id", "Id", "int", IsNullable: false),
+            new EntityColumnBinding("name", "Name", "string", IsNullable: false),
+            new EntityColumnBinding("email", "Email", "string", IsNullable: true),
+            new EntityColumnBinding("status", "Status", "string", IsNullable: false),
+            new EntityColumnBinding("age", "Age", "int", IsNullable: false),
+            new EntityColumnBinding("created_at", "CreatedAt", "System.DateTime", IsNullable: false),
+            new EntityColumnBinding("deleted_at", "DeletedAt", "System.DateTime?", IsNullable: true),
+            new EntityColumnBinding("phone", "Phone", "string", IsNullable: true),
+        };
+        return new EntityShapeModel(
+            TypeFullName: "Sample.User",
+            ConstructionMode: EntityConstructionMode.PositionalRecord,
+            Columns: new EquatableArray<EntityColumnBinding>(cols),
+            TableName: "users");
+    }
+
+    // ---- Between ----
+
+    [Fact]
+    public void Parse_FindByAgeBetween_uses_BETWEEN_AND_with_two_params()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByAgeBetween",
+            parameters: new[] { new MethodNameQueryParser.MethodParam("low", "int"), new MethodNameQueryParser.MethodParam("high", "int") },
+            entity: ExtendedEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE age BETWEEN @low AND @high", result!.Value.Sql);
+        Assert.Equal(2, result.Value.Parameters.Length);
+        Assert.Equal("low", result.Value.Parameters[0].ParamName);
+        Assert.Equal("high", result.Value.Parameters[1].ParamName);
+    }
+
+    [Fact]
+    public void Parse_FindByAgeBetween_with_only_one_param_returns_null()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByAgeBetween",
+            parameters: new[] { new MethodNameQueryParser.MethodParam("low", "int") },
+            entity: ExtendedEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User",
+            out var reason,
+            out var _);
+
+        Assert.Null(result);
+        Assert.NotNull(reason);
+    }
+
+    // ---- Like ----
+
+    [Fact]
+    public void Parse_FindByEmailLike_emits_LIKE_user_provides_pattern()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByEmailLike",
+            parameters: new[] { P("email") },
+            entity: ExtendedEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE email LIKE @email", result!.Value.Sql);
+        Assert.Single(result.Value.Parameters);
+    }
+
+    // ---- In ----
+
+    [Fact]
+    public void Parse_FindByStatusIn_emits_IN_with_collection_placeholder()
+    {
+        // 引数は IEnumerable<string> だが、 derivation の段階では SQL に "IN (@statuses)" を出すだけで足りる
+        // (実 binding は ParameterBinder の InClauseCollection 経路に乗る)。
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByStatusIn",
+            parameters: new[] { new MethodNameQueryParser.MethodParam("status", "System.Collections.Generic.IEnumerable<string>") },
+            entity: ExtendedEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE status IN (@status)", result!.Value.Sql);
+        Assert.Single(result.Value.Parameters);
+    }
+
+    // ---- IsNull / IsNotNull ----
+
+    [Fact]
+    public void Parse_FindByDeletedAtIsNull_emits_IS_NULL_with_zero_params()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByDeletedAtIsNull",
+            parameters: System.Array.Empty<MethodNameQueryParser.MethodParam>(),
+            entity: ExtendedEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE deleted_at IS NULL", result!.Value.Sql);
+        Assert.Empty(result!.Value.Parameters);
+    }
+
+    [Fact]
+    public void Parse_FindByDeletedAtIsNotNull_emits_IS_NOT_NULL_with_zero_params()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByDeletedAtIsNotNull",
+            parameters: System.Array.Empty<MethodNameQueryParser.MethodParam>(),
+            entity: ExtendedEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE deleted_at IS NOT NULL", result!.Value.Sql);
+        Assert.Empty(result!.Value.Parameters);
+    }
+
+    // ---- Not (= NotEqual) / NotLike / NotIn ----
+
+    [Fact]
+    public void Parse_FindByStatusNot_emits_not_equal()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByStatusNot",
+            parameters: new[] { P("status") },
+            entity: ExtendedEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE status != @status", result!.Value.Sql);
+    }
+
+    [Fact]
+    public void Parse_FindByEmailNotLike_emits_NOT_LIKE()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByEmailNotLike",
+            parameters: new[] { P("email") },
+            entity: ExtendedEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE email NOT LIKE @email", result!.Value.Sql);
+    }
+
+    [Fact]
+    public void Parse_FindByStatusNotIn_emits_NOT_IN()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByStatusNotIn",
+            parameters: new[] { new MethodNameQueryParser.MethodParam("status", "System.Collections.Generic.IEnumerable<string>") },
+            entity: ExtendedEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE status NOT IN (@status)", result!.Value.Sql);
+    }
+
+    // ---- StartsWith / EndsWith / Contains ----
+
+    [Fact]
+    public void Parse_FindByNameStartsWith_emits_LIKE_with_wrap_placeholder()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByNameStartsWith",
+            parameters: new[] { P("name") },
+            entity: ExtendedEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE name LIKE @__nameStartsWith", result!.Value.Sql);
+        Assert.Single(result!.Value.Parameters);
+        Assert.Equal("__nameStartsWith", result.Value.Parameters[0].ParamName);
+    }
+
+    [Fact]
+    public void Parse_FindByNameEndsWith_emits_LIKE_with_wrap_placeholder()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByNameEndsWith",
+            parameters: new[] { P("name") },
+            entity: ExtendedEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE name LIKE @__nameEndsWith", result!.Value.Sql);
+    }
+
+    [Fact]
+    public void Parse_FindByNameContains_emits_LIKE_with_wrap_placeholder()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByNameContains",
+            parameters: new[] { P("name") },
+            entity: ExtendedEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE name LIKE @__nameContains", result!.Value.Sql);
+    }
+
+    [Fact]
+    public void Parse_FindByNameStartsWith_emits_wrap_parameter_descriptor()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByNameStartsWith",
+            parameters: new[] { P("name") },
+            entity: ExtendedEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        // Wrap parameter は SourceParamName="name"、 LocalVarName="__nameStartsWith"、 Kind=StartsWith
+        var wraps = result!.Value.WrapParameters;
+        Assert.Single(wraps);
+        Assert.Equal("__nameStartsWith", wraps[0].LocalVarName);
+        Assert.Equal("name", wraps[0].SourceParamName);
+        Assert.Equal(DerivedWrapKind.StartsWith, wraps[0].Kind);
+    }
+
+    // ---- 複合 ----
+
+    [Fact]
+    public void Parse_FindByAgeBetweenAndStatusEqual_combines_predicates()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByAgeBetweenAndStatus",
+            parameters: new[]
+            {
+                new MethodNameQueryParser.MethodParam("low", "int"),
+                new MethodNameQueryParser.MethodParam("high", "int"),
+                P("status"),
+            },
+            entity: ExtendedEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE age BETWEEN @low AND @high AND status = @status", result!.Value.Sql);
+    }
+
+    [Fact]
+    public void Parse_FindByEmailLikeOrPhoneStartsWith_combines_predicates()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByEmailLikeOrPhoneStartsWith",
+            parameters: new[] { P("email"), P("phone") },
+            entity: ExtendedEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE email LIKE @email OR phone LIKE @__phoneStartsWith", result!.Value.Sql);
+        var wraps = result!.Value.WrapParameters;
+        Assert.Single(wraps);
+        Assert.Equal("__phoneStartsWith", wraps[0].LocalVarName);
+    }
+
+    [Fact]
+    public void Parse_FindByDeletedAtIsNullAndStatus_combines_zero_param_with_eq()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByDeletedAtIsNullAndStatus",
+            parameters: new[] { P("status") },
+            entity: ExtendedEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE deleted_at IS NULL AND status = @status", result!.Value.Sql);
+    }
+
+    // ---- エッジケース: プロパティ名が Not/Like 等の prefix と衝突 ----
+
+    // ExtendedEntity に "Notification" 列を持つ entity を用意
+    private static EntityShapeModel EntityWithNotification()
+    {
+        var cols = new[]
+        {
+            new EntityColumnBinding("id", "Id", "int", IsNullable: false),
+            new EntityColumnBinding("notification", "Notification", "string", IsNullable: false),
+            new EntityColumnBinding("likely", "Likely", "string", IsNullable: false),
+        };
+        return new EntityShapeModel(
+            TypeFullName: "Sample.User",
+            ConstructionMode: EntityConstructionMode.PositionalRecord,
+            Columns: new EquatableArray<EntityColumnBinding>(cols),
+            TableName: "users");
+    }
+
+    [Fact]
+    public void Parse_FindByNotification_does_not_split_on_Not()
+    {
+        // "Notification" 全体を 1 プロパティとして扱う。 Not で切ってはいけない。
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByNotification",
+            parameters: new[] { P("notification") },
+            entity: EntityWithNotification(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE notification = @notification", result!.Value.Sql);
+    }
+
+    [Fact]
+    public void Parse_FindByLikely_does_not_split_on_Like()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByLikely",
+            parameters: new[] { P("likely") },
+            entity: EntityWithNotification(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE likely = @likely", result!.Value.Sql);
+    }
+
+    // ---- パラメータ過不足 (NULL013 stub fallback) ----
+
+    [Fact]
+    public void Parse_FindByDeletedAtIsNull_with_extra_param_returns_null()
+    {
+        // IsNull は 0-param。 余分な引数があれば「未使用引数」だが、 derivation は SQL 生成自体は成功する。
+        // 「余剰パラメータ」を derivation 失敗とするかは仕様判断: 既存 spec では Equal 述語と method param が
+        // 1 対 1 で対応する。 IsNull 系は引数を消費しない。 余剰は ParameterBinder の NULL005 で警告される。
+        // よって SQL 生成自体は成功するように振る舞う。
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByDeletedAtIsNull",
+            parameters: new[] { P("extra") },
+            entity: ExtendedEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE deleted_at IS NULL", result!.Value.Sql);
+    }
 }

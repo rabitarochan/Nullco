@@ -7,21 +7,61 @@ using System.Text;
 
 namespace Nullco.Parsing;
 
+/// <summary>
+/// v3.2 PR#10 で導入した述語 wrap 種別。
+/// StartsWith/EndsWith/Contains の wrap は dialect 依存の SQL 連結 (||/+) を避けるため、
+/// 生成 C# コード側で "value + %" 等のラップを行ってから DbParameter に bind する。
+/// </summary>
+internal enum DerivedWrapKind
+{
+    None,
+    StartsWith,
+    EndsWith,
+    Contains,
+}
+
+/// <summary>
+/// v3.2 PR#10 で導入した述語 operator。 default の Equal は v1 互換 (既存挙動)。
+/// </summary>
+internal enum DerivedPredicateOperator
+{
+    Equal,        // column = @value (v1 既定)
+    NotEqual,     // column != @value  (= "Not")
+    Between,      // column BETWEEN @low AND @high (引数 2)
+    Like,         // column LIKE @value (ユーザーがパターン提供)
+    NotLike,      // column NOT LIKE @value
+    In,           // column IN (@value) — IN 句展開機構を再利用
+    NotIn,        // column NOT IN (@value)
+    IsNull,       // column IS NULL (引数 0)
+    IsNotNull,    // column IS NOT NULL (引数 0)
+    StartsWith,   // column LIKE @__paramStartsWith (wrap: param + "%")
+    EndsWith,     // column LIKE @__paramEndsWith   (wrap: "%" + param)
+    Contains,     // column LIKE @__paramContains   (wrap: "%" + param + "%")
+}
+
 internal static class MethodNameQueryParser
 {
     internal readonly record struct MethodParam(string Name, string TypeFullName);
 
     internal readonly record struct DerivedParameter(string ParamName, string ColumnName);
 
+    /// <summary>
+    /// v3.2 PR#10: StartsWith/EndsWith/Contains の wrap 用ローカル変数を生成コードに emit するための記述子。
+    /// MethodEmitter が method body 冒頭で <c>var {LocalVarName} = ({SourceParamName} ?? "") + "%";</c>
+    /// 相当を出し、 DbParameter.Value にはこの local 変数を bind する。
+    /// </summary>
+    internal readonly record struct DerivedWrapParameter(string LocalVarName, string SourceParamName, DerivedWrapKind Kind);
+
     internal readonly record struct DerivedQueryResult(
         string Sql,
-        EquatableArray<DerivedParameter> Parameters);
+        EquatableArray<DerivedParameter> Parameters,
+        EquatableArray<DerivedWrapParameter> WrapParameters);
 
     private enum Conn { And, Or }
 
     private enum Verb { Find, Count, Delete }
 
-    private readonly record struct Predicate(string PropName, Conn Connector);
+    private readonly record struct Predicate(string PropName, Conn Connector, DerivedPredicateOperator Operator);
 
     public static DerivedQueryResult? TryParse(
         string methodName,
@@ -54,7 +94,7 @@ internal static class MethodNameQueryParser
             return null;
         }
 
-        // 文法: Verb "By" Prop ( ("And"|"Or") Prop )* ("OrderBy" Prop ("Asc"|"Desc")?)?
+        // 文法: Verb "By" Prop (Op)? ( ("And"|"Or") Prop (Op)? )* ("OrderBy" Prop ("Asc"|"Desc")?)?
         if (!TryConsumeVerb(methodName, out var verb, out var rest, out var limit))
         {
             return null;
@@ -89,7 +129,7 @@ internal static class MethodNameQueryParser
             }
         }
 
-        var predicates = SplitPredicates(rest);
+        var predicates = SplitPredicates(rest, entity);
         if (predicates is null || predicates.Count == 0)
         {
             failureReason = "no predicates parsed";
@@ -98,6 +138,9 @@ internal static class MethodNameQueryParser
 
         var whereSb = new StringBuilder();
         var derived = new List<DerivedParameter>(predicates.Count);
+        var wraps = new List<DerivedWrapParameter>();
+        var paramCursor = 0; // method.Parameters の消費位置 (Between は 2 個消費する等)
+
         for (var i = 0; i < predicates.Count; i++)
         {
             var pred = predicates[i];
@@ -107,22 +150,117 @@ internal static class MethodNameQueryParser
                 failureReason = "property '" + pred.PropName + "' not found on entity '" + entityClassName + "'";
                 return null;
             }
-            var paramName = ToCamel(pred.PropName);
-            var matched = MatchParam(parameters, paramName);
-            if (matched is null)
-            {
-                failureReason = "no method parameter matches predicate '" + pred.PropName + "' (expected parameter named '" + paramName + "')";
-                return null;
-            }
+
             if (i > 0)
             {
                 whereSb.Append(pred.Connector == Conn.And ? " AND " : " OR ");
             }
-            whereSb.Append(column.Value.ColumnName);
-            whereSb.Append(" = ");
-            whereSb.Append(dialect.ParameterPrefix);
-            whereSb.Append(matched.Value.Name);
-            derived.Add(new DerivedParameter(matched.Value.Name, column.Value.ColumnName));
+
+            switch (pred.Operator)
+            {
+                case DerivedPredicateOperator.IsNull:
+                    whereSb.Append(column.Value.ColumnName).Append(" IS NULL");
+                    break;
+                case DerivedPredicateOperator.IsNotNull:
+                    whereSb.Append(column.Value.ColumnName).Append(" IS NOT NULL");
+                    break;
+                case DerivedPredicateOperator.Between:
+                    {
+                        // Between は 2 引数を順序で取る。 名前一致は試みず、 cursor から先頭 2 個を low/high として消費する。
+                        var pLow = TakeOrdered(parameters, ref paramCursor);
+                        var pHigh = TakeOrdered(parameters, ref paramCursor);
+                        if (pLow is null || pHigh is null)
+                        {
+                            failureReason = "Between predicate '" + pred.PropName + "' requires 2 method parameters";
+                            return null;
+                        }
+                        whereSb.Append(column.Value.ColumnName).Append(" BETWEEN ")
+                               .Append(dialect.ParameterPrefix).Append(pLow.Value.Name)
+                               .Append(" AND ").Append(dialect.ParameterPrefix).Append(pHigh.Value.Name);
+                        derived.Add(new DerivedParameter(pLow.Value.Name, column.Value.ColumnName));
+                        derived.Add(new DerivedParameter(pHigh.Value.Name, column.Value.ColumnName));
+                        break;
+                    }
+                case DerivedPredicateOperator.Like:
+                    {
+                        var p = MatchParamByName(parameters, ToCamel(pred.PropName));
+                        if (p is null) { failureReason = MissingParamReason(pred); return null; }
+                        whereSb.Append(column.Value.ColumnName).Append(" LIKE ").Append(dialect.ParameterPrefix).Append(p.Value.Name);
+                        derived.Add(new DerivedParameter(p.Value.Name, column.Value.ColumnName));
+                        break;
+                    }
+                case DerivedPredicateOperator.NotLike:
+                    {
+                        var p = MatchParamByName(parameters, ToCamel(pred.PropName));
+                        if (p is null) { failureReason = MissingParamReason(pred); return null; }
+                        whereSb.Append(column.Value.ColumnName).Append(" NOT LIKE ").Append(dialect.ParameterPrefix).Append(p.Value.Name);
+                        derived.Add(new DerivedParameter(p.Value.Name, column.Value.ColumnName));
+                        break;
+                    }
+                case DerivedPredicateOperator.In:
+                    {
+                        var p = MatchParamByName(parameters, ToCamel(pred.PropName));
+                        if (p is null) { failureReason = MissingParamReason(pred); return null; }
+                        whereSb.Append(column.Value.ColumnName).Append(" IN (").Append(dialect.ParameterPrefix).Append(p.Value.Name).Append(')');
+                        derived.Add(new DerivedParameter(p.Value.Name, column.Value.ColumnName));
+                        break;
+                    }
+                case DerivedPredicateOperator.NotIn:
+                    {
+                        var p = MatchParamByName(parameters, ToCamel(pred.PropName));
+                        if (p is null) { failureReason = MissingParamReason(pred); return null; }
+                        whereSb.Append(column.Value.ColumnName).Append(" NOT IN (").Append(dialect.ParameterPrefix).Append(p.Value.Name).Append(')');
+                        derived.Add(new DerivedParameter(p.Value.Name, column.Value.ColumnName));
+                        break;
+                    }
+                case DerivedPredicateOperator.NotEqual:
+                    {
+                        var p = MatchParamByName(parameters, ToCamel(pred.PropName));
+                        if (p is null) { failureReason = MissingParamReason(pred); return null; }
+                        whereSb.Append(column.Value.ColumnName).Append(" != ").Append(dialect.ParameterPrefix).Append(p.Value.Name);
+                        derived.Add(new DerivedParameter(p.Value.Name, column.Value.ColumnName));
+                        break;
+                    }
+                case DerivedPredicateOperator.StartsWith:
+                case DerivedPredicateOperator.EndsWith:
+                case DerivedPredicateOperator.Contains:
+                    {
+                        var p = MatchParamByName(parameters, ToCamel(pred.PropName));
+                        if (p is null) { failureReason = MissingParamReason(pred); return null; }
+                        var wrapKind = pred.Operator switch
+                        {
+                            DerivedPredicateOperator.StartsWith => DerivedWrapKind.StartsWith,
+                            DerivedPredicateOperator.EndsWith => DerivedWrapKind.EndsWith,
+                            _ => DerivedWrapKind.Contains,
+                        };
+                        var suffix = wrapKind switch
+                        {
+                            DerivedWrapKind.StartsWith => "StartsWith",
+                            DerivedWrapKind.EndsWith => "EndsWith",
+                            _ => "Contains",
+                        };
+                        var localName = "__" + p.Value.Name + suffix;
+                        whereSb.Append(column.Value.ColumnName).Append(" LIKE ").Append(dialect.ParameterPrefix).Append(localName);
+                        derived.Add(new DerivedParameter(localName, column.Value.ColumnName));
+                        wraps.Add(new DerivedWrapParameter(localName, p.Value.Name, wrapKind));
+                        break;
+                    }
+                case DerivedPredicateOperator.Equal:
+                default:
+                    {
+                        var paramName = ToCamel(pred.PropName);
+                        var matched = MatchParamByName(parameters, paramName);
+                        if (matched is null)
+                        {
+                            failureReason = "no method parameter matches predicate '" + pred.PropName + "' (expected parameter named '" + paramName + "')";
+                            return null;
+                        }
+                        whereSb.Append(column.Value.ColumnName).Append(" = ")
+                               .Append(dialect.ParameterPrefix).Append(matched.Value.Name);
+                        derived.Add(new DerivedParameter(matched.Value.Name, column.Value.ColumnName));
+                        break;
+                    }
+            }
         }
 
         var tableName = ResolveTableName(entity, entityClassName, namingKind);
@@ -140,8 +278,43 @@ internal static class MethodNameQueryParser
         {
             baseSql = baseSql + " LIMIT " + n.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
-        return new DerivedQueryResult(baseSql, new EquatableArray<DerivedParameter>(derived.ToArray()));
+        return new DerivedQueryResult(
+            baseSql,
+            new EquatableArray<DerivedParameter>(derived.ToArray()),
+            wraps.Count == 0 ? EquatableArray<DerivedWrapParameter>.Empty : new EquatableArray<DerivedWrapParameter>(wraps.ToArray()));
     }
+
+    /// <summary>
+    /// Equal / Like / Not / In 等の単項述語向け: 名前ベースで method 引数を解決する (v1 既存挙動)。
+    /// </summary>
+    private static MethodParam? MatchParamByName(IReadOnlyList<MethodParam> parameters, string preferredName)
+    {
+        for (var i = 0; i < parameters.Count; i++)
+        {
+            if (string.Equals(parameters[i].Name, preferredName, StringComparison.OrdinalIgnoreCase))
+            {
+                return parameters[i];
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Between 等の多項述語向け: 位置で先頭から順に引数を消費する (low/high の順序が重要)。
+    /// </summary>
+    private static MethodParam? TakeOrdered(IReadOnlyList<MethodParam> parameters, ref int paramCursor)
+    {
+        if (paramCursor < parameters.Count)
+        {
+            var p = parameters[paramCursor];
+            paramCursor++;
+            return p;
+        }
+        return null;
+    }
+
+    private static string MissingParamReason(Predicate pred)
+        => "no method parameter matches predicate '" + pred.PropName + "'";
 
     private static string? BuildOrderByClause(string suffix, EntityShapeModel entity)
     {
@@ -231,41 +404,134 @@ internal static class MethodNameQueryParser
     }
 
     /// <summary>
-    /// "Status", "StatusAndCategory", "StatusOrCategoryAndOwner" などを And/Or で切って Predicate 列にする。
-    /// N-8 (v3.2) で <see cref="PredicateKeywordTrie"/> 経由の longest-match に基盤を移行し、 PR#10 以降で
-    /// Between/Like/In/IsNull/Not/Exists を追加するときの境界事故 (`IsNullName` 等) を避けられるようにした。
-    /// 本 PR では Trie 上のキーワードは And/Or のみで、 振る舞いは従来と完全互換。
+    /// "Status", "StatusAndCategory", "AgeBetweenAndStatus", "EmailLikeOrPhoneStartsWith" 等を
+    /// And/Or 連結子と述語キーワード (Between / Like / In / IsNull / IsNotNull / Not / NotLike / NotIn /
+    /// StartsWith / EndsWith / Contains) で切り出し Predicate 列にする。
+    /// プロパティ名と述語キーワードの分離は <see cref="PredicateKeywordTrie.WithExtendedPredicates"/> を用いる。
+    /// プロパティ名解決は entity の columns 名集合と照合し、 longest-match 述語キーワードが
+    /// プロパティ名の一部 (例: "Notification" の "Not") を誤って切り出さないようにする。
     /// </summary>
-    private static List<Predicate>? SplitPredicates(string rest)
+    private static List<Predicate>? SplitPredicates(string rest, EntityShapeModel entity)
     {
+        var trie = PredicateKeywordTrie.WithExtendedPredicates;
         var list = new List<Predicate>();
-        var current = new StringBuilder();
         var connector = Conn.And; // 先頭の連結子は使われない
         var i = 0;
+
         while (i < rest.Length)
         {
-            // 区切り候補: Trie で And/Or に最長一致し、 current が空でなく、 マッチ末尾の次文字が大文字 (= 次プロパティの先頭) であること
-            if (current.Length > 0
-                && PredicateKeywordTrie.AndOr.TryMatchLongest(rest, i, out var keyword, out var advance)
-                && i + advance < rest.Length
-                && char.IsUpper(rest[i + advance]))
+            // 1. プロパティ名を取り出す: entity columns に longest match するものを探す。
+            //    マッチが取れなければ、 connector / operator キーワード境界まで貪欲に取り、
+            //    後で FindColumn で再判定する (= 既存挙動と互換)。
+            var propEnd = FindPropertyBoundary(rest, i, entity, trie);
+            if (propEnd <= i)
             {
-                var conn = keyword == "Or" ? Conn.Or : Conn.And;
-                list.Add(new Predicate(current.ToString(), connector));
-                current.Clear();
-                connector = conn;
-                i += advance;
-                continue;
+                return null;
             }
-            current.Append(rest[i]);
-            i++;
+            var propName = rest.Substring(i, propEnd - i);
+            i = propEnd;
+
+            // 2. 述語キーワード (operator) を試行解釈
+            var op = DerivedPredicateOperator.Equal;
+            if (i < rest.Length && trie.TryMatchLongest(rest, i, out var opKw, out var opAdv) && opKw is not null)
+            {
+                var maybeOp = MapPredicateKeyword(opKw);
+                if (maybeOp is not null)
+                {
+                    // 区切り条件: 取った operator の直後が「文字列末尾」または「大文字始まり」(= 次プロパティ or 連結子)
+                    if (i + opAdv == rest.Length || char.IsUpper(rest[i + opAdv]))
+                    {
+                        op = maybeOp.Value;
+                        i += opAdv;
+                    }
+                }
+            }
+
+            list.Add(new Predicate(propName, connector, op));
+
+            // 3. 連結子 (And/Or) を試行
+            if (i >= rest.Length) break;
+            if (trie.TryMatchLongest(rest, i, out var connKw, out var connAdv)
+                && (connKw == "And" || connKw == "Or")
+                && i + connAdv < rest.Length
+                && char.IsUpper(rest[i + connAdv]))
+            {
+                connector = connKw == "Or" ? Conn.Or : Conn.And;
+                i += connAdv;
+            }
+            else
+            {
+                // 連結子が無いのに rest が残っているのは構文エラー
+                return null;
+            }
         }
-        if (current.Length > 0)
-        {
-            list.Add(new Predicate(current.ToString(), connector));
-        }
+
         return list;
     }
+
+    /// <summary>
+    /// position i から、 entity のプロパティ名として longest-match できる終端を返す。
+    /// マッチが無ければ、 連結子/operator のキーワードが現れる直前 (もしくは末尾) までを greedy に取る。
+    /// </summary>
+    private static int FindPropertyBoundary(string rest, int from, EntityShapeModel entity, PredicateKeywordTrie trie)
+    {
+        // entity プロパティの longest-match を取る
+        var bestEnd = -1;
+        for (var j = 0; j < entity.Columns.Length; j++)
+        {
+            var member = entity.Columns[j].MemberName;
+            if (member.Length == 0) continue;
+            if (from + member.Length > rest.Length) continue;
+            if (string.CompareOrdinal(rest, from, member, 0, member.Length) != 0) continue;
+            // 末端は次が文字列末尾 or 大文字 (= キーワード or 次プロパティ) であること
+            if (from + member.Length == rest.Length || char.IsUpper(rest[from + member.Length]))
+            {
+                if (member.Length > (bestEnd - from)) bestEnd = from + member.Length;
+            }
+        }
+        if (bestEnd > 0) return bestEnd;
+
+        // fallback: 大文字開始の塊を 1 つ取り、 keyword 境界に当たるまで進める
+        if (from >= rest.Length) return from;
+        var k = from;
+        if (!char.IsUpper(rest[k])) return from; // identifier 違反
+        k++;
+        while (k < rest.Length)
+        {
+            // ここで keyword 候補に当たるなら止める
+            if (char.IsUpper(rest[k])
+                && trie.TryMatchLongest(rest, k, out var kw, out var adv)
+                && kw is not null
+                && (k + adv == rest.Length || char.IsUpper(rest[k + adv])))
+            {
+                // operator / connector の境界候補。 ただし MapPredicateKeyword + And/Or 両方を考慮
+                if (IsRecognizedKeyword(kw)) break;
+            }
+            k++;
+        }
+        return k;
+    }
+
+    private static bool IsRecognizedKeyword(string kw)
+        => kw is "And" or "Or" or "Between" or "Like" or "In" or "IsNull" or "IsNotNull"
+                or "Not" or "NotLike" or "NotIn" or "StartsWith" or "EndsWith" or "Contains";
+
+    private static DerivedPredicateOperator? MapPredicateKeyword(string kw)
+        => kw switch
+        {
+            "Between" => DerivedPredicateOperator.Between,
+            "Like" => DerivedPredicateOperator.Like,
+            "In" => DerivedPredicateOperator.In,
+            "IsNull" => DerivedPredicateOperator.IsNull,
+            "IsNotNull" => DerivedPredicateOperator.IsNotNull,
+            "Not" => DerivedPredicateOperator.NotEqual,
+            "NotLike" => DerivedPredicateOperator.NotLike,
+            "NotIn" => DerivedPredicateOperator.NotIn,
+            "StartsWith" => DerivedPredicateOperator.StartsWith,
+            "EndsWith" => DerivedPredicateOperator.EndsWith,
+            "Contains" => DerivedPredicateOperator.Contains,
+            _ => null,
+        };
 
     private static EntityColumnBinding? FindColumn(EntityShapeModel entity, string propName)
     {
@@ -274,18 +540,6 @@ internal static class MethodNameQueryParser
             if (string.Equals(entity.Columns[i].MemberName, propName, StringComparison.OrdinalIgnoreCase))
             {
                 return entity.Columns[i];
-            }
-        }
-        return null;
-    }
-
-    private static MethodParam? MatchParam(IReadOnlyList<MethodParam> parameters, string paramName)
-    {
-        for (var i = 0; i < parameters.Count; i++)
-        {
-            if (string.Equals(parameters[i].Name, paramName, StringComparison.OrdinalIgnoreCase))
-            {
-                return parameters[i];
             }
         }
         return null;
