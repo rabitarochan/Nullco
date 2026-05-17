@@ -1,0 +1,94 @@
+namespace Nullco.Tests.Dialects;
+
+public class OracleDialectIntegrationTests : GeneratorTestBase
+{
+    private const string PageRepositorySource = """
+        using System.Data.Common;
+        using System.Collections.Generic;
+        using Nullco;
+        using Nullco.Abstractions;
+
+        namespace Sample;
+
+        public class User
+        {
+            public int Id { get; init; }
+            public string UserName { get; init; } = "";
+        }
+
+        public partial class UserRepository
+        {
+            private DbConnection _connection = null!;
+
+            [NullcoQuery("SELECT id, user_name FROM users ORDER BY id ASC")]
+            public partial Page<User> Search(int pageSize, int pageIndex);
+        }
+        """;
+
+    [Fact]
+    public void OracleDialect_emits_OFFSET_FETCH_clause_in_Page_query()
+    {
+        // v3.1 PR#8: build_property.NullcoDialect = Oracle のとき、
+        // Page<T> SELECT 側の CommandText は Oracle 12c+ の
+        // OFFSET ... ROWS FETCH NEXT ... ROWS ONLY 形式で連結される (SqlServer と同構造)。
+        var props = new Dictionary<string, string>
+        {
+            ["build_property.NullcoDialect"] = "Oracle",
+        };
+
+        var (driver, _) = RunGeneratorWithDiagnostics(PageRepositorySource, props);
+
+        var generated = driver.GeneratedTrees
+            .First(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"))
+            .ToString();
+
+        Assert.Contains(
+            "\"OFFSET \" + __offset + \" ROWS FETCH NEXT \" + __limit + \" ROWS ONLY\"",
+            generated);
+        // Sqlite/PostgreSql の LIMIT/OFFSET 連結が紛れ込んでいないことを担保。
+        Assert.DoesNotContain("\"LIMIT \" + __limit + \" OFFSET \" + __offset", generated);
+    }
+
+    // derived query の derivation phase は SyntaxProvider 段階で実行されるため MSBuild プロパティ
+    // (build_property.NullcoDialect) は届かない。 [NullcoDialect("…")] 属性経由で dialect を指定する。
+    private const string DerivedQueryRepositorySource = """
+        using System.Data.Common;
+        using Nullco;
+
+        namespace Sample;
+
+        public class User
+        {
+            public int Id { get; init; }
+            public string UserName { get; init; } = "";
+        }
+
+        [NullcoDialect("Oracle")]
+        public partial class UserRepository
+        {
+            private DbConnection _connection = null!;
+
+            public partial User? FindByUserName(string userName);
+        }
+        """;
+
+    [Fact]
+    public void OracleDialect_emits_colon_parameter_prefix_in_derived_query()
+    {
+        // v3.1 PR#8: method-name derived query で生成される CommandText の WHERE 句に
+        // Oracle の ":name" placeholder が現れる (Default/SqlServer の "@name" ではない、 PostgreSql と同形式)。
+        // 注意: column / table 名の QuoteIdentifier 適用 ("user_name" の double-quote 等) は
+        // derived query path 全体への波及があるため本 PR スコープ外。 OracleDialect の
+        // QuoteIdentifier 自体は unit test (OracleDialectTests) でカバー済。
+        var (driver, _) = RunGeneratorWithDiagnostics(DerivedQueryRepositorySource);
+
+        var generated = driver.GeneratedTrees
+            .First(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"))
+            .ToString();
+
+        // WHERE 句に :userName placeholder (Oracle) が現れる。
+        Assert.Contains(":userName", generated);
+        // SqlServer / Default の "@userName" placeholder は出ない。
+        Assert.DoesNotContain("@userName", generated);
+    }
+}

@@ -20,6 +20,8 @@ internal static class DialectRegistry
             _ when string.Equals(name, "Postgres", StringComparison.OrdinalIgnoreCase) => PostgreSqlDialect.Instance,
             _ when string.Equals(name, "MySql", StringComparison.OrdinalIgnoreCase) => DefaultDialect.Instance,
             _ when string.Equals(name, "Sqlite", StringComparison.OrdinalIgnoreCase) => SqliteDialect.Instance,
+            // v3.1 PR#8: Oracle 12c+ 本格 dialect 解決。
+            _ when string.Equals(name, "Oracle", StringComparison.OrdinalIgnoreCase) => OracleDialect.Instance,
             _ => null,
         };
     }

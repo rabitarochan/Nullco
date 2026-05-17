@@ -103,6 +103,18 @@ public class DialectRegistryTests
 
     [Theory]
     [InlineData("Oracle")]
+    [InlineData("oracle")]
+    [InlineData("ORACLE")]
+    [InlineData("OrAcLe")]
+    public void Resolve_Oracle_returns_OracleDialect_Instance(string name)
+    {
+        // v3.1 PR#8 H-6: Oracle は本格 dialect 解決。 大小区別なし。
+        var dialect = DialectRegistry.Resolve(name);
+
+        Assert.Same(OracleDialect.Instance, dialect);
+    }
+
+    [Theory]
     [InlineData("Unknown")]
     [InlineData("MariaDb")]
     public void Resolve_returns_null_for_unknown_names(string name)
