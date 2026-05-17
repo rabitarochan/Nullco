@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
         <TargetFramework>netstandard2.0</TargetFramework>
@@ -13,5 +13,16 @@
         <Description>Runtime-facing public types referenced from Nullco-generated code (e.g. Page&lt;T&gt;).</Description>
         <Configurations>Debug;Release</Configurations>
     </PropertyGroup>
+
+    <ItemGroup>
+      <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="8.0.0" />
+      <PackageReference Include="System.Memory" Version="4.5.5" />
+      <PackageReference Include="System.Threading.Tasks.Extensions" Version="4.5.4" />
+    </ItemGroup>
+
+    <!-- internal polyfill shim (Polyfills/) は Nullco.Tests からの構造検証用に公開する。 -->
+    <ItemGroup>
+      <InternalsVisibleTo Include="Nullco.Tests" />
+    </ItemGroup>
 
 </Project>
