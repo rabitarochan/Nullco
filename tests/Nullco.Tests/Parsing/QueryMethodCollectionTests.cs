@@ -417,6 +417,138 @@ public class QueryMethodCollectionTests : GeneratorTestBase
         Assert.Contains(driver.Diagnostics, d => d.Id == "NULL007");
     }
 
+    // v3.3 PR#16 H-10: [NullcoUseConnection("name")] が QueryMethodModel に伝搬されることを保証する
+    // → emit 段 (Part 4) で named connection 経路に分岐する基礎。
+    [Fact]
+    public void NullcoUseConnection_attribute_is_propagated_into_emitted_repository_using_named_member()
+    {
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{UserPoco}}
+
+            public partial class UserRepository
+            {
+                [NullcoConnection("read")]
+                private readonly DbConnection _read = null!;
+                [NullcoConnection("write")]
+                private readonly DbConnection _write = null!;
+
+                [NullcoUseConnection("read")]
+                [NullcoQuery("SELECT id, name, email FROM users WHERE id = @id")]
+                public partial User? Find(int id);
+            }
+            """;
+
+        var (driver, diagnostics) = RunGeneratorWithDiagnostics(source);
+
+        var tree = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("UserRepository.g.cs"));
+        var text = tree.GetText().ToString();
+        Assert.Contains("public partial global::Sample.User? Find(int id)", text);
+        // named connection "read" のメンバー (_read) が参照される
+        Assert.Contains("_read.CreateCommand()", text);
+        Assert.Contains("if (_read.State != global::System.Data.ConnectionState.Open)", text);
+        // 他方の named (_write) は参照されない
+        Assert.DoesNotContain("_write.CreateCommand()", text);
+
+        var errors = diagnostics.Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error && d.Id.StartsWith("CS")).ToList();
+        Assert.True(errors.Count == 0, "CS errors: " + string.Join(" | ", errors.Select(e => e.Id + ":" + e.GetMessage())));
+    }
+
+    // v3.3 PR#16 H-10: default 接続 + named 接続が共存し、 method 側 attribute なしなら default を使う。
+    [Fact]
+    public void Default_NullcoConnection_is_used_when_method_has_no_NullcoUseConnection()
+    {
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{UserPoco}}
+
+            public partial class UserRepository
+            {
+                [NullcoConnection]
+                private readonly DbConnection _primary = null!;
+                [NullcoConnection("audit")]
+                private readonly DbConnection _audit = null!;
+
+                [NullcoQuery("SELECT id, name, email FROM users WHERE id = @id")]
+                public partial User? Find(int id);
+            }
+            """;
+
+        var (driver, diagnostics) = RunGeneratorWithDiagnostics(source);
+
+        var tree = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("UserRepository.g.cs"));
+        var text = tree.GetText().ToString();
+        Assert.Contains("_primary.CreateCommand()", text);
+        Assert.DoesNotContain("_audit.CreateCommand()", text);
+
+        var errors = diagnostics.Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error && d.Id.StartsWith("CS")).ToList();
+        Assert.True(errors.Count == 0, "CS errors: " + string.Join(" | ", errors.Select(e => e.Id + ":" + e.GetMessage())));
+    }
+
+    // v3.3 PR#16 H-10: named 接続のみで default が無く、 method 側 attribute も無い → NULL003 で error。
+    [Fact]
+    public void Method_without_UseConnection_when_no_default_connection_emits_NULL003()
+    {
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{UserPoco}}
+
+            public partial class UserRepository
+            {
+                [NullcoConnection("read")]
+                private readonly DbConnection _read = null!;
+                [NullcoConnection("write")]
+                private readonly DbConnection _write = null!;
+
+                [NullcoQuery("SELECT id, name, email FROM users WHERE id = @id")]
+                public partial User? Find(int id);
+            }
+            """;
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL003");
+        // 該当 Repository は生成スキップ (or 当該 method スキップ) → Find のシグネチャが含まれないこと
+        var tree = driver.GeneratedTrees.SingleOrDefault(t => t.FilePath.EndsWith("UserRepository.g.cs"));
+        if (tree is not null)
+        {
+            var text = tree.GetText().ToString();
+            Assert.DoesNotContain("public partial global::Sample.User? Find(int id)", text);
+        }
+    }
+
+    // v3.3 PR#16 H-10: [NullcoUseConnection("unknown")] が指定されたが該当 named が存在しない → NULL003。
+    [Fact]
+    public void Method_with_UseConnection_pointing_unknown_name_emits_NULL003()
+    {
+        var source = $$"""
+            using System.Data.Common;
+            using Nullco;
+
+            {{UserPoco}}
+
+            public partial class UserRepository
+            {
+                [NullcoConnection]
+                private readonly DbConnection _primary = null!;
+
+                [NullcoUseConnection("unknown")]
+                [NullcoQuery("SELECT id, name, email FROM users WHERE id = @id")]
+                public partial User? Find(int id);
+            }
+            """;
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL003");
+    }
+
     [Fact]
     public void Generated_source_compiles_without_CS_errors()
     {

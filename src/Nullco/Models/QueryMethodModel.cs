@@ -27,4 +27,9 @@ internal readonly record struct QueryMethodModel(
     string? StoredProcedureName = null,
     // v3.2 PR#14: MultipleResultSetTuple 戻り値時の各 tuple element に対応する EntityShapeModel 配列。
     // ReturnShape.MultipleResultSetElementTypes と同じ長さ。 各要素は ReaderMappingEmitter に渡される。
-    EquatableArray<EntityShapeModel> MultipleResultSetEntities = default);
+    EquatableArray<EntityShapeModel> MultipleResultSetEntities = default,
+    // v3.3 PR#16 H-10: method 側 [NullcoUseConnection("name")] で指定された接続名。
+    // null → default 接続 (引数なし [NullcoConnection]) を使う。
+    // 値あり → Repository の NamedConnections から名前一致するメンバーを引いて emit する。
+    // 該当 name が見つからない場合は pipeline 側で NULL003 を発火し、 該当メソッドは emit スキップ。
+    string? UseConnectionName = null);

@@ -35,9 +35,29 @@ internal static class AttributeSource
                 public string FilePath { get; }
             }
 
+            // v3.3 PR#16 H-10: 引数なし版 = default 接続 (既存挙動互換)、 (string name) 版 = named connection。
+            // 同一 Repository 内で「default 接続 1 個 + named 接続 N 個」を共存させ、 method 側 [NullcoUseConnection]
+            // で named を選択する戦略 (CTO 確定 A)。 メンバー型は DbConnection 派生、 もしくは Func<DbConnection> factory。
             [global::System.AttributeUsage(global::System.AttributeTargets.Field | global::System.AttributeTargets.Property, AllowMultiple = false, Inherited = false)]
             internal sealed class NullcoConnectionAttribute : global::System.Attribute
             {
+                public NullcoConnectionAttribute() { }
+                public NullcoConnectionAttribute(string name) { Name = name; }
+                public string? Name { get; }
+            }
+
+            // v3.3 PR#16 H-10: named connection を method ごとに選択するための marker。
+            // attribute が無い method は default 接続 (引数なし [NullcoConnection] のメンバー) を使う。
+            // 指定 name に該当する接続が存在しなければ NULL003 系 error。
+            [global::System.AttributeUsage(global::System.AttributeTargets.Method, AllowMultiple = false, Inherited = false)]
+            internal sealed class NullcoUseConnectionAttribute : global::System.Attribute
+            {
+                public NullcoUseConnectionAttribute(string name)
+                {
+                    Name = name;
+                }
+
+                public string Name { get; }
             }
 
             [global::System.AttributeUsage(global::System.AttributeTargets.Class | global::System.AttributeTargets.Struct, AllowMultiple = false, Inherited = false)]

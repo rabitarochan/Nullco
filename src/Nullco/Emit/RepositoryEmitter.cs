@@ -66,6 +66,9 @@ internal static class RepositoryEmitter
                 writer.WriteLine();
             }
 
+            // v3.3 PR#16 H-10: named 接続マップを構築し、 method ごとに接続情報を解決する。
+            var namedMap = BuildNamedConnectionMap(repo);
+
             var wroteAny = false;
             for (var i = 0; i < repo.Methods.Length; i++)
             {
@@ -78,7 +81,9 @@ internal static class RepositoryEmitter
                 {
                     writer.WriteLine();
                 }
-                MethodEmitter.Emit(writer, method, dialect, repo.ConnectionMemberName, options);
+
+                var binding = ResolveConnectionBinding(method, repo, namedMap);
+                MethodEmitter.Emit(writer, method, dialect, binding, options);
                 wroteAny = true;
             }
         }
@@ -124,6 +129,32 @@ internal static class RepositoryEmitter
         }
         sb.Append('"');
         return sb.ToString();
+    }
+
+    // v3.3 PR#16 H-10: method の [NullcoUseConnection("name")] と Repository の named/default 接続から
+    // 「実 emit に使う接続メンバー名 + factory かどうか」を計算する。 pipeline 段で routing 失敗は既に除外
+    // されているので、 ここでは必ず解決可能な前提で問題ない (見つからない場合は default にフォールバック)。
+    private static MethodEmitter.ConnectionBinding ResolveConnectionBinding(
+        QueryMethodModel method,
+        RepositoryModel repo,
+        System.Collections.Generic.Dictionary<string, Models.ConnectionMember> namedMap)
+    {
+        if (!string.IsNullOrEmpty(method.UseConnectionName)
+            && namedMap.TryGetValue(method.UseConnectionName!, out var named))
+        {
+            return new MethodEmitter.ConnectionBinding(named.MemberName, named.IsFactory);
+        }
+        return new MethodEmitter.ConnectionBinding(repo.ConnectionMemberName, repo.IsConnectionFactory);
+    }
+
+    private static System.Collections.Generic.Dictionary<string, Models.ConnectionMember> BuildNamedConnectionMap(RepositoryModel repo)
+    {
+        var map = new System.Collections.Generic.Dictionary<string, Models.ConnectionMember>(repo.NamedConnections.Length, System.StringComparer.Ordinal);
+        for (var i = 0; i < repo.NamedConnections.Length; i++)
+        {
+            map[repo.NamedConnections[i].Name] = repo.NamedConnections[i];
+        }
+        return map;
     }
 
     private static bool IsEmittable(QueryMethodModel method)

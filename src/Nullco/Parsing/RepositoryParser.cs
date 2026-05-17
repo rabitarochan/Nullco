@@ -36,6 +36,10 @@ internal static class RepositoryParser
             ConnectionMemberKind: connection.MemberKind,
             DialectTypeName: string.IsNullOrEmpty(dialectName) ? null : dialectName,
             Methods: methods,
-            Diagnostics: diagnostics);
+            Diagnostics: diagnostics,
+            // v3.3 PR#16 H-10: named connection / factory フラグを ConnectionResolution からそのまま運ぶ。
+            // 後段 emit / routing 判定で参照される。
+            NamedConnections: connection.Named.Length == 0 ? EquatableArray<ConnectionMember>.Empty : connection.Named,
+            IsConnectionFactory: connection.IsFactory);
     }
 }

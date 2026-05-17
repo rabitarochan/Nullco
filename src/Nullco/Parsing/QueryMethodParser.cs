@@ -16,6 +16,8 @@ internal static class QueryMethodParser
     internal const string NullcoStoredProcedureAttributeMetadataName = "Nullco.NullcoStoredProcedureAttribute";
     internal const string NullcoOutputAttributeMetadataName = "Nullco.NullcoOutputAttribute";
     internal const string DbParameterMetadataName = "System.Data.Common.DbParameter";
+    // v3.3 PR#16 H-10
+    internal const string NullcoUseConnectionAttributeMetadataName = "Nullco.NullcoUseConnectionAttribute";
 
     // Parsing always runs with the default SnakeCase convention. The actual MSBuild-driven
     // convention is applied later by NamingConventionRewriter (Generator pipeline). Keeping the
@@ -156,6 +158,9 @@ internal static class QueryMethodParser
             ? EquatableArray<SqlToken>.Empty
             : new EquatableArray<SqlToken>(ToArray(sqlTokens));
 
+        // v3.3 PR#16 H-10: method 側 [NullcoUseConnection("name")] を読み取り、 routing 名を取り出す。
+        var useConnectionName = TryGetUseConnectionName(method);
+
         var queryMethod = new QueryMethodModel(
             MethodName: method.Name,
             Sql: sql,
@@ -167,7 +172,8 @@ internal static class QueryMethodParser
             TransactionParamName: bind.TransactionParamName,
             DialectTypeName: null,
             Location: location,
-            SqlTokens: sqlTokensCache);
+            SqlTokens: sqlTokensCache,
+            UseConnectionName: useConnectionName);
 
         var ns = containingType.ContainingNamespace is { IsGlobalNamespace: false } nsSym
             ? nsSym.ToDisplayString()
@@ -283,6 +289,9 @@ internal static class QueryMethodParser
             multiResultEntities = new EquatableArray<EntityShapeModel>(entities);
         }
 
+        // v3.3 PR#16 H-10: SP 経路でも [NullcoUseConnection("name")] による routing をサポートする。
+        var useConnectionName = TryGetUseConnectionName(method);
+
         var queryMethod = new QueryMethodModel(
             MethodName: method.Name,
             Sql: spName,
@@ -297,7 +306,8 @@ internal static class QueryMethodParser
             SqlTokens: EquatableArray<SqlToken>.Empty,
             IsStoredProcedure: true,
             StoredProcedureName: spName,
-            MultipleResultSetEntities: multiResultEntities);
+            MultipleResultSetEntities: multiResultEntities,
+            UseConnectionName: useConnectionName);
 
         var ns = containingType.ContainingNamespace is { IsGlobalNamespace: false } nsSym
             ? nsSym.ToDisplayString()
@@ -576,6 +586,25 @@ internal static class QueryMethodParser
             arr[i] = tokens[i];
         }
         return arr;
+    }
+
+    /// <summary>
+    /// v3.3 PR#16 H-10: method symbol から [NullcoUseConnection("name")] を取り出す。 該当なしの場合 null。
+    /// </summary>
+    private static string? TryGetUseConnectionName(IMethodSymbol method)
+    {
+        foreach (var attr in method.GetAttributes())
+        {
+            var fullName = attr.AttributeClass?.ToDisplayString();
+            if (fullName == NullcoUseConnectionAttributeMetadataName
+                && attr.ConstructorArguments.Length > 0
+                && attr.ConstructorArguments[0].Value is string name
+                && !string.IsNullOrEmpty(name))
+            {
+                return name;
+            }
+        }
+        return null;
     }
 
     private static string? TryGetNullcoDialectName(INamedTypeSymbol type)

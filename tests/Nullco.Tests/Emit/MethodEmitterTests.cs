@@ -918,6 +918,89 @@ public class MethodEmitterTests
         Assert.Contains("return (__r0, __r1, __r2, __r3);", output);
     }
 
+    // ---------------- v3.3 PR#16 H-10: named connection + Func<DbConnection> factory ----------------
+
+    [Fact]
+    public void Named_connection_uses_specified_member_name()
+    {
+        var writer = new IndentedWriter();
+        // ConnectionBinding(_read, IsFactory: false) → emit に _read が現れる
+        var binding = new MethodEmitter.ConnectionBinding("_read", IsFactory: false);
+
+        MethodEmitter.Emit(writer, SyncSingleEntityMethod(), DefaultDialect.Instance, binding, NullcoBuildOptions.Empty);
+
+        var output = writer.ToString();
+        Assert.Contains("using var cmd = _read.CreateCommand();", output);
+        Assert.Contains("if (_read.State != global::System.Data.ConnectionState.Open)", output);
+        Assert.Contains("_read.Open();", output);
+        // factory preamble は出ない
+        Assert.DoesNotContain("__nullcoConn", output);
+    }
+
+    [Fact]
+    public void Factory_member_emits_using_var_local_connection_in_sync_path()
+    {
+        var writer = new IndentedWriter();
+        var binding = new MethodEmitter.ConnectionBinding("_factory", IsFactory: true);
+
+        MethodEmitter.Emit(writer, SyncSingleEntityMethod(), DefaultDialect.Instance, binding, NullcoBuildOptions.Empty);
+
+        var output = writer.ToString();
+        // sync → using var
+        Assert.Contains("using var __nullcoConn = _factory();", output);
+        Assert.DoesNotContain("await using var __nullcoConn", output);
+        // 以降 connection は __nullcoConn
+        Assert.Contains("using var cmd = __nullcoConn.CreateCommand();", output);
+        Assert.Contains("if (__nullcoConn.State != global::System.Data.ConnectionState.Open)", output);
+        Assert.Contains("__nullcoConn.Open();", output);
+        // factory member 名そのものは command/Open には現れない
+        Assert.DoesNotContain("_factory.CreateCommand", output);
+        Assert.DoesNotContain("_factory.Open", output);
+    }
+
+    [Fact]
+    public void Factory_member_emits_await_using_var_local_connection_in_async_path()
+    {
+        var writer = new IndentedWriter();
+        var binding = new MethodEmitter.ConnectionBinding("_factory", IsFactory: true);
+
+        MethodEmitter.Emit(writer, AsyncSingleEntityMethod(), DefaultDialect.Instance, binding, NullcoBuildOptions.Empty);
+
+        var output = writer.ToString();
+        // async → await using var (Func<DbConnection> の戻り値は sync DbConnection だが、 IAsyncDisposable で
+        // dispose したいので await using を使う)
+        Assert.Contains("await using var __nullcoConn = _factory();", output);
+        Assert.Contains("await using var cmd = __nullcoConn.CreateCommand();", output);
+        Assert.Contains("await __nullcoConn.OpenAsync(ct).ConfigureAwait(false);", output);
+    }
+
+    [Fact]
+    public void Factory_member_in_collection_path_also_emits_preamble()
+    {
+        var writer = new IndentedWriter();
+        var binding = new MethodEmitter.ConnectionBinding("_factory", IsFactory: true);
+
+        MethodEmitter.Emit(writer, SyncCollectionMethod(), DefaultDialect.Instance, binding, NullcoBuildOptions.Empty);
+
+        var output = writer.ToString();
+        Assert.Contains("using var __nullcoConn = _factory();", output);
+        Assert.Contains("using var cmd = __nullcoConn.CreateCommand();", output);
+    }
+
+    [Fact]
+    public void Factory_member_in_scalar_path_also_emits_preamble()
+    {
+        var writer = new IndentedWriter();
+        var binding = new MethodEmitter.ConnectionBinding("_factory", IsFactory: true);
+
+        MethodEmitter.Emit(writer, ScalarCountMethod(), DefaultDialect.Instance, binding, NullcoBuildOptions.Empty);
+
+        var output = writer.ToString();
+        Assert.Contains("using var __nullcoConn = _factory();", output);
+        Assert.Contains("using var cmd = __nullcoConn.CreateCommand();", output);
+        Assert.Contains("cmd.ExecuteScalar()", output);
+    }
+
     [Fact]
     public void Sp_with_transaction_emits_transaction_assignment_before_parameter_binding()
     {

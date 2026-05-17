@@ -187,6 +187,66 @@ public class AttributeGenerationTests : GeneratorTestBase
             (d.GetMessage().Contains("NullcoStoredProcedure") || d.GetMessage().Contains("NullcoOutput")));
     }
 
+    // v3.3 PR#16 H-10: NullcoConnectionAttribute に Name property を追加 (引数なし版 = default、 named 版 = 接続名)。
+    [Fact]
+    public void Generated_NullcoConnectionAttribute_has_parameterless_and_named_constructors()
+    {
+        var result = RunGenerator();
+
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("NullcoAttributes.g.cs"));
+        var text = tree.GetText().ToString();
+
+        Assert.Contains("internal sealed class NullcoConnectionAttribute", text);
+        Assert.Contains("public NullcoConnectionAttribute()", text);
+        Assert.Contains("public NullcoConnectionAttribute(string name)", text);
+        Assert.Contains("public string? Name { get; }", text);
+    }
+
+    // v3.3 PR#16 H-10: NullcoUseConnectionAttribute (method target) を新設し、 named connection の routing に使う。
+    [Fact]
+    public void Generated_NullcoUseConnectionAttribute_targets_method_with_name_property()
+    {
+        var result = RunGenerator();
+
+        var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("NullcoAttributes.g.cs"));
+        var text = tree.GetText().ToString();
+
+        Assert.Contains("internal sealed class NullcoUseConnectionAttribute", text);
+        Assert.Contains("AttributeTargets.Method", text);
+        Assert.Contains("public NullcoUseConnectionAttribute(string name)", text);
+        Assert.Contains("public string Name { get; }", text);
+    }
+
+    [Fact]
+    public void User_code_using_NullcoUseConnection_and_named_NullcoConnection_does_not_raise_undefined_type_errors()
+    {
+        var source = """
+            using Nullco;
+            using System.Data.Common;
+
+            namespace Sample;
+
+            public partial class UserRepository
+            {
+                [NullcoConnection("read")]
+                private readonly DbConnection _read = null!;
+                [NullcoConnection("write")]
+                private readonly DbConnection _write = null!;
+
+                [NullcoUseConnection("read")]
+                [NullcoQuery("SELECT 1")]
+                public partial int Get();
+            }
+            """;
+
+        var (_, diagnostics) = RunGeneratorWithDiagnostics(source);
+
+        Assert.DoesNotContain(diagnostics, d =>
+            d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error &&
+            (d.Id == "CS0246" || d.Id == "CS0234" || d.Id == "CS0103") &&
+            (d.GetMessage().Contains("NullcoConnection") || d.GetMessage().Contains("NullcoUseConnection")));
+    }
+
     [Fact]
     public void User_code_using_NullcoTable_NullcoColumn_NullcoDialect_does_not_raise_undefined_type_errors()
     {

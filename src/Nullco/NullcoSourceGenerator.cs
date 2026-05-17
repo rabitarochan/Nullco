@@ -156,7 +156,9 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             }
 
             // 接続解決に失敗 (NULL003 / 接続メンバ未確定) の場合は生成しない
-            if (string.IsNullOrEmpty(repo.ConnectionMemberName))
+            // v3.3 PR#16 H-10: default 接続が無くても named connection が 1 件以上あれば
+            // method 側 [NullcoUseConnection("name")] による routing が可能なので生成を続行する。
+            if (string.IsNullOrEmpty(repo.ConnectionMemberName) && repo.NamedConnections.Length == 0)
             {
                 return;
             }
@@ -486,23 +488,71 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             var first = list[0];
             var methods = new List<QueryMethodModel>(list.Count);
             var extraDiags = new List<DiagnosticInfo>();
-            for (var i = 0; i < list.Count; i++)
-            {
-                if (!list[i].HasMethodLevelError)
-                {
-                    methods.Add(list[i].Method);
-                }
-                for (var j = 0; j < list[i].BindDiagnostics.Length; j++)
-                {
-                    extraDiags.Add(list[i].BindDiagnostics[j]);
-                }
-            }
 
             // connection pipeline で解決済の Resolution を引く。
             // 不一致時 (predicate が partial を要求しているため partial 抜けクラスなど) はフォールバックで欠落扱い
             if (!connectionMap.TryGetValue(key, out var connection))
             {
                 connection = new ConnectionResolution(string.Empty, string.Empty, Diagnostic: null);
+            }
+
+            // v3.3 PR#16 H-10: 各 method の [NullcoUseConnection("name")] を解決する。
+            // - 名前一致しなかった → NULL003 (該当 method は emit スキップ)
+            // - 名前指定なし & default 接続なし & named は 1 件以上 → NULL003 (どの接続を使うか曖昧)
+            // - 名前指定なし & default あり / 名前指定あり & 一致あり → method を emit candidate に追加
+            var hasDefault = !string.IsNullOrEmpty(connection.MemberName);
+            var namedMap = new Dictionary<string, ConnectionMember>(System.StringComparer.Ordinal);
+            for (var i = 0; i < connection.Named.Length; i++)
+            {
+                namedMap[connection.Named[i].Name] = connection.Named[i];
+            }
+            for (var i = 0; i < list.Count; i++)
+            {
+                if (list[i].HasMethodLevelError)
+                {
+                    // bind diagnostics は下で集約するため、 method 追加だけスキップ
+                    continue;
+                }
+                var method = list[i].Method;
+                if (!string.IsNullOrEmpty(method.UseConnectionName))
+                {
+                    if (!namedMap.ContainsKey(method.UseConnectionName!))
+                    {
+                        // 指定 named が見つからない → NULL003 (修飾名 "<ns>.<class>.<method>" / 候補 "0")
+                        var qualified = string.IsNullOrEmpty(first.ContainingNamespace)
+                            ? first.ContainingClassName + "." + method.MethodName
+                            : first.ContainingNamespace + "." + first.ContainingClassName + "." + method.MethodName;
+                        extraDiags.Add(new DiagnosticInfo(
+                            NullcoDiagnostics.Null003ConnectionUnresolved,
+                            method.Location,
+                            new EquatableArray<string>(new[] { qualified, "0" })));
+                        continue;
+                    }
+                }
+                else
+                {
+                    // attribute 無し method: default が必須
+                    if (!hasDefault)
+                    {
+                        var qualified = string.IsNullOrEmpty(first.ContainingNamespace)
+                            ? first.ContainingClassName + "." + method.MethodName
+                            : first.ContainingNamespace + "." + first.ContainingClassName + "." + method.MethodName;
+                        extraDiags.Add(new DiagnosticInfo(
+                            NullcoDiagnostics.Null003ConnectionUnresolved,
+                            method.Location,
+                            new EquatableArray<string>(new[] { qualified, "0" })));
+                        continue;
+                    }
+                }
+                methods.Add(method);
+            }
+
+            for (var i = 0; i < list.Count; i++)
+            {
+                for (var j = 0; j < list[i].BindDiagnostics.Length; j++)
+                {
+                    extraDiags.Add(list[i].BindDiagnostics[j]);
+                }
             }
 
             yield return RepositoryParser.Build(

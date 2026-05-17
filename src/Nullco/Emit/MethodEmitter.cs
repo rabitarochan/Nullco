@@ -8,11 +8,37 @@ namespace Nullco.Emit;
 
 internal static class MethodEmitter
 {
+    /// <summary>
+    /// v3.3 PR#16 H-10: per-method の接続情報。 既存の "connection member 名" だけでなく
+    /// 「factory メンバーかどうか」を含める。 factory の場合 emit 段で
+    /// <c>using var __nullcoConn = &lt;member&gt;();</c> を書き出し、 以降 __nullcoConn を connection 名として扱う。
+    /// </summary>
+    internal readonly record struct ConnectionBinding(string MemberName, bool IsFactory);
+
     public static void Emit(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connectionMemberName)
-        => Emit(writer, method, dialect, connectionMemberName, NullcoBuildOptions.Empty);
+        => Emit(writer, method, dialect, new ConnectionBinding(connectionMemberName, IsFactory: false), NullcoBuildOptions.Empty);
 
     public static void Emit(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connectionMemberName, NullcoBuildOptions options)
+        => Emit(writer, method, dialect, new ConnectionBinding(connectionMemberName, IsFactory: false), options);
+
+    public static void Emit(IndentedWriter writer, QueryMethodModel method, IDialect dialect, ConnectionBinding connectionBinding, NullcoBuildOptions options)
     {
+        // v3.3 PR#16 H-10: factory メンバーの場合、 method body 冒頭で connection を取り出し、
+        // 以降 __nullcoConn を connection 名として扱う。 factoryMemberName が non-null の場合のみ
+        // 各サブ Emit* が EmitFactoryPreamble を書き出す。
+        string connectionMemberName;
+        string? factoryMemberName;
+        if (connectionBinding.IsFactory)
+        {
+            factoryMemberName = connectionBinding.MemberName;
+            connectionMemberName = "__nullcoConn";
+        }
+        else
+        {
+            factoryMemberName = null;
+            connectionMemberName = connectionBinding.MemberName;
+        }
+
         // Derivation 失敗 stub: NULL013 を別経路で出しつつ、 partial の実装を埋めて CS8795 を抑止する
         if (method.DerivationFailureReason is not null)
         {
@@ -26,37 +52,50 @@ internal static class MethodEmitter
         switch (method.ReturnShape.Kind)
         {
             case ReturnShapeKind.SingleEntity when method.Entity is not null:
-                EmitSingleEntity(writer, method, dialect, connectionMemberName, suffix, options);
+                EmitSingleEntity(writer, method, dialect, connectionMemberName, factoryMemberName, suffix, options);
                 return;
             case ReturnShapeKind.Collection when method.Entity is not null:
-                EmitCollection(writer, method, dialect, connectionMemberName, suffix, options);
+                EmitCollection(writer, method, dialect, connectionMemberName, factoryMemberName, suffix, options);
                 return;
             case ReturnShapeKind.AsyncEnumerable when method.Entity is not null:
-                EmitAsyncEnumerable(writer, method, dialect, connectionMemberName, suffix, options);
+                EmitAsyncEnumerable(writer, method, dialect, connectionMemberName, factoryMemberName, suffix, options);
                 return;
             case ReturnShapeKind.PageOfEntity when method.Entity is not null:
-                EmitPage(writer, method, dialect, connectionMemberName, suffix, options);
+                EmitPage(writer, method, dialect, connectionMemberName, factoryMemberName, suffix, options);
                 return;
             case ReturnShapeKind.Scalar:
                 if (IsRowCountScalar(method))
                 {
-                    EmitNonQuery(writer, method, dialect, connectionMemberName, hasReturn: true, suffix, options);
+                    EmitNonQuery(writer, method, dialect, connectionMemberName, factoryMemberName, hasReturn: true, suffix, options);
                 }
                 else
                 {
-                    EmitScalar(writer, method, dialect, connectionMemberName, suffix, options);
+                    EmitScalar(writer, method, dialect, connectionMemberName, factoryMemberName, suffix, options);
                 }
                 return;
             case ReturnShapeKind.Void:
             case ReturnShapeKind.Task:
-                EmitNonQuery(writer, method, dialect, connectionMemberName, hasReturn: false, suffix, options);
+                EmitNonQuery(writer, method, dialect, connectionMemberName, factoryMemberName, hasReturn: false, suffix, options);
                 return;
             case ReturnShapeKind.MultipleResultSetTuple:
-                EmitMultipleResultSetTuple(writer, method, dialect, connectionMemberName, suffix, options);
+                EmitMultipleResultSetTuple(writer, method, dialect, connectionMemberName, factoryMemberName, suffix, options);
                 return;
             default:
                 return;
         }
+    }
+
+    /// <summary>
+    /// v3.3 PR#16 H-10: factory メンバー (Func&lt;DbConnection&gt;) から connection を取り出す local 宣言を emit する。
+    /// 仕様: sync 経路 = <c>using var __nullcoConn = &lt;factoryMember&gt;();</c>、
+    /// async 経路 = <c>await using var __nullcoConn = &lt;factoryMember&gt;();</c>。
+    /// factoryMemberName が null の場合は no-op (factory ではない通常メンバー経路)。
+    /// </summary>
+    private static void EmitFactoryPreamble(IndentedWriter writer, string? factoryMemberName, bool isAsync)
+    {
+        if (factoryMemberName is null) return;
+        var prefix = isAsync ? "await using" : "using";
+        writer.Write(prefix).Write(" var __nullcoConn = ").Write(factoryMemberName).WriteLine("();");
     }
 
     private static void EmitDerivationStub(IndentedWriter writer, QueryMethodModel method)
@@ -117,7 +156,7 @@ internal static class MethodEmitter
     }
 
     // ---------- Scalar (ExecuteScalar) ----------
-    private static void EmitScalar(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string awaitSuffix, NullcoBuildOptions options)
+    private static void EmitScalar(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string? factoryMemberName, string awaitSuffix, NullcoBuildOptions options)
     {
         var isAsync = method.ReturnShape.IsAsync;
         var ctVar = method.CancellationTokenParamName ?? "default(global::System.Threading.CancellationToken)";
@@ -127,6 +166,7 @@ internal static class MethodEmitter
         EmitSignature(writer, method);
         using (writer.BeginBlock())
         {
+            EmitFactoryPreamble(writer, factoryMemberName, isAsync);
             EmitDerivedWrapPreamble(writer, method);
             EmitCommandSetup(writer, method, dialect, connection, isAsync, options);
             EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
@@ -175,7 +215,7 @@ internal static class MethodEmitter
     }
 
     // ---------- NonQuery (ExecuteNonQuery) ----------
-    private static void EmitNonQuery(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, bool hasReturn, string awaitSuffix, NullcoBuildOptions options)
+    private static void EmitNonQuery(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string? factoryMemberName, bool hasReturn, string awaitSuffix, NullcoBuildOptions options)
     {
         var isAsync = method.ReturnShape.IsAsync;
         var ctVar = method.CancellationTokenParamName ?? "default(global::System.Threading.CancellationToken)";
@@ -183,6 +223,7 @@ internal static class MethodEmitter
         EmitSignature(writer, method);
         using (writer.BeginBlock())
         {
+            EmitFactoryPreamble(writer, factoryMemberName, isAsync);
             EmitDerivedWrapPreamble(writer, method);
             EmitCommandSetup(writer, method, dialect, connection, isAsync, options);
             EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
@@ -221,7 +262,7 @@ internal static class MethodEmitter
     }
 
     // ---------- SingleEntity ----------
-    private static void EmitSingleEntity(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string awaitSuffix, NullcoBuildOptions options)
+    private static void EmitSingleEntity(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string? factoryMemberName, string awaitSuffix, NullcoBuildOptions options)
     {
         var entity = method.Entity!.Value;
         var isAsync = method.ReturnShape.IsAsync;
@@ -231,6 +272,7 @@ internal static class MethodEmitter
 
         using (writer.BeginBlock())
         {
+            EmitFactoryPreamble(writer, factoryMemberName, isAsync);
             EmitDerivedWrapPreamble(writer, method);
             EmitCommandSetup(writer, method, dialect, connection, isAsync, options);
             EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
@@ -257,7 +299,7 @@ internal static class MethodEmitter
     }
 
     // ---------- Collection ----------
-    private static void EmitCollection(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string awaitSuffix, NullcoBuildOptions options)
+    private static void EmitCollection(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string? factoryMemberName, string awaitSuffix, NullcoBuildOptions options)
     {
         var entity = method.Entity!.Value;
         var isAsync = method.ReturnShape.IsAsync;
@@ -269,6 +311,7 @@ internal static class MethodEmitter
 
         using (writer.BeginBlock())
         {
+            EmitFactoryPreamble(writer, factoryMemberName, isAsync);
             EmitDerivedWrapPreamble(writer, method);
             EmitCommandSetup(writer, method, dialect, connection, isAsync, options);
             EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
@@ -291,7 +334,7 @@ internal static class MethodEmitter
     }
 
     // ---------- Page<T> (二段クエリ: COUNT subquery + SELECT with dialect LIMIT/OFFSET) ----------
-    private static void EmitPage(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string awaitSuffix, NullcoBuildOptions options)
+    private static void EmitPage(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string? factoryMemberName, string awaitSuffix, NullcoBuildOptions options)
     {
         var entity = method.Entity!.Value;
         var isAsync = method.ReturnShape.IsAsync;
@@ -307,6 +350,7 @@ internal static class MethodEmitter
         EmitSignature(writer, method);
         using (writer.BeginBlock())
         {
+            EmitFactoryPreamble(writer, factoryMemberName, isAsync);
             EmitDerivedWrapPreamble(writer, method);
             EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
 
@@ -490,7 +534,7 @@ internal static class MethodEmitter
     }
 
     // ---------- AsyncEnumerable ----------
-    private static void EmitAsyncEnumerable(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string awaitSuffix, NullcoBuildOptions options)
+    private static void EmitAsyncEnumerable(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string? factoryMemberName, string awaitSuffix, NullcoBuildOptions options)
     {
         var entity = method.Entity!.Value;
         var ctVar = method.CancellationTokenParamName ?? "default(global::System.Threading.CancellationToken)";
@@ -499,6 +543,7 @@ internal static class MethodEmitter
 
         using (writer.BeginBlock())
         {
+            EmitFactoryPreamble(writer, factoryMemberName, isAsync: true);
             EmitDerivedWrapPreamble(writer, method);
             EmitCommandSetup(writer, method, dialect, connection, isAsync: true, options);
             EmitOpenConnection(writer, connection, isAsync: true, ctVar, awaitSuffix);
@@ -579,7 +624,7 @@ internal static class MethodEmitter
     }
 
     // ---------- MultipleResultSetTuple (SP の複数 result set) ----------
-    private static void EmitMultipleResultSetTuple(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string awaitSuffix, NullcoBuildOptions options)
+    private static void EmitMultipleResultSetTuple(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string? factoryMemberName, string awaitSuffix, NullcoBuildOptions options)
     {
         var isAsync = method.ReturnShape.IsAsync;
         var ctVar = method.CancellationTokenParamName ?? "default(global::System.Threading.CancellationToken)";
@@ -589,6 +634,7 @@ internal static class MethodEmitter
         EmitSignature(writer, method);
         using (writer.BeginBlock())
         {
+            EmitFactoryPreamble(writer, factoryMemberName, isAsync);
             EmitCommandSetup(writer, method, dialect, connection, isAsync, options);
             EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
 
