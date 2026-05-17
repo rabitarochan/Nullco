@@ -31,6 +31,23 @@ internal static class RepositoryEmitter
         writer.Write(repo.Accessibility).Write(" partial class ").WriteLine(repo.ClassName);
         using (writer.BeginBlock())
         {
+            // v3.0 H-7: scanner で発見された TypeHandler を singleton field として emit。 ParameterBinding/ReaderMapping から参照される。
+            for (var i = 0; i < options.TypeHandlers.Length; i++)
+            {
+                var th = options.TypeHandlers[i];
+                writer.Write("private static readonly global::Nullco.Abstractions.INullcoTypeHandler<global::")
+                      .Write(th.TargetTypeFullName)
+                      .Write("> __nullcoHandler_")
+                      .Write(SanitizeIdent(th.TargetTypeFullName))
+                      .Write(" = new global::")
+                      .Write(th.HandlerTypeFullName)
+                      .WriteLine("();");
+            }
+            if (options.TypeHandlers.Length > 0)
+            {
+                writer.WriteLine();
+            }
+
             var wroteAny = false;
             for (var i = 0; i < repo.Methods.Length; i++)
             {
@@ -55,6 +72,20 @@ internal static class RepositoryEmitter
         }
 
         return writer.ToString();
+    }
+
+    /// <summary>
+    /// v3.0 H-7: TypeHandler の TargetType をフィールド名識別子化する (`System.Guid` → `System_Guid`)。
+    /// </summary>
+    internal static string SanitizeIdent(string typeFullName)
+    {
+        var sb = new System.Text.StringBuilder(typeFullName.Length);
+        for (var i = 0; i < typeFullName.Length; i++)
+        {
+            var c = typeFullName[i];
+            sb.Append(char.IsLetterOrDigit(c) ? c : '_');
+        }
+        return sb.ToString();
     }
 
     private static bool IsEmittable(QueryMethodModel method)

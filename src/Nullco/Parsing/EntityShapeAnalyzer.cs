@@ -42,7 +42,8 @@ internal static class EntityShapeAnalyzer
                         MemberTypeFullName: FormatType(p.Type),
                         IsNullable: IsNullableMember(p.Type),
                         ExplicitColumnName: explicitColumn,
-                        IsEnum: IsEnumType(p.Type));
+                        IsEnum: IsEnumType(p.Type),
+                        EnumUnderlyingTypeFullName: GetEnumUnderlyingTypeName(p.Type));
                 })
                 .ToArray();
             return new EntityShapeModel(typeFullName, EntityConstructionMode.PositionalRecord, new EquatableArray<EntityColumnBinding>(columns), tableName);
@@ -86,7 +87,8 @@ internal static class EntityShapeAnalyzer
                         MemberTypeFullName: FormatType(p.Type),
                         IsNullable: IsNullableMember(p.Type),
                         ExplicitColumnName: explicitColumn,
-                        IsEnum: IsEnumType(p.Type));
+                        IsEnum: IsEnumType(p.Type),
+                        EnumUnderlyingTypeFullName: GetEnumUnderlyingTypeName(p.Type));
                 })
                 .ToArray();
             return new EntityShapeModel(typeFullName, EntityConstructionMode.CtorAndProps, new EquatableArray<EntityColumnBinding>(columns), tableName);
@@ -105,7 +107,8 @@ internal static class EntityShapeAnalyzer
                         MemberTypeFullName: FormatType(p.Type),
                         IsNullable: IsNullableMember(p.Type),
                         ExplicitColumnName: explicitColumn,
-                        IsEnum: IsEnumType(p.Type));
+                        IsEnum: IsEnumType(p.Type),
+                        EnumUnderlyingTypeFullName: GetEnumUnderlyingTypeName(p.Type));
                 })
                 .ToArray();
             return new EntityShapeModel(typeFullName, EntityConstructionMode.InitProperties, new EquatableArray<EntityColumnBinding>(columns), tableName);
@@ -204,6 +207,38 @@ internal static class EntityShapeAnalyzer
             return named.TypeArguments[0].TypeKind == TypeKind.Enum;
         }
         return type.TypeKind == TypeKind.Enum;
+    }
+
+    /// <summary>
+    /// v3.0 N-1: enum の underlying 型 ("byte"/"short"/"int"/"long" 等) を返す。 enum でなければ null。
+    /// </summary>
+    private static string? GetEnumUnderlyingTypeName(ITypeSymbol type)
+    {
+        var effective = type;
+        if (type is INamedTypeSymbol named && named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+        {
+            effective = named.TypeArguments[0];
+        }
+        if (effective.TypeKind != TypeKind.Enum)
+        {
+            return null;
+        }
+        if (effective is INamedTypeSymbol enumNamed && enumNamed.EnumUnderlyingType is { } underlying)
+        {
+            return underlying.SpecialType switch
+            {
+                SpecialType.System_Byte => "byte",
+                SpecialType.System_SByte => "sbyte",
+                SpecialType.System_Int16 => "short",
+                SpecialType.System_UInt16 => "ushort",
+                SpecialType.System_Int32 => "int",
+                SpecialType.System_UInt32 => "uint",
+                SpecialType.System_Int64 => "long",
+                SpecialType.System_UInt64 => "ulong",
+                _ => "int",
+            };
+        }
+        return "int";
     }
 
     private static bool IsNullableMember(ITypeSymbol type)

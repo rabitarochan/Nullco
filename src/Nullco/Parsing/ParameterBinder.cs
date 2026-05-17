@@ -101,7 +101,8 @@ internal static class ParameterBinder
                 ExpandedProperties: expandedProps,
                 IsEnum: isEnum,
                 IsStructuralFragment: isStructural,
-                IsPageMagicArg: isPageMagic));
+                IsPageMagicArg: isPageMagic,
+                EnumUnderlyingTypeFullName: isEnum ? GetEnumUnderlyingTypeName(p.Type) : null));
             signatureParams.Add(new MethodSignatureParameter(
                 Name: p.Name,
                 TypeFullName: typeFullName,
@@ -512,6 +513,38 @@ internal static class ParameterBinder
             return named.TypeArguments[0].TypeKind == TypeKind.Enum;
         }
         return type.TypeKind == TypeKind.Enum;
+    }
+
+    /// <summary>
+    /// v3.0 N-1: enum の underlying 型 ("byte"/"short"/"int"/"long" 等) を返す。 enum でなければ null。
+    /// </summary>
+    private static string? GetEnumUnderlyingTypeName(ITypeSymbol type)
+    {
+        var effective = type;
+        if (type is INamedTypeSymbol named && named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+        {
+            effective = named.TypeArguments[0];
+        }
+        if (effective.TypeKind != TypeKind.Enum)
+        {
+            return null;
+        }
+        if (effective is INamedTypeSymbol enumNamed && enumNamed.EnumUnderlyingType is { } underlying)
+        {
+            return underlying.SpecialType switch
+            {
+                SpecialType.System_Byte => "byte",
+                SpecialType.System_SByte => "sbyte",
+                SpecialType.System_Int16 => "short",
+                SpecialType.System_UInt16 => "ushort",
+                SpecialType.System_Int32 => "int",
+                SpecialType.System_UInt32 => "uint",
+                SpecialType.System_Int64 => "long",
+                SpecialType.System_UInt64 => "ulong",
+                _ => "int",
+            };
+        }
+        return "int";
     }
 
     private static bool IsNullableParameter(ITypeSymbol type)

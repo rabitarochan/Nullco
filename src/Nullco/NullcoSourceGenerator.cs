@@ -35,8 +35,19 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             // post-init source emit は行わない。
         });
 
-        var optionsProvider = context.AnalyzerConfigOptionsProvider
+        var optionsRaw = context.AnalyzerConfigOptionsProvider
             .Select(static (provider, _) => ReadBuildOptions(provider));
+
+        // v3.0 D-5: MetadataReference 探索基盤を transform 内で 1 回だけ実行。
+        // CompilationProvider を使うため後段 pipeline 配置に注意 (B 章 pipeline 規律)。
+        // scanner の出力は EquatableArray<T> なので cache 健全性を保つ。
+        var scanResult = context.CompilationProvider
+            .Select(static (compilation, _) => MetadataReferenceScanner.Scan(compilation));
+
+        // options に scanner 結果を合流させる: Custom NamingConvention の型解決状況 + TypeHandler 一覧を持ち回す。
+        var optionsProvider = optionsRaw
+            .Combine(scanResult)
+            .Select(static (pair, _) => MergeScanIntoOptions(pair.Left, pair.Right));
 
         var namingKindProvider = optionsProvider
             .Select(static (options, _) => options.NamingConventionKind);
@@ -305,6 +316,18 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             configureAwait = parsed;
         }
         return new NullcoBuildOptions(defaultDialect, namingConvention, configureAwait);
+    }
+
+    /// <summary>
+    /// v3.0 D-5: MetadataReferenceScanner の結果 (TypeHandler 一覧) を MSBuild options に合流させる。
+    /// emit 側で TargetTypeFullName ごとに参照する。
+    /// </summary>
+    internal static NullcoBuildOptions MergeScanIntoOptions(NullcoBuildOptions raw, Parsing.MetadataScanResult scan)
+    {
+        return raw with
+        {
+            TypeHandlers = scan.TypeHandlers,
+        };
     }
 
     private static RepositoryConnection? ResolveRepositoryConnection(GeneratorSyntaxContext context, System.Threading.CancellationToken cancellationToken)

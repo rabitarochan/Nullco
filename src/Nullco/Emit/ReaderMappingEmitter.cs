@@ -7,19 +7,19 @@ namespace Nullco.Emit;
 
 internal static class ReaderMappingEmitter
 {
-    public static void Emit(IndentedWriter writer, EntityShapeModel entity, string readerVarName, int? ctorArgCount = null, IDialect? dialect = null)
+    public static void Emit(IndentedWriter writer, EntityShapeModel entity, string readerVarName, int? ctorArgCount = null, IDialect? dialect = null, NullcoBuildOptions? options = null)
     {
         switch (entity.ConstructionMode)
         {
             case EntityConstructionMode.PositionalRecord:
-                EmitCtorOnly(writer, entity, readerVarName, entity.Columns.Length, dialect);
+                EmitCtorOnly(writer, entity, readerVarName, entity.Columns.Length, dialect, options);
                 break;
             case EntityConstructionMode.CtorAndProps:
-                EmitCtorAndProps(writer, entity, readerVarName, ctorArgCount ?? entity.Columns.Length, dialect);
+                EmitCtorAndProps(writer, entity, readerVarName, ctorArgCount ?? entity.Columns.Length, dialect, options);
                 break;
             case EntityConstructionMode.InitProperties:
             default:
-                EmitInitProperties(writer, entity, readerVarName, dialect);
+                EmitInitProperties(writer, entity, readerVarName, dialect, options);
                 break;
         }
     }
@@ -32,7 +32,8 @@ internal static class ReaderMappingEmitter
         bool isAsync,
         string? ctVar,
         IDialect? dialect = null,
-        string awaitSuffix = ".ConfigureAwait(false)")
+        string awaitSuffix = ".ConfigureAwait(false)",
+        NullcoBuildOptions? options = null)
     {
         var condition = isAsync
             ? "await " + readerVar + ".ReadAsync(" + (ctVar ?? "default(global::System.Threading.CancellationToken)") + ")" + awaitSuffix
@@ -42,12 +43,12 @@ internal static class ReaderMappingEmitter
         using (writer.BeginBlock())
         {
             writer.Write(resultListVar).Write(".Add(");
-            Emit(writer, entity, readerVar, ctorArgCount: null, dialect);
+            Emit(writer, entity, readerVar, ctorArgCount: null, dialect, options);
             writer.WriteLine(");");
         }
     }
 
-    private static void EmitCtorOnly(IndentedWriter writer, EntityShapeModel entity, string reader, int argCount, IDialect? dialect)
+    private static void EmitCtorOnly(IndentedWriter writer, EntityShapeModel entity, string reader, int argCount, IDialect? dialect, NullcoBuildOptions? options)
     {
         writer.Write("new global::").Write(entity.TypeFullName).Write("(");
         for (var i = 0; i < argCount; i++)
@@ -56,12 +57,12 @@ internal static class ReaderMappingEmitter
             {
                 writer.Write(", ");
             }
-            writer.Write(BuildReadExpression(entity.Columns[i], i, reader, dialect));
+            writer.Write(BuildReadExpression(entity.Columns[i], i, reader, dialect, options));
         }
         writer.Write(")");
     }
 
-    private static void EmitInitProperties(IndentedWriter writer, EntityShapeModel entity, string reader, IDialect? dialect)
+    private static void EmitInitProperties(IndentedWriter writer, EntityShapeModel entity, string reader, IDialect? dialect, NullcoBuildOptions? options)
     {
         writer.Write("new global::").Write(entity.TypeFullName).Write(" { ");
         for (var i = 0; i < entity.Columns.Length; i++)
@@ -71,12 +72,12 @@ internal static class ReaderMappingEmitter
                 writer.Write(", ");
             }
             var col = entity.Columns[i];
-            writer.Write(col.MemberName).Write(" = ").Write(BuildReadExpression(col, i, reader, dialect));
+            writer.Write(col.MemberName).Write(" = ").Write(BuildReadExpression(col, i, reader, dialect, options));
         }
         writer.Write(" }");
     }
 
-    private static void EmitCtorAndProps(IndentedWriter writer, EntityShapeModel entity, string reader, int ctorArgCount, IDialect? dialect)
+    private static void EmitCtorAndProps(IndentedWriter writer, EntityShapeModel entity, string reader, int ctorArgCount, IDialect? dialect, NullcoBuildOptions? options)
     {
         writer.Write("new global::").Write(entity.TypeFullName).Write("(");
         for (var i = 0; i < ctorArgCount; i++)
@@ -85,7 +86,7 @@ internal static class ReaderMappingEmitter
             {
                 writer.Write(", ");
             }
-            writer.Write(BuildReadExpression(entity.Columns[i], i, reader, dialect));
+            writer.Write(BuildReadExpression(entity.Columns[i], i, reader, dialect, options));
         }
         writer.Write(")");
 
@@ -99,16 +100,16 @@ internal static class ReaderMappingEmitter
                     writer.Write(", ");
                 }
                 var col = entity.Columns[i];
-                writer.Write(col.MemberName).Write(" = ").Write(BuildReadExpression(col, i, reader, dialect));
+                writer.Write(col.MemberName).Write(" = ").Write(BuildReadExpression(col, i, reader, dialect, options));
             }
             writer.Write(" }");
         }
     }
 
-    private static string BuildReadExpression(EntityColumnBinding col, int ordinal, string reader, IDialect? dialect)
+    private static string BuildReadExpression(EntityColumnBinding col, int ordinal, string reader, IDialect? dialect, NullcoBuildOptions? options)
     {
         var oVar = "o" + ordinal.ToString(CultureInfo.InvariantCulture);
-        var readExpr = BuildTypedReadExpression(col, oVar, reader, dialect);
+        var readExpr = BuildTypedReadExpression(col, oVar, reader, dialect, options);
         if (col.IsNullable)
         {
             return reader + ".IsDBNull(" + oVar + ") ? null : " + readExpr;
@@ -116,8 +117,13 @@ internal static class ReaderMappingEmitter
         return readExpr;
     }
 
-    private static string BuildTypedReadExpression(EntityColumnBinding col, string oVar, string reader, IDialect? dialect)
+    private static string BuildTypedReadExpression(EntityColumnBinding col, string oVar, string reader, IDialect? dialect, NullcoBuildOptions? options)
     {
+        // v3.0 H-7: TypeHandler が target type に登録されていれば、 4-storage より優先して handler.Get(...) に切替
+        if (options is { } o && TryFindHandler(o.TypeHandlers, col.MemberTypeFullName) is { } handlerTargetType)
+        {
+            return "__nullcoHandler_" + RepositoryEmitter.SanitizeIdent(handlerTargetType) + ".Get(" + reader + ", " + oVar + ")";
+        }
         if (dialect is not null)
         {
             var mapping = dialect.ResolveTypeMapping(col.MemberTypeFullName, col.IsEnum);
@@ -145,7 +151,24 @@ internal static class ReaderMappingEmitter
             case TypeStorageKind.IntegerStored:
                 if (col.IsEnum)
                 {
-                    return "(global::" + col.MemberTypeFullName + ")" + reader + ".GetInt32(" + oVar + ")";
+                    // v3.0 N-1: enum underlying ごとに Get* を出し分ける。 long/byte/short 等の overflow を防ぐ。
+                    // ulong/uint/ushort は DbDataReader が直接の Get メソッドを持たないため GetFieldValue<T> に倒す。
+                    var underlying = col.EnumUnderlyingTypeFullName ?? "int";
+                    var (getExpr, needsObjectCast) = underlying switch
+                    {
+                        "byte" => (reader + ".GetByte(" + oVar + ")", false),
+                        "sbyte" => (reader + ".GetFieldValue<sbyte>(" + oVar + ")", false),
+                        "short" => (reader + ".GetInt16(" + oVar + ")", false),
+                        "ushort" => (reader + ".GetFieldValue<ushort>(" + oVar + ")", false),
+                        "int" => (reader + ".GetInt32(" + oVar + ")", false),
+                        "uint" => (reader + ".GetFieldValue<uint>(" + oVar + ")", false),
+                        "long" => (reader + ".GetInt64(" + oVar + ")", false),
+                        "ulong" => (reader + ".GetFieldValue<ulong>(" + oVar + ")", false),
+                        _ => (reader + ".GetInt32(" + oVar + ")", false),
+                    };
+                    // enum 直接キャスト ((MyEnum)(byte)) で underlying を保つ
+                    _ = needsObjectCast;
+                    return "(global::" + col.MemberTypeFullName + ")" + getExpr;
                 }
                 if (col.MemberTypeFullName is "bool" or "System.Boolean")
                 {
@@ -220,5 +243,23 @@ internal static class ReaderMappingEmitter
         // Fallback: unknown types would normally require a GetValue + cast at the call site,
         // but v1 only supports primitives + string. Return the generic GetValue.
         return "GetValue";
+    }
+
+    /// <summary>
+    /// v3.0 H-7: TypeHandlers から column の MemberTypeFullName と一致する handler を発見し、 TargetTypeFullName を返す。
+    /// 見つからなければ null。 (返却値は SanitizeIdent でフィールド名識別子化される)
+    /// </summary>
+    private static string? TryFindHandler(EquatableArray<Parsing.TypeHandlerInfo> handlers, string memberTypeFullName)
+    {
+        // 完全一致比較: nullable は呼び出し元の `col.IsNullable` で別途 IsDBNull check されているので、
+        // ハンドラ T は non-null T を扱う想定
+        for (var i = 0; i < handlers.Length; i++)
+        {
+            if (string.Equals(handlers[i].TargetTypeFullName, memberTypeFullName, System.StringComparison.Ordinal))
+            {
+                return handlers[i].TargetTypeFullName;
+            }
+        }
+        return null;
     }
 }

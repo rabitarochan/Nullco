@@ -35,7 +35,9 @@ internal static class NamingConventionRewriter
                     MemberName: col.MemberName,
                     MemberTypeFullName: col.MemberTypeFullName,
                     IsNullable: col.IsNullable,
-                    ExplicitColumnName: col.ExplicitColumnName);
+                    ExplicitColumnName: col.ExplicitColumnName,
+                    IsEnum: col.IsEnum,
+                    EnumUnderlyingTypeFullName: col.EnumUnderlyingTypeFullName);
             }
             newEntity = entity with { Columns = new EquatableArray<EntityColumnBinding>(newColumns) };
         }

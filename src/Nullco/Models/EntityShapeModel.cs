@@ -13,7 +13,11 @@ internal readonly record struct EntityColumnBinding(
     string MemberTypeFullName,
     bool IsNullable,
     string? ExplicitColumnName = null,
-    bool IsEnum = false);
+    bool IsEnum = false,
+    // v3.0 N-1: enum の underlying 型名 (例: "byte" / "short" / "int" / "long" / "ushort" / "uint" / "ulong" / "sbyte")。
+    // IsEnum=true の場合のみ有意。 Reader 経路で適切な GetByte/GetInt16/GetInt32/GetInt64 を選択するために使用。
+    // IsEnum=false 時は空文字列 (default(string)) で意味なし。
+    string? EnumUnderlyingTypeFullName = null);
 
 internal readonly record struct EntityShapeModel(
     string TypeFullName,

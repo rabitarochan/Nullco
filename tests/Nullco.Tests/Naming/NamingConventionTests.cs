@@ -104,7 +104,6 @@ public class NamingConventionTests
     [InlineData("   ")]
     [InlineData("unknown")]
     [InlineData("kebab-case")]
-    [InlineData("Custom:Foo.Bar")]
     public void Resolve_unknown_or_empty_falls_back_to_default_snake_case(string? input)
     {
         Assert.Equal(NamingConventionKind.SnakeCase, NamingConvention.Resolve(input));
