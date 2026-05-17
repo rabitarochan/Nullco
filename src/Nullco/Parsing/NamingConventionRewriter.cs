@@ -73,17 +73,44 @@ internal static class NamingConventionRewriter
             newSql = ReplaceExpandedColumnList(method.Sql, prevEntity, nextEntity);
         }
 
+        // N-4: SQL が書き換わった場合は token cache を作り直す。 同じなら既存を流用。
+        var newTokens = !string.Equals(newSql, method.Sql, System.StringComparison.Ordinal)
+            ? (string.IsNullOrEmpty(newSql) ? EquatableArray<SqlToken>.Empty : new EquatableArray<SqlToken>(TokensArray(newSql)))
+            : method.SqlTokens;
+
         var newMethod = method with
         {
             Sql = newSql,
             Entity = newEntity,
             Parameters = new EquatableArray<ParameterModel>(newParameters),
+            SqlTokens = newTokens,
         };
 
         // 命名規約変更により NULL004/NULL005 のマッチング結果が変わるため再計算
         var newDiagnostics = RecomputePlaceholderDiagnostics(newMethod, raw.BindDiagnostics);
 
         return raw with { Method = newMethod, BindDiagnostics = newDiagnostics };
+    }
+
+    private static SqlToken[] TokensArray(string sql)
+    {
+        var list = SqlTokenizer.Tokenize(sql);
+        var arr = new SqlToken[list.Count];
+        for (var i = 0; i < list.Count; i++)
+        {
+            arr[i] = list[i];
+        }
+        return arr;
+    }
+
+    private static IReadOnlyList<SqlToken> EquatableArrayToList(EquatableArray<SqlToken> tokens)
+    {
+        var arr = new SqlToken[tokens.Length];
+        for (var i = 0; i < tokens.Length; i++)
+        {
+            arr[i] = tokens[i];
+        }
+        return arr;
     }
 
     /// <summary>
@@ -136,7 +163,10 @@ internal static class NamingConventionRewriter
             preserved.Add(existing[i]);
         }
 
-        var placeholders = new HashSet<string>(SqlTokenizer.ExtractPlaceholderNames(method.Sql));
+        // N-4: cache 済 token を使う (SnakeCase 以外で SQL が書き換わった場合は newMethod.SqlTokens に更新済)
+        var placeholders = method.SqlTokens.Length > 0
+            ? new HashSet<string>(SqlTokenizer.ExtractPlaceholderNames(EquatableArrayToList(method.SqlTokens)))
+            : new HashSet<string>(SqlTokenizer.ExtractPlaceholderNames(method.Sql));
         if (placeholders.Count == 0)
         {
             return preserved.Count == 0

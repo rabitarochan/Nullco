@@ -108,7 +108,13 @@ internal static class QueryMethodParser
                 new EquatableArray<string>(new[] { method.ReturnType.ToDisplayString() })));
         }
 
-        var bind = ParameterBinder.Bind(method, sql, compilation, cancellationToken, isPageReturnShape: returnShape.Kind == ReturnShapeKind.PageOfEntity);
+        // N-4: SQL を 1 回だけ tokenize し、 下流 helper にキャッシュ列を持ち回す。
+        // ExpandSelectStar で SQL が書き換わった場合のみ token 列を再構築する。
+        var sqlTokens = string.IsNullOrEmpty(sql)
+            ? System.Array.Empty<SqlToken>()
+            : SqlTokenizer.Tokenize(sql);
+
+        var bind = ParameterBinder.Bind(method, sql, sqlTokens, compilation, cancellationToken, isPageReturnShape: returnShape.Kind == ReturnShapeKind.PageOfEntity);
 
         EntityShapeModel? entity = null;
         if (returnShape.Kind == ReturnShapeKind.SingleEntity
@@ -125,9 +131,18 @@ internal static class QueryMethodParser
 
         if (entity is { } shape && !string.IsNullOrWhiteSpace(sql))
         {
-            sql = SelectProjectionAnalyzer.ExpandSelectStar(sql, shape);
-            AppendSelectProjectionDiagnostics(shape, sql, location, preDiagnostics);
+            var expanded = SelectProjectionAnalyzer.ExpandSelectStar(sql, sqlTokens, shape);
+            if (!ReferenceEquals(expanded, sql) && !string.Equals(expanded, sql, System.StringComparison.Ordinal))
+            {
+                sql = expanded;
+                sqlTokens = SqlTokenizer.Tokenize(sql);
+            }
+            AppendSelectProjectionDiagnostics(shape, sqlTokens, location, preDiagnostics);
         }
+
+        var sqlTokensCache = sqlTokens.Count == 0
+            ? EquatableArray<SqlToken>.Empty
+            : new EquatableArray<SqlToken>(ToArray(sqlTokens));
 
         var queryMethod = new QueryMethodModel(
             MethodName: method.Name,
@@ -139,7 +154,8 @@ internal static class QueryMethodParser
             CancellationTokenParamName: bind.CancellationTokenParamName,
             TransactionParamName: bind.TransactionParamName,
             DialectTypeName: null,
-            Location: location);
+            Location: location,
+            SqlTokens: sqlTokensCache);
 
         var ns = containingType.ContainingNamespace is { IsGlobalNamespace: false } nsSym
             ? nsSym.ToDisplayString()
@@ -164,11 +180,11 @@ internal static class QueryMethodParser
 
     private static void AppendSelectProjectionDiagnostics(
         EntityShapeModel entity,
-        string sql,
+        IReadOnlyList<SqlToken> sqlTokens,
         LocationInfo? location,
         List<DiagnosticInfo> diagnostics)
     {
-        var projection = SelectProjectionAnalyzer.Analyze(sql);
+        var projection = SelectProjectionAnalyzer.Analyze(sqlTokens);
         if (projection.IsSelectStar || projection.ColumnNames.Count == 0)
         {
             return;
@@ -191,6 +207,16 @@ internal static class QueryMethodParser
                 location,
                 new EquatableArray<string>(new[] { entity.TypeFullName, col })));
         }
+    }
+
+    private static SqlToken[] ToArray(IReadOnlyList<SqlToken> tokens)
+    {
+        var arr = new SqlToken[tokens.Count];
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            arr[i] = tokens[i];
+        }
+        return arr;
     }
 
     private static string? TryGetNullcoDialectName(INamedTypeSymbol type)

@@ -274,7 +274,7 @@ internal static class MethodEmitter
         var pageSizeParam = FindPageArg(method, "pageSize", "page_size");
         var pageIndexParam = FindPageArg(method, "pageIndex", "page_index");
         var usingPrefix = isAsync ? "await using" : "using";
-        var rewrite = SqlRewriter.Analyze(method.Sql, method.Parameters);
+        var rewrite = SqlRewriter.Analyze(method.Sql, GetCachedTokens(method), method.Parameters);
         var dynamic = rewrite.HasInClauseExpansion || rewrite.HasStructuralFragment;
 
         EmitSignature(writer, method);
@@ -401,7 +401,11 @@ internal static class MethodEmitter
             var sqlLiteral = EscapeStringLiteral(method.Sql);
             if (wrapAsCount)
             {
-                var countSql = "SELECT COUNT(*) FROM (" + method.Sql + ") AS __nullco_count_q";
+                // N-5: COUNT wrap 用の派生クエリでは subquery 内の末尾 ORDER BY を除去する
+                // (SqlServer / PostgreSql 等 dialect では TOP/OFFSET 無しの subquery 内 ORDER BY が
+                // 意味を持たず、 余分なソートで遅延するため)。 本体 SELECT 側の ORDER BY は元 SQL に残る。
+                var innerSql = Nullco.Parsing.SqlTokenizer.StripTrailingOrderBy(method.Sql, GetCachedTokens(method));
+                var countSql = "SELECT COUNT(*) FROM (" + innerSql + ") AS __nullco_count_q";
                 writer.Write("cmd.CommandText = ").Write(EscapeStringLiteral(countSql)).WriteLine(";");
             }
             else if (appendLimitOffset)
@@ -478,7 +482,7 @@ internal static class MethodEmitter
     private static void EmitCommandSetup(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, bool isAsync)
     {
         var usingPrefix = isAsync ? "await using" : "using";
-        var rewrite = SqlRewriter.Analyze(method.Sql, method.Parameters);
+        var rewrite = SqlRewriter.Analyze(method.Sql, GetCachedTokens(method), method.Parameters);
         var dynamic = rewrite.HasInClauseExpansion || rewrite.HasStructuralFragment;
 
         if (dynamic)
@@ -607,6 +611,26 @@ internal static class MethodEmitter
                 writer.WriteLine("cmd.Parameters.Add(p);");
             }
         }
+    }
+
+    // N-4: pipeline で cache 済 token 列を取り出す。 テスト fixture 等が SqlTokens を渡さない場合は
+    // フォールバックで tokenize する (本番 pipeline では parser 段で必ず詰めるので空にはならない)。
+    private static System.Collections.Generic.IReadOnlyList<Nullco.Parsing.SqlToken> GetCachedTokens(QueryMethodModel method)
+    {
+        if (method.SqlTokens.Length > 0)
+        {
+            var arr = new Nullco.Parsing.SqlToken[method.SqlTokens.Length];
+            for (var i = 0; i < method.SqlTokens.Length; i++)
+            {
+                arr[i] = method.SqlTokens[i];
+            }
+            return arr;
+        }
+        if (string.IsNullOrEmpty(method.Sql))
+        {
+            return System.Array.Empty<Nullco.Parsing.SqlToken>();
+        }
+        return Nullco.Parsing.SqlTokenizer.Tokenize(method.Sql);
     }
 
     private static ParameterModel? FindParameter(QueryMethodModel method, string name)

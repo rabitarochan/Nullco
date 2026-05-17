@@ -323,4 +323,115 @@ public class SqlTokenizerTests
 
         Assert.Empty(matches);
     }
+
+    // ---------- StripTrailingOrderBy ----------
+
+    [Fact]
+    public void StripTrailingOrderBy_returns_sql_unchanged_when_no_order_by()
+    {
+        var sql = "SELECT id, name FROM users";
+
+        var stripped = SqlTokenizer.StripTrailingOrderBy(sql);
+
+        Assert.Equal(sql, stripped);
+    }
+
+    [Fact]
+    public void StripTrailingOrderBy_removes_trailing_order_by_single_column()
+    {
+        var sql = "SELECT id, name FROM users ORDER BY id";
+
+        var stripped = SqlTokenizer.StripTrailingOrderBy(sql);
+
+        Assert.Equal("SELECT id, name FROM users", stripped);
+    }
+
+    [Fact]
+    public void StripTrailingOrderBy_removes_trailing_order_by_multiple_columns_with_asc_desc()
+    {
+        var sql = "SELECT id, name FROM users ORDER BY name ASC, id DESC";
+
+        var stripped = SqlTokenizer.StripTrailingOrderBy(sql);
+
+        Assert.Equal("SELECT id, name FROM users", stripped);
+    }
+
+    [Fact]
+    public void StripTrailingOrderBy_preserves_subquery_order_by()
+    {
+        // 内側 ORDER BY を末尾と誤認しない
+        var sql = "SELECT * FROM t WHERE x IN (SELECT a FROM b ORDER BY c)";
+
+        var stripped = SqlTokenizer.StripTrailingOrderBy(sql);
+
+        Assert.Equal(sql, stripped);
+    }
+
+    [Fact]
+    public void StripTrailingOrderBy_preserves_cte_order_by()
+    {
+        // CTE 定義内側 ORDER BY も末尾扱いしない (本体 SELECT 末尾の ORDER BY のみ除去)
+        var sql = "WITH cte AS (SELECT id FROM t ORDER BY id) SELECT * FROM cte";
+
+        var stripped = SqlTokenizer.StripTrailingOrderBy(sql);
+
+        Assert.Equal(sql, stripped);
+    }
+
+    [Fact]
+    public void StripTrailingOrderBy_removes_outer_order_by_in_cte_query()
+    {
+        // CTE 定義内の ORDER BY は保持し、 本体 SELECT 末尾の ORDER BY のみ除去
+        var sql = "WITH cte AS (SELECT id FROM t) SELECT * FROM cte ORDER BY id";
+
+        var stripped = SqlTokenizer.StripTrailingOrderBy(sql);
+
+        Assert.Equal("WITH cte AS (SELECT id FROM t) SELECT * FROM cte", stripped);
+    }
+
+    [Fact]
+    public void StripTrailingOrderBy_preserves_trailing_semicolon_and_removes_order_by()
+    {
+        var sql = "SELECT id FROM users ORDER BY id;";
+
+        var stripped = SqlTokenizer.StripTrailingOrderBy(sql);
+
+        Assert.Equal("SELECT id FROM users", stripped);
+    }
+
+    [Fact]
+    public void StripTrailingOrderBy_handles_trailing_whitespace_and_comment()
+    {
+        var sql = "SELECT id FROM users ORDER BY id  -- trailing\n";
+
+        var stripped = SqlTokenizer.StripTrailingOrderBy(sql);
+
+        Assert.Equal("SELECT id FROM users", stripped);
+    }
+
+    [Fact]
+    public void StripTrailingOrderBy_is_case_insensitive()
+    {
+        var sql = "select id from users order by id";
+
+        var stripped = SqlTokenizer.StripTrailingOrderBy(sql);
+
+        Assert.Equal("select id from users", stripped);
+    }
+
+    [Fact]
+    public void StripTrailingOrderBy_ignores_order_by_in_string_literal()
+    {
+        var sql = "SELECT id, 'ORDER BY x' AS label FROM users";
+
+        var stripped = SqlTokenizer.StripTrailingOrderBy(sql);
+
+        Assert.Equal(sql, stripped);
+    }
+
+    [Fact]
+    public void StripTrailingOrderBy_returns_empty_input_unchanged()
+    {
+        Assert.Equal(string.Empty, SqlTokenizer.StripTrailingOrderBy(string.Empty));
+    }
 }

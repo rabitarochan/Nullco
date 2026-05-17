@@ -532,6 +532,66 @@ public class PageEmitTests : GeneratorTestBase
         Assert.Equal(2, matches.Count);
     }
 
+    // ---------- N-5: COUNT wrap で末尾 ORDER BY を除去 ----------
+
+    [Fact]
+    public void EmitPage_strips_trailing_ORDER_BY_from_COUNT_subquery_static_sql()
+    {
+        // COUNT wrap 用の派生クエリ (SELECT COUNT(*) FROM (...)) は subquery 内の ORDER BY が
+        // SqlServer / PostgreSql 等で意味を持たない (TOP/OFFSET 無しでは) ため、 余分なソートを
+        // 防ぐべく ORDER BY を除去する。 SELECT 側 (本体) の ORDER BY は当然そのまま残す。
+        var method = SyncPageMethod() with { Sql = "SELECT id, name FROM users ORDER BY id" };
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, method, DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        // COUNT subquery 内には ORDER BY が残らない
+        Assert.Contains("SELECT COUNT(*) FROM (SELECT id, name FROM users) AS __nullco_count_q", output);
+        Assert.DoesNotContain("FROM (SELECT id, name FROM users ORDER BY id) AS __nullco_count_q", output);
+    }
+
+    [Fact]
+    public void EmitPage_preserves_subquery_ORDER_BY_inside_inner_select()
+    {
+        // 内側 ORDER BY (サブクエリ内) は末尾扱いされず、 COUNT wrap でも保持される
+        var method = SyncPageMethod() with
+        {
+            Sql = "SELECT id, name FROM users WHERE id IN (SELECT id FROM perms ORDER BY priority)",
+        };
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, method, DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        Assert.Contains(
+            "SELECT COUNT(*) FROM (SELECT id, name FROM users WHERE id IN (SELECT id FROM perms ORDER BY priority)) AS __nullco_count_q",
+            output);
+    }
+
+    [Fact]
+    public void EmitPage_strips_trailing_ORDER_BY_keeps_main_SELECT_intact()
+    {
+        // 本体 SELECT 側の cmd.CommandText は元 SQL (ORDER BY 含む) のまま残る
+        var method = SyncPageMethodWithPaging() with
+        {
+            Sql = "SELECT id, name FROM users ORDER BY name ASC, id DESC",
+        };
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, method, DefaultDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        // COUNT 側からは ORDER BY が消える
+        Assert.Contains(
+            "SELECT COUNT(*) FROM (SELECT id, name FROM users) AS __nullco_count_q",
+            output);
+        // SELECT 側の本体 SQL には ORDER BY が残り、 末尾に LIMIT/OFFSET が連結される
+        var selectIdx = output.IndexOf("// SELECT", System.StringComparison.Ordinal);
+        Assert.True(selectIdx > 0);
+        var selectPart = output.Substring(selectIdx);
+        Assert.Contains(
+            "cmd.CommandText = \"SELECT id, name FROM users ORDER BY name ASC, id DESC\" + \" \" + \"LIMIT \" + __limit + \" OFFSET \" + __offset;",
+            selectPart);
+    }
+
     [Fact]
     public void Generated_Page_T_method_compiles_without_CS_errors()
     {

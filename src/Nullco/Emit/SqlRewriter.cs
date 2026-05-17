@@ -30,6 +30,11 @@ internal readonly record struct SqlRewriteResult(
 internal static class SqlRewriter
 {
     public static SqlRewriteResult Analyze(string sql, IEnumerable<ParameterModel> parameters)
+        => Analyze(sql, string.IsNullOrEmpty(sql) ? System.Array.Empty<SqlToken>() : SqlTokenizer.Tokenize(sql), parameters);
+
+    // N-4: tokenize 済の token 列を受けるオーバーロード。 QueryMethodModel.SqlTokens に
+    // キャッシュされた列を流用するため caller (MethodEmitter) はこちらを優先呼び出しする。
+    public static SqlRewriteResult Analyze(string sql, IReadOnlyList<SqlToken> sqlTokens, IEnumerable<ParameterModel> parameters)
     {
         if (string.IsNullOrEmpty(sql))
         {
@@ -53,7 +58,7 @@ internal static class SqlRewriter
         var inClauseList = new List<InClauseExpansion>();
         if (collectionParams.Count > 0)
         {
-            foreach (var m in SqlTokenizer.FindInClauseExpansions(sql))
+            foreach (var m in SqlTokenizer.FindInClauseExpansions(sqlTokens))
             {
                 if (!collectionParams.Contains(m.ParamName))
                 {
@@ -66,7 +71,7 @@ internal static class SqlRewriter
         var structuralList = new List<StructuralFragmentReplacement>();
         if (structuralParams.Count > 0)
         {
-            foreach (var m in SqlTokenizer.FindStructuralPlaceholders(sql))
+            foreach (var m in SqlTokenizer.FindStructuralPlaceholders(sqlTokens))
             {
                 if (!structuralParams.Contains(m.Name))
                 {

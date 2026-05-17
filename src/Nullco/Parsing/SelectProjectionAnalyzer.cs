@@ -13,8 +13,16 @@ internal static class SelectProjectionAnalyzer
         {
             return new SelectProjectionResult(IsSelectStar: false, ColumnNames: System.Array.Empty<string>());
         }
+        return Analyze(SqlTokenizer.Tokenize(sql));
+    }
 
-        var tokens = SqlTokenizer.Tokenize(sql);
+    public static SelectProjectionResult Analyze(IReadOnlyList<SqlToken> tokens)
+    {
+        if (tokens.Count == 0)
+        {
+            return new SelectProjectionResult(IsSelectStar: false, ColumnNames: System.Array.Empty<string>());
+        }
+
         var i = FindSelectIndex(tokens);
         if (i < 0)
         {
@@ -95,14 +103,36 @@ internal static class SelectProjectionAnalyzer
         return ExpandSelectStar(sql, names);
     }
 
+    public static string ExpandSelectStar(string sql, IReadOnlyList<SqlToken> tokens, EntityShapeModel entity)
+    {
+        if (entity.Columns.Length == 0)
+        {
+            return sql;
+        }
+        var names = new string[entity.Columns.Length];
+        for (var i = 0; i < entity.Columns.Length; i++)
+        {
+            names[i] = entity.Columns[i].ColumnName;
+        }
+        return ExpandSelectStar(sql, tokens, names);
+    }
+
     public static string ExpandSelectStar(string sql, IReadOnlyList<string> entityColumnNames)
     {
         if (string.IsNullOrWhiteSpace(sql) || entityColumnNames is null || entityColumnNames.Count == 0)
         {
             return sql;
         }
+        return ExpandSelectStar(sql, SqlTokenizer.Tokenize(sql), entityColumnNames);
+    }
 
-        var tokens = SqlTokenizer.Tokenize(sql);
+    public static string ExpandSelectStar(string sql, IReadOnlyList<SqlToken> tokens, IReadOnlyList<string> entityColumnNames)
+    {
+        if (string.IsNullOrWhiteSpace(sql) || entityColumnNames is null || entityColumnNames.Count == 0 || tokens.Count == 0)
+        {
+            return sql;
+        }
+
         var selectIdx = FindOutermostStatementSelectIndex(tokens);
         if (selectIdx < 0)
         {

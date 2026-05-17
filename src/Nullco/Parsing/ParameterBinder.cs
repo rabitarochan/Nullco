@@ -27,6 +27,11 @@ internal static class ParameterBinder
     // convention is reapplied later by NamingConventionRewriter on the produced RawQueryMethod.
     // Keeping namingKind out of the signature makes that contract explicit.
     public static BindResult Bind(IMethodSymbol method, string sql, Compilation compilation, CancellationToken cancellationToken, bool isPageReturnShape = false)
+        => Bind(method, sql, sql.Length == 0 ? System.Array.Empty<SqlToken>() : SqlTokenizer.Tokenize(sql), compilation, cancellationToken, isPageReturnShape);
+
+    // N-4: tokenize 済の token 列を直接受けるオーバーロード。 caller (QueryMethodParser) が
+    // SQL を 1 回 tokenize し、 下流 helper にキャッシュ列を持ち回すために使う。
+    public static BindResult Bind(IMethodSymbol method, string sql, IReadOnlyList<SqlToken> sqlTokens, Compilation compilation, CancellationToken cancellationToken, bool isPageReturnShape = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -34,8 +39,8 @@ internal static class ParameterBinder
         var txSymbol = compilation.GetTypeByMetadataName(DbTransactionMetadataName);
         var enumeratorCancellationSymbol = compilation.GetTypeByMetadataName(EnumeratorCancellationAttributeMetadataName);
 
-        var placeholders = ExtractPlaceholders(sql);
-        var structuralPlaceholders = ExtractStructuralPlaceholders(sql);
+        var placeholders = ExtractPlaceholders(sqlTokens);
+        var structuralPlaceholders = ExtractStructuralPlaceholders(sqlTokens);
 
         string? ctName = null;
         string? txName = null;
@@ -116,7 +121,7 @@ internal static class ParameterBinder
                 new EquatableArray<string>(new[] { method.Name })));
         }
 
-        AppendPlaceholderAndUsageDiagnostics(method, sql, placeholders, resultParams, diagnostics);
+        AppendPlaceholderAndUsageDiagnostics(method, sql, sqlTokens, placeholders, resultParams, diagnostics);
 
         return new BindResult(
             Parameters: new EquatableArray<ParameterModel>(resultParams.ToArray()),
@@ -205,6 +210,7 @@ internal static class ParameterBinder
     private static void AppendPlaceholderAndUsageDiagnostics(
         IMethodSymbol method,
         string sql,
+        IReadOnlyList<SqlToken> sqlTokens,
         HashSet<string> placeholders,
         List<ParameterModel> parameters,
         List<DiagnosticInfo> diagnostics)
@@ -255,7 +261,7 @@ internal static class ParameterBinder
         // NULL005: メソッド引数 (Scalar / Poco) が SQL で未使用
         // NULL010: InClauseCollection が IN ( @name ) として使われていない
         var inClauseNames = new HashSet<string>(System.StringComparer.Ordinal);
-        foreach (var m in SqlTokenizer.FindInClauseExpansions(sql))
+        foreach (var m in SqlTokenizer.FindInClauseExpansions(sqlTokens))
         {
             inClauseNames.Add(m.ParamName);
         }
@@ -297,12 +303,17 @@ internal static class ParameterBinder
 
     internal static HashSet<string> ExtractPlaceholders(string sql)
     {
-        var set = new HashSet<string>();
         if (string.IsNullOrEmpty(sql))
         {
-            return set;
+            return new HashSet<string>();
         }
-        foreach (var name in SqlTokenizer.ExtractPlaceholderNames(sql))
+        return ExtractPlaceholders(SqlTokenizer.Tokenize(sql));
+    }
+
+    internal static HashSet<string> ExtractPlaceholders(IReadOnlyList<SqlToken> tokens)
+    {
+        var set = new HashSet<string>();
+        foreach (var name in SqlTokenizer.ExtractPlaceholderNames(tokens))
         {
             set.Add(name);
         }
@@ -319,12 +330,17 @@ internal static class ParameterBinder
 
     internal static HashSet<string> ExtractStructuralPlaceholders(string sql)
     {
-        var set = new HashSet<string>(System.StringComparer.Ordinal);
         if (string.IsNullOrEmpty(sql))
         {
-            return set;
+            return new HashSet<string>(System.StringComparer.Ordinal);
         }
-        foreach (var m in SqlTokenizer.FindStructuralPlaceholders(sql))
+        return ExtractStructuralPlaceholders(SqlTokenizer.Tokenize(sql));
+    }
+
+    internal static HashSet<string> ExtractStructuralPlaceholders(IReadOnlyList<SqlToken> tokens)
+    {
+        var set = new HashSet<string>(System.StringComparer.Ordinal);
+        foreach (var m in SqlTokenizer.FindStructuralPlaceholders(tokens))
         {
             set.Add(m.Name);
         }

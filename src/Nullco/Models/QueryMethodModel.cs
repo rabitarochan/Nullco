@@ -1,3 +1,5 @@
+using Nullco.Parsing;
+
 namespace Nullco.Models;
 
 internal readonly record struct QueryMethodModel(
@@ -11,4 +13,5 @@ internal readonly record struct QueryMethodModel(
     string? TransactionParamName,
     string? DialectTypeName,
     LocationInfo Location,
+    EquatableArray<SqlToken> SqlTokens = default,
     string? DerivationFailureReason = null);

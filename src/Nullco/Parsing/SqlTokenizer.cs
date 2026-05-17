@@ -24,12 +24,21 @@ internal readonly record struct StructuralPlaceholderMatch(string Name, int Posi
 
 internal static class SqlTokenizer
 {
+    // N-4: test hook for verifying that the pipeline tokenizes a given SQL string at most once
+    // across a full generator run. Counts are keyed by the exact SQL text so that parallel xUnit
+    // tests do not interfere with each other (tests use a unique SQL string).
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> s_tokenizeCounts
+        = new System.Collections.Concurrent.ConcurrentDictionary<string, int>(System.StringComparer.Ordinal);
+    internal static int TestHook_GetTokenizeCount(string sql) => s_tokenizeCounts.TryGetValue(sql, out var c) ? c : 0;
+    internal static void TestHook_ResetTokenizeCounts() => s_tokenizeCounts.Clear();
+
     public static IReadOnlyList<SqlToken> Tokenize(string sql)
     {
         if (string.IsNullOrEmpty(sql))
         {
             return System.Array.Empty<SqlToken>();
         }
+        s_tokenizeCounts.AddOrUpdate(sql, 1, static (_, v) => v + 1);
 
         var tokens = new List<SqlToken>();
         var i = 0;
@@ -123,8 +132,16 @@ internal static class SqlTokenizer
         {
             return false;
         }
+        return StartsWithSelect(Tokenize(sql));
+    }
 
-        var tokens = Tokenize(sql);
+    public static bool StartsWithSelect(IReadOnlyList<SqlToken> tokens)
+    {
+        if (tokens.Count == 0)
+        {
+            return false;
+        }
+
         var idx = SkipTrivia(tokens, 0);
         if (idx >= tokens.Count) return false;
 
@@ -168,9 +185,19 @@ internal static class SqlTokenizer
         {
             return System.Array.Empty<string>();
         }
-        var result = new List<string>();
-        foreach (var t in Tokenize(sql))
+        return ExtractPlaceholderNames(Tokenize(sql));
+    }
+
+    public static IReadOnlyList<string> ExtractPlaceholderNames(IReadOnlyList<SqlToken> tokens)
+    {
+        if (tokens.Count == 0)
         {
+            return System.Array.Empty<string>();
+        }
+        var result = new List<string>();
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            var t = tokens[i];
             if (t.Kind == SqlTokenKind.Placeholder)
             {
                 // t.Text は "@name" 形式
@@ -186,8 +213,16 @@ internal static class SqlTokenizer
         {
             return System.Array.Empty<InClauseMatch>();
         }
+        return FindInClauseExpansions(Tokenize(sql));
+    }
 
-        var tokens = Tokenize(sql);
+    public static IReadOnlyList<InClauseMatch> FindInClauseExpansions(IReadOnlyList<SqlToken> tokens)
+    {
+        if (tokens.Count == 0)
+        {
+            return System.Array.Empty<InClauseMatch>();
+        }
+
         var result = new List<InClauseMatch>();
 
         for (var i = 0; i < tokens.Count; i++)
@@ -212,14 +247,127 @@ internal static class SqlTokenizer
         return result;
     }
 
+    /// <summary>
+    /// 最外 (= 括弧深度 0) で最後の文 (`;` で区切られた最後の文) の末尾近傍に出現する
+    /// `ORDER BY ...` 句を除去した SQL を返す。 該当箇所が無ければ入力をそのまま返す。
+    /// 末尾の `;` および trailing whitespace/comment は保持しない。 サブクエリ内 / CTE 定義内の
+    /// `ORDER BY` は対象外。 主に `Page&lt;T&gt;` の COUNT wrap 用 (subquery 内の ORDER BY が
+    /// 意味を持たない dialect 向け) 派生クエリ生成で使用する。
+    /// </summary>
+    public static string StripTrailingOrderBy(string sql)
+    {
+        if (string.IsNullOrEmpty(sql))
+        {
+            return sql;
+        }
+        return StripTrailingOrderBy(sql, Tokenize(sql));
+    }
+
+    public static string StripTrailingOrderBy(string sql, IReadOnlyList<SqlToken> tokens)
+    {
+        if (string.IsNullOrEmpty(sql) || tokens.Count == 0)
+        {
+            return sql;
+        }
+
+        // 最後の文の開始 (depth 0 の最後の `;` の直後 — ただし `;` 以降が trivia のみなら
+        // その `;` は文末扱いとし、 statementStart は更新しない) を求める
+        var statementStart = 0;
+        var depth = 0;
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            var t = tokens[i];
+            if (t.Kind == SqlTokenKind.Punctuation)
+            {
+                if (t.Text == "(") depth++;
+                else if (t.Text == ")") depth--;
+                else if (depth == 0 && t.Text == ";")
+                {
+                    var afterSemi = SkipTrivia(tokens, i + 1);
+                    if (afterSemi < tokens.Count)
+                    {
+                        statementStart = i + 1;
+                    }
+                }
+            }
+        }
+
+        // 最後の文の中で depth 0 の `ORDER BY` を末尾近傍から逆走で探す
+        depth = 0;
+        // 末尾までスキャンしながら depth を立て直す必要があるため、 順方向で depth を追従しつつ
+        // 最後の depth 0 の ORDER BY のインデックスを記録する。
+        var orderIdx = -1;
+        for (var i = statementStart; i < tokens.Count; i++)
+        {
+            var t = tokens[i];
+            if (t.Kind == SqlTokenKind.Punctuation)
+            {
+                if (t.Text == "(") depth++;
+                else if (t.Text == ")") depth--;
+                continue;
+            }
+            if (depth != 0)
+            {
+                continue;
+            }
+            if (t.Kind == SqlTokenKind.Keyword && Eq(t.Text, "ORDER"))
+            {
+                var byIdx = SkipTrivia(tokens, i + 1);
+                if (byIdx < tokens.Count
+                    && tokens[byIdx].Kind == SqlTokenKind.Keyword
+                    && Eq(tokens[byIdx].Text, "BY"))
+                {
+                    orderIdx = i;
+                }
+            }
+        }
+
+        if (orderIdx < 0)
+        {
+            return sql;
+        }
+
+        // ORDER BY 句の終端は: 次の depth 0 の `;` まで、 もしくは末尾。
+        // (本実装は v3.0 時点では LIMIT/OFFSET 等の後置句は想定外。 Page<T> COUNT wrap 用
+        // 派生クエリは元 SQL の末尾 ORDER BY が単独で残っているケースを対象とする。)
+        // ORDER BY 句の直前の trailing whitespace も削る。
+        var cutFrom = orderIdx;
+        // 先行 trivia (whitespace / comment) を含めて削るため、 cutFrom の手前の trivia を巻き戻す
+        while (cutFrom > 0)
+        {
+            var prevKind = tokens[cutFrom - 1].Kind;
+            if (prevKind == SqlTokenKind.Whitespace
+                || prevKind == SqlTokenKind.LineComment
+                || prevKind == SqlTokenKind.BlockComment)
+            {
+                cutFrom--;
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        var startPos = tokens[cutFrom].Position;
+        return sql.Substring(0, startPos);
+    }
+
     public static IReadOnlyList<StructuralPlaceholderMatch> FindStructuralPlaceholders(string sql)
     {
         if (string.IsNullOrEmpty(sql))
         {
             return System.Array.Empty<StructuralPlaceholderMatch>();
         }
+        return FindStructuralPlaceholders(Tokenize(sql));
+    }
 
-        var tokens = Tokenize(sql);
+    public static IReadOnlyList<StructuralPlaceholderMatch> FindStructuralPlaceholders(IReadOnlyList<SqlToken> tokens)
+    {
+        if (tokens.Count == 0)
+        {
+            return System.Array.Empty<StructuralPlaceholderMatch>();
+        }
+
         var result = new List<StructuralPlaceholderMatch>();
         for (var i = 0; i + 2 < tokens.Count; i++)
         {

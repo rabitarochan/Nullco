@@ -213,8 +213,23 @@ public class NullcoSourceGenerator : IIncrementalGenerator
         var expandedSql = raw.Method.Entity is { } shape && !string.IsNullOrWhiteSpace(resolvedSql)
             ? SelectProjectionAnalyzer.ExpandSelectStar(resolvedSql, shape)
             : resolvedSql;
-        var newMethod = raw.Method with { Sql = expandedSql };
+        // N-4: AdditionalTexts 合流で SQL が確定したので tokens を作り直して持ち回す
+        var tokens = string.IsNullOrEmpty(expandedSql)
+            ? EquatableArray<SqlToken>.Empty
+            : new EquatableArray<SqlToken>(TokensArray(expandedSql));
+        var newMethod = raw.Method with { Sql = expandedSql, SqlTokens = tokens };
         return raw with { Method = newMethod };
+    }
+
+    private static SqlToken[] TokensArray(string sql)
+    {
+        var list = SqlTokenizer.Tokenize(sql);
+        var arr = new SqlToken[list.Count];
+        for (var i = 0; i < list.Count; i++)
+        {
+            arr[i] = list[i];
+        }
+        return arr;
     }
 
     private static EquatableArray<DiagnosticInfo> AppendDiagnostic(EquatableArray<DiagnosticInfo> existing, DiagnosticInfo extra)
