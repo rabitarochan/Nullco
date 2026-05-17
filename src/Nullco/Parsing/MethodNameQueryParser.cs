@@ -167,7 +167,7 @@ internal static class MethodNameQueryParser
         {
             var orderBySuffix = rest.Substring(orderByIdx + "OrderBy".Length);
             rest = rest.Substring(0, orderByIdx);
-            orderByClause = BuildOrderByClause(orderBySuffix, entity);
+            orderByClause = BuildOrderByClause(orderBySuffix, entity, dialect);
             if (orderByClause is null)
             {
                 failureReason = "OrderBy property '" + orderBySuffix + "' not found on entity '" + entityClassName + "'";
@@ -212,13 +212,18 @@ internal static class MethodNameQueryParser
                 whereSb.Append(pred.Connector == Conn.And ? " AND " : " OR ");
             }
 
+            // v3.2 PR#12: column 名は dialect.QuoteIdentifier を経由して emit する。
+            // 結果として PostgreSql/Oracle は "user_name"、 SqlServer/Sqlite は [user_name]、
+            // DefaultDialect は素 (user_name) を返す。 SQL キーワード (AND/OR/IS NULL/BETWEEN/LIKE 等)
+            // は quote 対象外で、 column 名のみを quote する。
+            var quotedCol = dialect.QuoteIdentifier(column.Value.ColumnName);
             switch (pred.Operator)
             {
                 case DerivedPredicateOperator.IsNull:
-                    whereSb.Append(column.Value.ColumnName).Append(" IS NULL");
+                    whereSb.Append(quotedCol).Append(" IS NULL");
                     break;
                 case DerivedPredicateOperator.IsNotNull:
-                    whereSb.Append(column.Value.ColumnName).Append(" IS NOT NULL");
+                    whereSb.Append(quotedCol).Append(" IS NOT NULL");
                     break;
                 case DerivedPredicateOperator.Between:
                     {
@@ -230,7 +235,7 @@ internal static class MethodNameQueryParser
                             failureReason = "Between predicate '" + pred.PropName + "' requires 2 method parameters";
                             return null;
                         }
-                        whereSb.Append(column.Value.ColumnName).Append(" BETWEEN ")
+                        whereSb.Append(quotedCol).Append(" BETWEEN ")
                                .Append(dialect.ParameterPrefix).Append(pLow.Value.Name)
                                .Append(" AND ").Append(dialect.ParameterPrefix).Append(pHigh.Value.Name);
                         derived.Add(new DerivedParameter(pLow.Value.Name, column.Value.ColumnName));
@@ -241,7 +246,7 @@ internal static class MethodNameQueryParser
                     {
                         var p = MatchParamByName(parameters, ToCamel(pred.PropName));
                         if (p is null) { failureReason = MissingParamReason(pred); return null; }
-                        whereSb.Append(column.Value.ColumnName).Append(" LIKE ").Append(dialect.ParameterPrefix).Append(p.Value.Name);
+                        whereSb.Append(quotedCol).Append(" LIKE ").Append(dialect.ParameterPrefix).Append(p.Value.Name);
                         derived.Add(new DerivedParameter(p.Value.Name, column.Value.ColumnName));
                         break;
                     }
@@ -249,7 +254,7 @@ internal static class MethodNameQueryParser
                     {
                         var p = MatchParamByName(parameters, ToCamel(pred.PropName));
                         if (p is null) { failureReason = MissingParamReason(pred); return null; }
-                        whereSb.Append(column.Value.ColumnName).Append(" NOT LIKE ").Append(dialect.ParameterPrefix).Append(p.Value.Name);
+                        whereSb.Append(quotedCol).Append(" NOT LIKE ").Append(dialect.ParameterPrefix).Append(p.Value.Name);
                         derived.Add(new DerivedParameter(p.Value.Name, column.Value.ColumnName));
                         break;
                     }
@@ -257,7 +262,7 @@ internal static class MethodNameQueryParser
                     {
                         var p = MatchParamByName(parameters, ToCamel(pred.PropName));
                         if (p is null) { failureReason = MissingParamReason(pred); return null; }
-                        whereSb.Append(column.Value.ColumnName).Append(" IN (").Append(dialect.ParameterPrefix).Append(p.Value.Name).Append(')');
+                        whereSb.Append(quotedCol).Append(" IN (").Append(dialect.ParameterPrefix).Append(p.Value.Name).Append(')');
                         derived.Add(new DerivedParameter(p.Value.Name, column.Value.ColumnName));
                         break;
                     }
@@ -265,7 +270,7 @@ internal static class MethodNameQueryParser
                     {
                         var p = MatchParamByName(parameters, ToCamel(pred.PropName));
                         if (p is null) { failureReason = MissingParamReason(pred); return null; }
-                        whereSb.Append(column.Value.ColumnName).Append(" NOT IN (").Append(dialect.ParameterPrefix).Append(p.Value.Name).Append(')');
+                        whereSb.Append(quotedCol).Append(" NOT IN (").Append(dialect.ParameterPrefix).Append(p.Value.Name).Append(')');
                         derived.Add(new DerivedParameter(p.Value.Name, column.Value.ColumnName));
                         break;
                     }
@@ -273,7 +278,7 @@ internal static class MethodNameQueryParser
                     {
                         var p = MatchParamByName(parameters, ToCamel(pred.PropName));
                         if (p is null) { failureReason = MissingParamReason(pred); return null; }
-                        whereSb.Append(column.Value.ColumnName).Append(" != ").Append(dialect.ParameterPrefix).Append(p.Value.Name);
+                        whereSb.Append(quotedCol).Append(" != ").Append(dialect.ParameterPrefix).Append(p.Value.Name);
                         derived.Add(new DerivedParameter(p.Value.Name, column.Value.ColumnName));
                         break;
                     }
@@ -296,7 +301,7 @@ internal static class MethodNameQueryParser
                             _ => "Contains",
                         };
                         var localName = "__" + p.Value.Name + suffix;
-                        whereSb.Append(column.Value.ColumnName).Append(" LIKE ").Append(dialect.ParameterPrefix).Append(localName);
+                        whereSb.Append(quotedCol).Append(" LIKE ").Append(dialect.ParameterPrefix).Append(localName);
                         derived.Add(new DerivedParameter(localName, column.Value.ColumnName));
                         wraps.Add(new DerivedWrapParameter(localName, p.Value.Name, wrapKind));
                         break;
@@ -311,7 +316,7 @@ internal static class MethodNameQueryParser
                             failureReason = "no method parameter matches predicate '" + pred.PropName + "' (expected parameter named '" + paramName + "')";
                             return null;
                         }
-                        whereSb.Append(column.Value.ColumnName).Append(" = ")
+                        whereSb.Append(quotedCol).Append(" = ")
                                .Append(dialect.ParameterPrefix).Append(matched.Value.Name);
                         derived.Add(new DerivedParameter(matched.Value.Name, column.Value.ColumnName));
                         break;
@@ -336,14 +341,17 @@ internal static class MethodNameQueryParser
         }
 
         var tableName = ResolveTableName(entity, entityClassName, namingKind);
+        // v3.2 PR#12: table 名も dialect 経由で quote。 PostgreSql/Oracle で mixed-case
+        // table 名 (例 "UserAccount") が正しく case-preserving に emit されるために必要。
+        var quotedTable = dialect.QuoteIdentifier(tableName);
         var whereClause = hasAllOnly ? string.Empty : " WHERE " + whereSb.ToString();
         var baseSql = verb switch
         {
-            Verb.Count => "SELECT COUNT(*) FROM " + tableName + whereClause,
-            Verb.Delete => "DELETE FROM " + tableName + whereClause,
-            Verb.Update => "UPDATE " + tableName + " SET " + updateSetColumn!.Value.ColumnName + " = "
+            Verb.Count => "SELECT COUNT(*) FROM " + quotedTable + whereClause,
+            Verb.Delete => "DELETE FROM " + quotedTable + whereClause,
+            Verb.Update => "UPDATE " + quotedTable + " SET " + dialect.QuoteIdentifier(updateSetColumn!.Value.ColumnName) + " = "
                            + dialect.ParameterPrefix + updateSetParamName + whereClause,
-            _ => "SELECT " + BuildSelectList(entity) + " FROM " + tableName + whereClause,
+            _ => "SELECT " + BuildSelectList(entity, dialect) + " FROM " + quotedTable + whereClause,
         };
         // Update verb の場合は SET parameter を derived に追加 (順序: predicate → SET の順で詰まる)
         if (verb == Verb.Update && updateSetColumn is not null && updateSetParamName is not null)
@@ -432,7 +440,7 @@ internal static class MethodNameQueryParser
     /// 例: "CreatedAtDescThenByName" → "created_at DESC, name ASC"
     /// 単一キーの場合は従来通り 1 要素を出す。 一つでもキー解決失敗があれば null。
     /// </summary>
-    private static string? BuildOrderByClause(string suffix, EntityShapeModel entity)
+    private static string? BuildOrderByClause(string suffix, EntityShapeModel entity, IDialect dialect)
     {
         if (suffix.Length == 0)
         {
@@ -476,7 +484,9 @@ internal static class MethodNameQueryParser
                 return null;
             }
             if (i > 0) sb.Append(", ");
-            sb.Append(col.Value.ColumnName).Append(' ').Append(direction);
+            // v3.2 PR#12: ORDER BY 句の column 名も dialect 経由で quote する。
+            // ASC/DESC は SQL キーワードなので quote 対象外。
+            sb.Append(dialect.QuoteIdentifier(col.Value.ColumnName)).Append(' ').Append(direction);
         }
         return sb.ToString();
     }
@@ -735,13 +745,16 @@ internal static class MethodNameQueryParser
         return NamingConvention.Convert(namingKind, entityClassName);
     }
 
-    private static string BuildSelectList(EntityShapeModel entity)
+    private static string BuildSelectList(EntityShapeModel entity, IDialect dialect)
     {
+        // v3.2 PR#12: SELECT list の各 column 名を dialect 経由で quote する。
+        // ", " 区切りで join し、 PostgreSql/Oracle なら "id", "name"、 SqlServer/Sqlite なら
+        // [id], [name]、 DefaultDialect なら素 (id, name) を返す。
         var sb = new StringBuilder();
         for (var i = 0; i < entity.Columns.Length; i++)
         {
             if (i > 0) sb.Append(", ");
-            sb.Append(entity.Columns[i].ColumnName);
+            sb.Append(dialect.QuoteIdentifier(entity.Columns[i].ColumnName));
         }
         return sb.ToString();
     }

@@ -505,7 +505,8 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
     public void Generator_derives_PageFindByEmail_with_SqlServer_dialect_emits_at_prefix_and_OFFSET_FETCH()
     {
         // dialect-aware derivation の検証: [NullcoDialect("SqlServer")] を class に付与すると
-        // @ prefix (SqlServer のパラメータ prefix) と OFFSET...ROWS / FETCH NEXT...ROWS が出ること
+        // @ prefix (SqlServer のパラメータ prefix) と OFFSET...ROWS / FETCH NEXT...ROWS が出ること。
+        // v3.2 PR#12: column / table 名は SqlServer の [bracket] quote 形式で emit される。
         var source = $$"""
             using System.Data.Common;
             using Nullco;
@@ -523,9 +524,9 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
         var result = RunGenerator(source);
         var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
         var text = tree.GetText().ToString();
-        // SqlServer は @ prefix
-        Assert.Contains("WHERE email = @email", text);
-        Assert.Contains("ORDER BY id ASC", text);
+        // SqlServer は @ prefix、 column 名は [bracket] quote
+        Assert.Contains("WHERE [email] = @email", text);
+        Assert.Contains("ORDER BY [id] ASC", text);
         // SqlServer の OFFSET / FETCH 構文 (FormatLimitClause)
         Assert.Contains("OFFSET", text);
         Assert.Contains("FETCH NEXT", text);
@@ -534,6 +535,7 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
     [Fact]
     public void Generator_derives_PageFindByEmail_with_PostgreSql_dialect_emits_colon_prefix()
     {
+        // v3.2 PR#12: column / table 名は PostgreSql の "double-quote" 形式で emit される。
         var source = $$"""
             using System.Data.Common;
             using Nullco;
@@ -551,8 +553,9 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
         var result = RunGenerator(source);
         var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
         var text = tree.GetText().ToString();
-        // PostgreSql は : prefix
-        Assert.Contains("WHERE email = :email", text);
+        // PostgreSql は : prefix、 column 名は "double-quote" 形式。
+        // 生成された C# string literal 内では " が \" にエスケープされる。
+        Assert.Contains("WHERE \\\"email\\\" = :email", text);
     }
 
     [Fact]

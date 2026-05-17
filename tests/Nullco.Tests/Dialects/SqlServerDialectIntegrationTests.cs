@@ -68,4 +68,42 @@ public class SqlServerDialectIntegrationTests : GeneratorTestBase
             generated);
         Assert.DoesNotContain("ROWS FETCH NEXT", generated);
     }
+
+    // v3.2 PR#12: SqlServer で derived query の column / table 名が [bracket] 形式で emit され、
+    // mixed-case identifier (UserName → user_name) が動く事を確認する。
+    private const string DerivedQueryRepositorySource = """
+        using System.Data.Common;
+        using Nullco;
+
+        namespace Sample;
+
+        public class User
+        {
+            public int Id { get; init; }
+            public string UserName { get; init; } = "";
+        }
+
+        [NullcoDialect("SqlServer")]
+        public partial class UserRepository
+        {
+            private DbConnection _connection = null!;
+
+            public partial User? FindByUserName(string userName);
+        }
+        """;
+
+    [Fact]
+    public void SqlServerDialect_quotes_column_and_table_identifiers_in_derived_query()
+    {
+        var (driver, _) = RunGeneratorWithDiagnostics(DerivedQueryRepositorySource);
+
+        var generated = driver.GeneratedTrees
+            .First(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"))
+            .ToString();
+
+        // SqlServer は [bracket] quote。 SELECT list / FROM / WHERE 句で identifier が quote される。
+        Assert.Contains("[id], [user_name]", generated);
+        Assert.Contains("FROM [user]", generated);
+        Assert.Contains("WHERE [user_name] = @userName", generated);
+    }
 }

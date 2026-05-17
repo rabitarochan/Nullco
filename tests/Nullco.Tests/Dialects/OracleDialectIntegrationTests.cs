@@ -77,9 +77,7 @@ public class OracleDialectIntegrationTests : GeneratorTestBase
     {
         // v3.1 PR#8: method-name derived query で生成される CommandText の WHERE 句に
         // Oracle の ":name" placeholder が現れる (Default/SqlServer の "@name" ではない、 PostgreSql と同形式)。
-        // 注意: column / table 名の QuoteIdentifier 適用 ("user_name" の double-quote 等) は
-        // derived query path 全体への波及があるため本 PR スコープ外。 OracleDialect の
-        // QuoteIdentifier 自体は unit test (OracleDialectTests) でカバー済。
+        // v3.2 PR#12: column / table 名は Oracle の "double-quote" 形式で emit される。
         var (driver, _) = RunGeneratorWithDiagnostics(DerivedQueryRepositorySource);
 
         var generated = driver.GeneratedTrees
@@ -90,5 +88,23 @@ public class OracleDialectIntegrationTests : GeneratorTestBase
         Assert.Contains(":userName", generated);
         // SqlServer / Default の "@userName" placeholder は出ない。
         Assert.DoesNotContain("@userName", generated);
+    }
+
+    // v3.2 PR#12: Oracle で derived query の column / table 名が "double-quote" 形式で emit され、
+    // mixed-case identifier (UserName → user_name) が case-preserving に動く事を確認する。
+    [Fact]
+    public void OracleDialect_quotes_column_and_table_identifiers_in_derived_query()
+    {
+        var (driver, _) = RunGeneratorWithDiagnostics(DerivedQueryRepositorySource);
+
+        var generated = driver.GeneratedTrees
+            .First(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"))
+            .ToString();
+
+        // SELECT list / FROM / WHERE 句に "double-quote" 形式の identifier が出ること。
+        // 生成された C# string literal 内では " が \" にエスケープされる。
+        Assert.Contains("\\\"id\\\", \\\"user_name\\\"", generated);
+        Assert.Contains("FROM \\\"user\\\"", generated);
+        Assert.Contains("WHERE \\\"user_name\\\" = :userName", generated);
     }
 }
