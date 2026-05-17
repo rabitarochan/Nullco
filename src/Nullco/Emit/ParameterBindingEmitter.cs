@@ -109,7 +109,7 @@ internal static class ParameterBindingEmitter
         var mapping = dialect.ResolveTypeMapping(typeFullName, isEnum);
         var conversion = TryBuildValueConversion(mapping.StorageKind, typeFullName, isEnum, enumUnderlyingTypeFullName);
 
-        if (conversion is null || string.IsNullOrEmpty(mapping.DbType))
+        if (conversion is null || string.IsNullOrEmpty(mapping.NativeTypeName))
         {
             // 既存挙動: そのまま渡す
             if (isNullable)

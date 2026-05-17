@@ -1,3 +1,4 @@
+using System.Data;
 using Nullco.Dialects;
 
 namespace Nullco.Tests.Dialects;
@@ -22,35 +23,15 @@ public class SqliteDialectTests
     }
 
     [Fact]
-    public void Sqlite_FormatLimit_with_limit_only_returns_LIMIT_N()
+    public void Sqlite_FormatLimitClause_emits_LIMIT_OFFSET_concat_expression()
     {
+        // v3.1 N-7: FormatLimitClause は emit 時に渡される runtime 変数名から
+        // SQL fragment を組み立てる C# 式文字列を返す。
         var dialect = SqliteDialect.Instance;
 
-        Assert.Equal("LIMIT 5", dialect.FormatLimit(5, null));
-    }
+        var expression = dialect.FormatLimitClause("__limit", "__offset");
 
-    [Fact]
-    public void Sqlite_FormatLimit_with_limit_and_offset_returns_LIMIT_N_OFFSET_M()
-    {
-        var dialect = SqliteDialect.Instance;
-
-        Assert.Equal("LIMIT 5 OFFSET 10", dialect.FormatLimit(5, 10));
-    }
-
-    [Fact]
-    public void Sqlite_FormatLimit_with_offset_only_uses_LIMIT_minus1()
-    {
-        var dialect = SqliteDialect.Instance;
-
-        Assert.Equal("LIMIT -1 OFFSET 10", dialect.FormatLimit(null, 10));
-    }
-
-    [Fact]
-    public void Sqlite_FormatLimit_with_neither_returns_empty()
-    {
-        var dialect = SqliteDialect.Instance;
-
-        Assert.Equal(string.Empty, dialect.FormatLimit(null, null));
+        Assert.Equal("\"LIMIT \" + __limit + \" OFFSET \" + __offset", expression);
     }
 
     [Fact]
@@ -60,7 +41,8 @@ public class SqliteDialectTests
 
         var mapping = dialect.ResolveTypeMapping("System.Int32");
 
-        Assert.Equal("INTEGER", mapping.DbType);
+        Assert.Equal(DbType.Int64, mapping.DbType);
+        Assert.Equal("INTEGER", mapping.NativeTypeName);
         Assert.Equal(TypeStorageKind.Native, mapping.StorageKind);
     }
 
@@ -71,7 +53,8 @@ public class SqliteDialectTests
 
         var mapping = dialect.ResolveTypeMapping("System.String");
 
-        Assert.Equal("TEXT", mapping.DbType);
+        Assert.Equal(DbType.String, mapping.DbType);
+        Assert.Equal("TEXT", mapping.NativeTypeName);
         Assert.Equal(TypeStorageKind.Native, mapping.StorageKind);
     }
 
@@ -82,7 +65,8 @@ public class SqliteDialectTests
 
         var mapping = dialect.ResolveTypeMapping("System.Guid");
 
-        Assert.Equal("TEXT", mapping.DbType);
+        Assert.Equal(DbType.String, mapping.DbType);
+        Assert.Equal("TEXT", mapping.NativeTypeName);
         Assert.Equal(TypeStorageKind.TextStored, mapping.StorageKind);
     }
 
@@ -93,7 +77,8 @@ public class SqliteDialectTests
 
         var mapping = dialect.ResolveTypeMapping("System.DateOnly");
 
-        Assert.Equal("TEXT", mapping.DbType);
+        Assert.Equal(DbType.String, mapping.DbType);
+        Assert.Equal("TEXT", mapping.NativeTypeName);
         Assert.Equal(TypeStorageKind.TextStored, mapping.StorageKind);
     }
 
@@ -104,7 +89,8 @@ public class SqliteDialectTests
 
         var mapping = dialect.ResolveTypeMapping("System.DateTimeOffset");
 
-        Assert.Equal("TEXT", mapping.DbType);
+        Assert.Equal(DbType.String, mapping.DbType);
+        Assert.Equal("TEXT", mapping.NativeTypeName);
         Assert.Equal(TypeStorageKind.TextStored, mapping.StorageKind);
     }
 
@@ -115,7 +101,8 @@ public class SqliteDialectTests
 
         var mapping = dialect.ResolveTypeMapping("System.Boolean");
 
-        Assert.Equal("INTEGER", mapping.DbType);
+        Assert.Equal(DbType.Int64, mapping.DbType);
+        Assert.Equal("INTEGER", mapping.NativeTypeName);
         Assert.Equal(TypeStorageKind.IntegerStored, mapping.StorageKind);
     }
 
@@ -126,7 +113,8 @@ public class SqliteDialectTests
 
         var mapping = dialect.ResolveTypeMapping("MyApp.UserStatus", isEnum: true);
 
-        Assert.Equal("INTEGER", mapping.DbType);
+        Assert.Equal(DbType.Int64, mapping.DbType);
+        Assert.Equal("INTEGER", mapping.NativeTypeName);
         Assert.Equal(TypeStorageKind.IntegerStored, mapping.StorageKind);
     }
 
@@ -137,7 +125,8 @@ public class SqliteDialectTests
 
         var mapping = dialect.ResolveTypeMapping("MyApp.SomeUnknownType");
 
-        Assert.Equal(string.Empty, mapping.DbType);
+        Assert.Equal(DbType.Object, mapping.DbType);
+        Assert.Equal(string.Empty, mapping.NativeTypeName);
         Assert.Equal(TypeStorageKind.Native, mapping.StorageKind);
     }
 }

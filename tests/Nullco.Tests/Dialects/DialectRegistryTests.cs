@@ -41,17 +41,29 @@ public class DialectRegistryTests
     }
 
     [Theory]
-    [InlineData("SqlServer")]
-    [InlineData("sqlserver")]
     [InlineData("PostgreSql")]
     [InlineData("postgresql")]
     [InlineData("MySql")]
     [InlineData("mysql")]
     public void Resolve_returns_DefaultDialect_for_known_stub_names(string name)
     {
+        // PR#6 時点で PostgreSql / MySql は本格実装前のため DefaultDialect に fall-back する。
         var dialect = DialectRegistry.Resolve(name);
 
         Assert.Same(DefaultDialect.Instance, dialect);
+    }
+
+    [Theory]
+    [InlineData("SqlServer")]
+    [InlineData("sqlserver")]
+    [InlineData("SQLSERVER")]
+    [InlineData("sQlServer")]
+    public void Resolve_SqlServer_returns_SqlServerDialect_Instance(string name)
+    {
+        // v3.1 PR#6 H-6: SqlServer は本格 dialect 解決。
+        var dialect = DialectRegistry.Resolve(name);
+
+        Assert.Same(SqlServerDialect.Instance, dialect);
     }
 
     [Theory]

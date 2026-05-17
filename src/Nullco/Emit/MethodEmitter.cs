@@ -442,12 +442,8 @@ internal static class MethodEmitter
 
     private static string FormatLimitLiteral(IDialect dialect)
     {
-        // dialect.FormatLimit は string を返すが、 LIMIT N OFFSET M の形に値を埋め込みたい。
-        // 実行時に値を組み立てるため、SqliteDialect / DefaultDialect の標準 LIMIT 句構造に依存。
-        // ここでは "LIMIT " + __limit + " OFFSET " + __offset の C# 連結を emit。
-        // dialect の ParameterPrefix と同様、 PaginationSyntax は標準形のみ採用 (v2.3 初版)。
-        _ = dialect;
-        return "\"LIMIT \" + __limit + \" OFFSET \" + __offset";
+        // v3.1 N-7: dialect 固有の OFFSET/LIMIT C# 連結式を取得する。
+        return dialect.FormatLimitClause("__limit", "__offset");
     }
 
     // ---------- AsyncEnumerable ----------

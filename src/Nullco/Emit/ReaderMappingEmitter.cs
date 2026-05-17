@@ -127,8 +127,8 @@ internal static class ReaderMappingEmitter
         if (dialect is not null)
         {
             var mapping = dialect.ResolveTypeMapping(col.MemberTypeFullName, col.IsEnum);
-            // DefaultDialect (DbType="") is unimplemented through v2.4; fall back to the existing ReaderMethodMap.
-            if (!string.IsNullOrEmpty(mapping.DbType))
+            // DefaultDialect (NativeTypeName="") is unimplemented through v2.4; fall back to the existing ReaderMethodMap.
+            if (!string.IsNullOrEmpty(mapping.NativeTypeName))
             {
                 var typed = TryBuildStorageKindExpression(col, oVar, reader, mapping.StorageKind);
                 if (typed is not null)

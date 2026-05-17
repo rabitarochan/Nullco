@@ -1,3 +1,5 @@
+using System.Data;
+
 namespace Nullco.Dialects;
 
 internal sealed class DefaultDialect : IDialect
@@ -10,14 +12,9 @@ internal sealed class DefaultDialect : IDialect
 
     public string QuoteIdentifier(string identifier) => identifier;
 
-    public string FormatLimit(int? limit, int? offset)
-    {
-        if (limit is null && offset is null) return string.Empty;
-        if (limit is null) return "OFFSET " + offset;
-        if (offset is null) return "LIMIT " + limit;
-        return "LIMIT " + limit + " OFFSET " + offset;
-    }
+    public string FormatLimitClause(string limitExpression, string offsetExpression) =>
+        "\"LIMIT \" + " + limitExpression + " + \" OFFSET \" + " + offsetExpression;
 
     public TypeMapping ResolveTypeMapping(string clrTypeFullName, bool isEnum = false) =>
-        new(string.Empty, TypeStorageKind.Native);
+        new(DbType.Object, string.Empty, TypeStorageKind.Native);
 }
