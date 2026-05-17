@@ -32,7 +32,9 @@ public class ObservabilityEndToEndTests
     [Fact]
     public async Task Activity_is_emitted_with_expected_tags_for_scalar_query()
     {
-        var activities = new List<Activity>();
+        // ActivityListener callbacks fire from arbitrary threads (xunit 並列実行下では他テストの Nullco activity も
+        // 同じ listener に届く)。 List<T>.Add は thread-unsafe なので ConcurrentBag を使う。
+        var activities = new System.Collections.Concurrent.ConcurrentBag<Activity>();
         using var listener = new ActivityListener
         {
             ShouldListenTo = src => src.Name == "Nullco",
@@ -47,7 +49,6 @@ public class ObservabilityEndToEndTests
         var count = repo.Count();
 
         Assert.Equal(2, count);
-        // 1 件以上の Activity が記録される
         Assert.NotEmpty(activities);
         var countActivity = activities.FirstOrDefault(a => a.OperationName == "UserRepository.Count");
         Assert.NotNull(countActivity);
@@ -66,7 +67,7 @@ public class ObservabilityEndToEndTests
     [Fact]
     public async Task Activity_db_system_tag_is_sqlite_when_NullcoDialect_attribute_is_set()
     {
-        var activities = new List<Activity>();
+        var activities = new System.Collections.Concurrent.ConcurrentBag<Activity>();
         using var listener = new ActivityListener
         {
             ShouldListenTo = src => src.Name == "Nullco",
