@@ -4,16 +4,17 @@ using System.Collections.Generic;
 namespace Nullco.Parsing;
 
 /// <summary>
-/// v3.2 PR#13: 動的 WHERE DSL (MyBatis 風)。
-/// 文法は <c>{{if &lt;simple-condition&gt;}} ... {{/if}}</c> のフラット構造のみ。
-/// <c>&amp;&amp;</c>/<c>||</c>/否定/ネスト/<c>{{else}}</c> は v3.2 範囲外。
-/// 条件式は <c>&lt;paramName&gt; &lt;op&gt; &lt;literal&gt;</c> 1 組のみ。
+/// v3.2 PR#13: 動的 WHERE DSL (MyBatis 風) parser。
+/// v3.4 PR#26 拡張: 複合条件 (<c>&amp;&amp;</c>/<c>||</c>/<c>!</c>/括弧) と <c>{{else}}</c> 分岐をサポート。
+/// 文法は <c>{{if &lt;bool-expr&gt;}} then [{{else}} else] {{/if}}</c> のフラット構造のみ。
+/// ネスト ({{if}} 内 {{if}}) と {{elseif}} は v3.4 範囲外 (NULL017 で reject)。
+/// 比較 atom の左辺は method parameter (scalar)、 右辺は null/int/string/bool literal 1 個。
 /// </summary>
 internal enum DynamicBlockKind
 {
     /// <summary>動的構文を含まない素の SQL 断片。</summary>
     Static,
-    /// <summary><c>{{if cond}}...{{/if}}</c> ブロックの本体。</summary>
+    /// <summary><c>{{if cond}}...[{{else}}...]{{/if}}</c> ブロックの本体。</summary>
     If,
 }
 
@@ -37,6 +38,7 @@ internal enum DynamicLiteralKind
 
 /// <summary>
 /// 動的 WHERE の単純比較条件 <c>paramName op literal</c>。
+/// v3.4 PR#26 以降は <see cref="BoolExpr"/> ツリーの末端 atom として保持される。
 /// </summary>
 internal readonly record struct DynamicCondition(
     string ParamName,
@@ -44,10 +46,97 @@ internal readonly record struct DynamicCondition(
     DynamicLiteralKind LiteralKind,
     string? LiteralValue);
 
+/// <summary>
+/// v3.4 PR#26: 動的 WHERE の boolean 式 AST 基底。
+/// 派生: <see cref="BoolExprComparison"/>, <see cref="BoolExprNot"/>, <see cref="BoolExprAnd"/>,
+/// <see cref="BoolExprOr"/>, <see cref="BoolExprGroup"/>。
+/// </summary>
+internal abstract class BoolExpr
+{
+    /// <summary>
+    /// この AST に登場する全ての比較 atom (左辺 paramName) を列挙する。
+    /// 重複は呼び出し側で除去すること。
+    /// </summary>
+    public IEnumerable<DynamicCondition> EnumerateComparisons()
+    {
+        return EnumerateComparisonsCore(this);
+    }
+
+    private static IEnumerable<DynamicCondition> EnumerateComparisonsCore(BoolExpr node)
+    {
+        switch (node)
+        {
+            case BoolExprComparison c:
+                yield return c.Condition;
+                break;
+            case BoolExprNot n:
+                foreach (var x in EnumerateComparisonsCore(n.Operand)) yield return x;
+                break;
+            case BoolExprGroup g:
+                foreach (var x in EnumerateComparisonsCore(g.Inner)) yield return x;
+                break;
+            case BoolExprAnd a:
+                foreach (var x in EnumerateComparisonsCore(a.Left)) yield return x;
+                foreach (var x in EnumerateComparisonsCore(a.Right)) yield return x;
+                break;
+            case BoolExprOr o:
+                foreach (var x in EnumerateComparisonsCore(o.Left)) yield return x;
+                foreach (var x in EnumerateComparisonsCore(o.Right)) yield return x;
+                break;
+        }
+    }
+}
+
+internal sealed class BoolExprComparison : BoolExpr
+{
+    public BoolExprComparison(DynamicCondition condition) { Condition = condition; }
+    public DynamicCondition Condition { get; }
+}
+
+internal sealed class BoolExprNot : BoolExpr
+{
+    public BoolExprNot(BoolExpr operand) { Operand = operand; }
+    public BoolExpr Operand { get; }
+}
+
+internal sealed class BoolExprAnd : BoolExpr
+{
+    public BoolExprAnd(BoolExpr left, BoolExpr right) { Left = left; Right = right; }
+    public BoolExpr Left { get; }
+    public BoolExpr Right { get; }
+}
+
+internal sealed class BoolExprOr : BoolExpr
+{
+    public BoolExprOr(BoolExpr left, BoolExpr right) { Left = left; Right = right; }
+    public BoolExpr Left { get; }
+    public BoolExpr Right { get; }
+}
+
+internal sealed class BoolExprGroup : BoolExpr
+{
+    public BoolExprGroup(BoolExpr inner) { Inner = inner; }
+    public BoolExpr Inner { get; }
+}
+
+/// <summary>
+/// 動的 SQL ブロック。 If ブロックの場合、 <see cref="BoolExpression"/> が条件式、
+/// <see cref="Text"/> が then 本文、 <see cref="ElseText"/> が else 本文 (無ければ null)。
+/// 後方互換のため、 BoolExpression が単純 Comparison の場合 <see cref="Condition"/> が DynamicCondition を返す。
+/// </summary>
 internal readonly record struct DynamicSqlBlock(
     DynamicBlockKind Kind,
     string Text,
-    DynamicCondition? Condition);
+    BoolExpr? BoolExpression,
+    string? ElseText)
+{
+    /// <summary>
+    /// v3.2 互換: BoolExpression が単純 Comparison のとき DynamicCondition を返す。
+    /// 複合条件の場合は null (新規 v3.4 経路では <see cref="BoolExpression"/> を直接参照すべし)。
+    /// </summary>
+    public DynamicCondition? Condition =>
+        BoolExpression is BoolExprComparison c ? c.Condition : null;
+}
 
 internal sealed class DynamicSqlTemplate
 {
@@ -64,7 +153,7 @@ internal sealed class DynamicSqlTemplate
     public string? ParseErrorMessage { get; }
 
     /// <summary>
-    /// 動的 SQL 全体 (Static + If body) から SqlTokenizer 経由で <c>@name</c> 形式の placeholder を収集する。
+    /// 動的 SQL 全体 (Static + If then + If else) から SqlTokenizer 経由で <c>@name</c> 形式の placeholder を収集する。
     /// {{if}} ブロック内の placeholder も含まれるため、 ParameterBinder の NULL004/005 判定で
     /// 「動的 SQL を考慮した placeholder 集合」を作るために用いる。
     /// </summary>
@@ -74,10 +163,19 @@ internal sealed class DynamicSqlTemplate
         for (var i = 0; i < Blocks.Count; i++)
         {
             var b = Blocks[i];
-            if (string.IsNullOrEmpty(b.Text)) continue;
-            foreach (var name in SqlTokenizer.ExtractPlaceholderNames(b.Text))
+            if (!string.IsNullOrEmpty(b.Text))
             {
-                result.Add(name);
+                foreach (var name in SqlTokenizer.ExtractPlaceholderNames(b.Text))
+                {
+                    result.Add(name);
+                }
+            }
+            if (!string.IsNullOrEmpty(b.ElseText))
+            {
+                foreach (var name in SqlTokenizer.ExtractPlaceholderNames(b.ElseText!))
+                {
+                    result.Add(name);
+                }
             }
         }
         return result;
@@ -110,7 +208,7 @@ internal static class DynamicSqlParser
         if (!ContainsDynamicSyntax(sql))
         {
             return new DynamicSqlTemplate(
-                new[] { new DynamicSqlBlock(DynamicBlockKind.Static, sql!, null) },
+                new[] { new DynamicSqlBlock(DynamicBlockKind.Static, sql!, null, null) },
                 hasDynamicBlocks: false,
                 parseErrorMessage: null);
         }
@@ -125,14 +223,14 @@ internal static class DynamicSqlParser
             if (openIdx < 0)
             {
                 // 残りすべて static
-                blocks.Add(new DynamicSqlBlock(DynamicBlockKind.Static, s.Substring(cursor), null));
+                blocks.Add(new DynamicSqlBlock(DynamicBlockKind.Static, s.Substring(cursor), null, null));
                 break;
             }
 
             // {{ の直前までを static として確定
             if (openIdx > cursor)
             {
-                blocks.Add(new DynamicSqlBlock(DynamicBlockKind.Static, s.Substring(cursor, openIdx - cursor), null));
+                blocks.Add(new DynamicSqlBlock(DynamicBlockKind.Static, s.Substring(cursor, openIdx - cursor), null, null));
             }
 
             // {{ の直後を読む。 期待値: "if " ... "}}" / "/if}}"
@@ -150,42 +248,87 @@ internal static class DynamicSqlParser
                 return Error("unexpected closing tag '{{" + tagContent + "}}' at position " + openIdx);
             }
 
+            if (tagContent == "else")
+            {
+                // {{else}} だが対応する {{if}} 外で出現 → エラー
+                return Error("unexpected '{{else}}' at position " + openIdx + " (no enclosing '{{if}}')");
+            }
+
             if (!IsIfTag(tagContent, out var conditionText))
             {
                 return Error("unrecognized tag '{{" + tagContent + "}}' at position " + openIdx);
             }
 
-            var conditionParsed = TryParseCondition(conditionText);
+            var conditionParsed = TryParseBoolExpression(conditionText);
             if (conditionParsed is null)
             {
                 return Error("invalid condition '" + conditionText + "' at position " + openIdx);
             }
 
-            // 本体: {{/if}} まで。 入れ子は禁止。 もし内側で更に {{ が現れたらエラー。
+            // 本体: {{/if}} まで。 ネスト禁止、 {{else}} は最大 1 個まで。
             var bodyStart = closeIdx + 2;
-            var closingTagIdx = s.IndexOf("{{", bodyStart, StringComparison.Ordinal);
-            if (closingTagIdx < 0)
+            var scanFrom = bodyStart;
+            string? elseText = null;
+            var thenEnd = -1;
+            var elseStart = -1;
+            var closingTagBegin = -1;
+            var closingTagEnd = -1;
+
+            while (true)
             {
-                return Error("'{{if}}' block opened at position " + openIdx + " is not closed");
+                var nextTag = s.IndexOf("{{", scanFrom, StringComparison.Ordinal);
+                if (nextTag < 0)
+                {
+                    return Error("'{{if}}' block opened at position " + openIdx + " is not closed");
+                }
+                var nextTagAfter = nextTag + 2;
+                var nextTagEnd = s.IndexOf("}}", nextTagAfter, StringComparison.Ordinal);
+                if (nextTagEnd < 0)
+                {
+                    return Error("unterminated closing '{{' tag at position " + nextTag);
+                }
+                var nextTagContent = s.Substring(nextTagAfter, nextTagEnd - nextTagAfter).Trim();
+
+                if (nextTagContent == "/if")
+                {
+                    closingTagBegin = nextTag;
+                    closingTagEnd = nextTagEnd;
+                    if (thenEnd < 0) thenEnd = nextTag;
+                    break;
+                }
+
+                if (nextTagContent == "else")
+                {
+                    if (elseStart >= 0)
+                    {
+                        return Error("duplicate '{{else}}' for '{{if}}' at position " + openIdx);
+                    }
+                    thenEnd = nextTag;
+                    elseStart = nextTagEnd + 2;
+                    scanFrom = elseStart;
+                    continue;
+                }
+
+                // それ以外 (ネストの {{if}} や unknown tag)
+                if (IsIfTag(nextTagContent, out _))
+                {
+                    return Error("nested '{{if}}' at position " + nextTag + " is not supported in v3.4 (use a flat structure)");
+                }
+                return Error("expected '{{/if}}' or '{{else}}' but found '{{" + nextTagContent + "}}' at position " + nextTag);
             }
 
-            // {{/if}} を確認
-            var closingTagAfter = closingTagIdx + 2;
-            var closingTagEnd = s.IndexOf("}}", closingTagAfter, StringComparison.Ordinal);
-            if (closingTagEnd < 0)
+            string thenText;
+            if (elseStart >= 0)
             {
-                return Error("unterminated closing '{{' tag at position " + closingTagIdx);
+                thenText = s.Substring(bodyStart, thenEnd - bodyStart);
+                elseText = s.Substring(elseStart, closingTagBegin - elseStart);
             }
-            var closingContent = s.Substring(closingTagAfter, closingTagEnd - closingTagAfter).Trim();
-            if (closingContent != "/if")
+            else
             {
-                // ネストした {{if}} または unknown tag
-                return Error("expected '{{/if}}' but found '{{" + closingContent + "}}' at position " + closingTagIdx);
+                thenText = s.Substring(bodyStart, thenEnd - bodyStart);
             }
 
-            var body = s.Substring(bodyStart, closingTagIdx - bodyStart);
-            blocks.Add(new DynamicSqlBlock(DynamicBlockKind.If, body, conditionParsed));
-
+            blocks.Add(new DynamicSqlBlock(DynamicBlockKind.If, thenText, conditionParsed, elseText));
             cursor = closingTagEnd + 2;
         }
 
@@ -232,84 +375,151 @@ internal static class DynamicSqlParser
             conditionText = content.Substring(2).Trim();
             return true;
         }
-        // "if" の直後に空白なしの場合は識別子 ('ifname' 等)、 これは別の tag なので false
-        conditionText = string.Empty;
-        return false;
+        // "if" の直後に空白なしで識別子文字なら別 tag ('ifname' 等)
+        if (c == '_' || char.IsLetterOrDigit(c))
+        {
+            conditionText = string.Empty;
+            return false;
+        }
+        // "if" の直後が '(' / '!' / 比較演算子の先頭文字なら式と見做す
+        conditionText = content.Substring(2).Trim();
+        return true;
     }
 
-    private static DynamicCondition? TryParseCondition(string text)
+    // ===== v3.4 PR#26: boolean expression parser (recursive descent) =====
+    // Grammar:
+    //   Or  := And ('||' And)*
+    //   And := Unary ('&&' Unary)*
+    //   Unary := '!' Unary | Primary
+    //   Primary := '(' Or ')' | Comparison
+    //   Comparison := ident op literal
+
+    private static BoolExpr? TryParseBoolExpression(string text)
     {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return null;
-        }
-        // 左辺 (identifier) を読む
-        var i = 0;
-        while (i < text.Length && char.IsWhiteSpace(text[i])) i++;
-        var idStart = i;
-        while (i < text.Length && IsIdentChar(text[i], firstChar: i == idStart)) i++;
-        if (i == idStart)
-        {
-            return null;
-        }
-        var paramName = text.Substring(idStart, i - idStart);
-        while (i < text.Length && char.IsWhiteSpace(text[i])) i++;
+        if (string.IsNullOrWhiteSpace(text)) return null;
 
-        // 演算子を読む。 longest-match: ">=" "<=" "==" "!=" "<" ">"
-        DynamicComparisonOperator op;
-        if (StartsWithAt(text, i, "=="))
+        var p = new BoolExprParser(text);
+        var expr = p.ParseOr();
+        if (expr is null) return null;
+        p.SkipWhitespace();
+        if (!p.AtEnd) return null;
+        return expr;
+    }
+
+    private sealed class BoolExprParser
+    {
+        private readonly string _text;
+        private int _pos;
+
+        public BoolExprParser(string text) { _text = text; _pos = 0; }
+
+        public bool AtEnd => _pos >= _text.Length;
+
+        public void SkipWhitespace()
         {
-            op = DynamicComparisonOperator.Equal;
-            i += 2;
-        }
-        else if (StartsWithAt(text, i, "!="))
-        {
-            op = DynamicComparisonOperator.NotEqual;
-            i += 2;
-        }
-        else if (StartsWithAt(text, i, ">="))
-        {
-            op = DynamicComparisonOperator.GreaterOrEqual;
-            i += 2;
-        }
-        else if (StartsWithAt(text, i, "<="))
-        {
-            op = DynamicComparisonOperator.LessOrEqual;
-            i += 2;
-        }
-        else if (StartsWithAt(text, i, ">"))
-        {
-            op = DynamicComparisonOperator.GreaterThan;
-            i += 1;
-        }
-        else if (StartsWithAt(text, i, "<"))
-        {
-            op = DynamicComparisonOperator.LessThan;
-            i += 1;
-        }
-        else
-        {
-            return null;
+            while (_pos < _text.Length && char.IsWhiteSpace(_text[_pos])) _pos++;
         }
 
-        while (i < text.Length && char.IsWhiteSpace(text[i])) i++;
-        // 右辺リテラル
-        if (i >= text.Length)
+        public BoolExpr? ParseOr()
         {
-            return null;
-        }
-
-        if (TryParseLiteral(text, ref i, out var literalKind, out var literalValue))
-        {
-            // 余白以外残っていたらエラー
-            while (i < text.Length && char.IsWhiteSpace(text[i])) i++;
-            if (i != text.Length)
+            var left = ParseAnd();
+            if (left is null) return null;
+            while (true)
             {
-                return null;
+                SkipWhitespace();
+                if (!Match("||")) return left;
+                var right = ParseAnd();
+                if (right is null) return null;
+                left = new BoolExprOr(left, right);
             }
-            return new DynamicCondition(paramName, op, literalKind, literalValue);
         }
-        return null;
+
+        private BoolExpr? ParseAnd()
+        {
+            var left = ParseUnary();
+            if (left is null) return null;
+            while (true)
+            {
+                SkipWhitespace();
+                if (!Match("&&")) return left;
+                var right = ParseUnary();
+                if (right is null) return null;
+                left = new BoolExprAnd(left, right);
+            }
+        }
+
+        private BoolExpr? ParseUnary()
+        {
+            SkipWhitespace();
+            if (_pos < _text.Length && _text[_pos] == '!' && !(_pos + 1 < _text.Length && _text[_pos + 1] == '='))
+            {
+                _pos++; // consume '!'
+                var inner = ParseUnary();
+                if (inner is null) return null;
+                return new BoolExprNot(inner);
+            }
+            return ParsePrimary();
+        }
+
+        private BoolExpr? ParsePrimary()
+        {
+            SkipWhitespace();
+            if (_pos >= _text.Length) return null;
+            if (_text[_pos] == '(')
+            {
+                _pos++; // consume '('
+                var inner = ParseOr();
+                if (inner is null) return null;
+                SkipWhitespace();
+                if (_pos >= _text.Length || _text[_pos] != ')') return null;
+                _pos++; // consume ')'
+                return new BoolExprGroup(inner);
+            }
+            // 比較 atom: ident op literal
+            var cmp = TryParseComparisonAtCursor();
+            if (cmp is null) return null;
+            return new BoolExprComparison(cmp.Value);
+        }
+
+        private DynamicCondition? TryParseComparisonAtCursor()
+        {
+            SkipWhitespace();
+            var start = _pos;
+            if (_pos >= _text.Length) return null;
+            if (!IsIdentChar(_text[_pos], firstChar: true)) return null;
+            while (_pos < _text.Length && IsIdentChar(_text[_pos], firstChar: false)) _pos++;
+            var paramName = _text.Substring(start, _pos - start);
+            SkipWhitespace();
+
+            DynamicComparisonOperator op;
+            if (StartsWithAt(_text, _pos, "==")) { op = DynamicComparisonOperator.Equal; _pos += 2; }
+            else if (StartsWithAt(_text, _pos, "!=")) { op = DynamicComparisonOperator.NotEqual; _pos += 2; }
+            else if (StartsWithAt(_text, _pos, ">=")) { op = DynamicComparisonOperator.GreaterOrEqual; _pos += 2; }
+            else if (StartsWithAt(_text, _pos, "<=")) { op = DynamicComparisonOperator.LessOrEqual; _pos += 2; }
+            else if (StartsWithAt(_text, _pos, ">")) { op = DynamicComparisonOperator.GreaterThan; _pos += 1; }
+            else if (StartsWithAt(_text, _pos, "<")) { op = DynamicComparisonOperator.LessThan; _pos += 1; }
+            else return null;
+
+            SkipWhitespace();
+            if (_pos >= _text.Length) return null;
+
+            if (TryParseLiteral(_text, ref _pos, out var kind, out var value))
+            {
+                return new DynamicCondition(paramName, op, kind, value);
+            }
+            return null;
+        }
+
+        private bool Match(string token)
+        {
+            if (_pos + token.Length > _text.Length) return false;
+            for (var k = 0; k < token.Length; k++)
+            {
+                if (_text[_pos + k] != token[k]) return false;
+            }
+            _pos += token.Length;
+            return true;
+        }
     }
 
     private static bool TryParseLiteral(string text, ref int i, out DynamicLiteralKind kind, out string? value)
@@ -384,4 +594,3 @@ internal static class DynamicSqlParser
         return c == '_' || char.IsLetterOrDigit(c);
     }
 }
-

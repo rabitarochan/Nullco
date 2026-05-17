@@ -133,4 +133,88 @@ public class DynamicWhereSyntaxErrorTests : GeneratorTestBase
 
         Assert.Contains(driver.Diagnostics, d => d.Id == "NULL017");
     }
+
+    // ----- v3.4 PR#26: 複合条件 / {{else}} 用 NULL017 -----
+
+    [Fact]
+    public void NULL017_emits_for_unbalanced_open_paren()
+    {
+        // 閉じ括弧不足。 文字列リテラルを避け、 整数 literal で構築する。
+        var source = BuildSource("SELECT id, name FROM users WHERE 1=1 {{if (name != null && id > 0}} AND name = @name {{/if}}");
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL017");
+    }
+
+    [Fact]
+    public void NULL017_emits_for_and_without_right_operand()
+    {
+        var source = BuildSource("SELECT id, name FROM users WHERE 1=1 {{if name != null &&}} AND name = @name {{/if}}");
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL017");
+    }
+
+    [Fact]
+    public void NULL017_emits_for_or_without_right_operand()
+    {
+        var source = BuildSource("SELECT id, name FROM users WHERE 1=1 {{if name != null ||}} AND name = @name {{/if}}");
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL017");
+    }
+
+    [Fact]
+    public void NULL017_emits_for_duplicate_else()
+    {
+        var source = BuildSource("SELECT id, name FROM users WHERE 1=1 {{if name != null}} A {{else}} B {{else}} C {{/if}}");
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL017");
+    }
+
+    [Fact]
+    public void NULL017_emits_for_standalone_else_without_if()
+    {
+        var source = BuildSource("SELECT id, name FROM users WHERE 1=1 {{else}} BAD {{/if}}");
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL017");
+    }
+
+    [Fact]
+    public void NULL017_emits_for_nested_if_block_v34()
+    {
+        // ネストは v3.4 範囲外 — 明示的に NULL017 で reject
+        var source = BuildSource("SELECT id, name FROM users WHERE 1=1 {{if name != null}} {{if name != null}} AND name = @name {{/if}} {{/if}}");
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL017");
+    }
+
+    [Fact]
+    public void Valid_compound_condition_does_not_emit_NULL017()
+    {
+        var source = BuildSource("SELECT id, name FROM users WHERE 1=1 {{if name != null && name != null}} AND name = @name {{/if}}");
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NULL017");
+    }
+
+    [Fact]
+    public void Valid_else_branch_does_not_emit_NULL017()
+    {
+        var source = BuildSource("SELECT id, name FROM users WHERE 1=1 {{if name != null}} AND name = @name {{else}} AND name IS NULL {{/if}}");
+
+        var (driver, _) = RunGeneratorWithDiagnostics(source);
+
+        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NULL017");
+    }
 }

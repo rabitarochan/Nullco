@@ -1194,17 +1194,17 @@ internal static class MethodEmitter
     }
 
     /// <summary>
-    /// v3.2 PR#13: 動的 WHERE template (DynamicSqlParser) を StringBuilder に展開する。
-    /// Static block はそのまま Append、 If block は <c>if (cond) { __sb.Append("..."); }</c> に変換。
-    /// 条件式の C# 化は <see cref="EmitDynamicConditionExpression"/>。
+    /// v3.2 PR#13 / v3.4 PR#26: 動的 WHERE template (DynamicSqlParser) を StringBuilder に展開する。
+    /// Static block はそのまま Append。 If block は <c>if (cond) { Append(then); } else { Append(else); }</c> に変換。
+    /// 条件式の C# 化は <see cref="EmitDynamicBoolExpression"/>。
     /// </summary>
     private static void EmitDynamicWhereTemplate(IndentedWriter writer, QueryMethodModel method, SqlRewriteResult rewrite, IDialect dialect)
     {
         var template = DynamicSqlParser.Parse(method.Sql);
         if (template.HasParseError)
         {
-            // 通常は QueryMethodParser 段で derivation 失敗扱い (NULL013 stub) になる想定だが、
-            // 念のためここでも safe stub を吐く (空 SQL)。 NULL017 専用 descriptor は PR#15 で。
+            // 通常は QueryMethodParser 段で NULL017 として診断済 (parse 失敗時)。
+            // 念のためここでも safe stub (空 SQL) を吐く。
             return;
         }
 
@@ -1221,7 +1221,7 @@ internal static class MethodEmitter
             }
             else // If
             {
-                writer.Write("if (").Write(EmitDynamicConditionExpression(b.Condition!.Value)).WriteLine(")");
+                writer.Write("if (").Write(EmitDynamicBoolExpression(b.BoolExpression!)).WriteLine(")");
                 using (writer.BeginBlock())
                 {
                     if (!string.IsNullOrEmpty(b.Text))
@@ -1229,12 +1229,47 @@ internal static class MethodEmitter
                         EmitSbAppendWithSentinels(writer, b.Text);
                     }
                 }
+                if (b.ElseText is not null)
+                {
+                    writer.WriteLine("else");
+                    using (writer.BeginBlock())
+                    {
+                        if (b.ElseText.Length > 0)
+                        {
+                            EmitSbAppendWithSentinels(writer, b.ElseText);
+                        }
+                    }
+                }
             }
         }
     }
 
     /// <summary>
-    /// 動的 WHERE 条件式 (DynamicCondition) を C# の if 式に変換する。
+    /// 動的 WHERE BoolExpr を C# の if 式に変換する。
+    /// 演算子優先順位は C# 準拠 (<c>!</c> &gt; <c>&amp;&amp;</c> &gt; <c>||</c>)。
+    /// AST 構造に従い、 子式は <c>( ... )</c> で常に括る安全側方針で emit。
+    /// </summary>
+    private static string EmitDynamicBoolExpression(BoolExpr expr)
+    {
+        switch (expr)
+        {
+            case BoolExprComparison c:
+                return EmitDynamicConditionExpression(c.Condition);
+            case BoolExprNot n:
+                return "!(" + EmitDynamicBoolExpression(n.Operand) + ")";
+            case BoolExprAnd a:
+                return "(" + EmitDynamicBoolExpression(a.Left) + ") && (" + EmitDynamicBoolExpression(a.Right) + ")";
+            case BoolExprOr o:
+                return "(" + EmitDynamicBoolExpression(o.Left) + ") || (" + EmitDynamicBoolExpression(o.Right) + ")";
+            case BoolExprGroup g:
+                return "(" + EmitDynamicBoolExpression(g.Inner) + ")";
+            default:
+                return "false";
+        }
+    }
+
+    /// <summary>
+    /// 動的 WHERE 条件式 (DynamicCondition) を C# の比較式に変換する。
     /// </summary>
     private static string EmitDynamicConditionExpression(DynamicCondition cond)
     {
@@ -1278,32 +1313,45 @@ internal static class MethodEmitter
     }
 
     /// <summary>
-    /// v3.2 PR#13: 動的 WHERE 経由の parameter binding。 If block 内でしか使われない placeholder は
-    /// 元 method parameter の条件 (元 SQL の {{if}} 条件と一致) を満たすときのみ bind する。
+    /// v3.2 PR#13 / v3.4 PR#26: 動的 WHERE 経由の parameter binding。
     /// 静的 SQL 部分の placeholder は無条件 bind (既存挙動)。
+    /// {{if}} の then ブロックのみで使われる placeholder は条件 <c>cond</c> で gate。
+    /// {{else}} ブロックのみで使われる placeholder は <c>!(cond)</c> で gate。
+    /// then と else の両方で使われる場合は <c>(cond) || !(cond)</c> = 常に true なので無条件 bind。
     /// </summary>
     private static void EmitDynamicAwareParameterBinding(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string cmdVar, NullcoBuildOptions options)
     {
         var template = DynamicSqlParser.Parse(method.Sql);
-        // placeholder → (binding mode) を計算: static で出現していれば無条件、 if のみで出現していればその if 条件で gate
+        // placeholder → 出現位置 (Static / If-then / If-else) を収集
         var staticPlaceholders = new System.Collections.Generic.HashSet<string>(System.StringComparer.Ordinal);
-        // 同じ placeholder が複数 if 内で出現する可能性があるが、 v3.2 範囲では「最初の if 条件」を採用する。
-        var ifGate = new System.Collections.Generic.Dictionary<string, DynamicCondition>(System.StringComparer.Ordinal);
+        // {{if}} ブロック単位の出現追跡。 ph → list of (BoolExpr, isElseBranch)
+        var ifOccurrences = new System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<(BoolExpr Expr, bool InElse)>>(System.StringComparer.Ordinal);
+
         for (var i = 0; i < template.Blocks.Count; i++)
         {
             var b = template.Blocks[i];
-            if (string.IsNullOrEmpty(b.Text)) continue;
-            foreach (var ph in SqlTokenizer.ExtractPlaceholderNames(b.Text))
+            if (b.Kind == DynamicBlockKind.Static)
             {
-                if (b.Kind == DynamicBlockKind.Static)
+                if (string.IsNullOrEmpty(b.Text)) continue;
+                foreach (var ph in SqlTokenizer.ExtractPlaceholderNames(b.Text))
                 {
                     staticPlaceholders.Add(ph);
                 }
-                else
+            }
+            else // If
+            {
+                if (!string.IsNullOrEmpty(b.Text))
                 {
-                    if (!staticPlaceholders.Contains(ph) && !ifGate.ContainsKey(ph))
+                    foreach (var ph in SqlTokenizer.ExtractPlaceholderNames(b.Text))
                     {
-                        ifGate[ph] = b.Condition!.Value;
+                        AddOccurrence(ifOccurrences, ph, b.BoolExpression!, inElse: false);
+                    }
+                }
+                if (!string.IsNullOrEmpty(b.ElseText))
+                {
+                    foreach (var ph in SqlTokenizer.ExtractPlaceholderNames(b.ElseText!))
+                    {
+                        AddOccurrence(ifOccurrences, ph, b.BoolExpression!, inElse: true);
                     }
                 }
             }
@@ -1326,13 +1374,24 @@ internal static class MethodEmitter
             if (staticPlaceholders.Contains(p.Name))
             {
                 ParameterBindingEmitter.Emit(writer, new[] { p }, dialect, cmdVar, options);
+                continue;
             }
-            else if (ifGate.TryGetValue(p.Name, out var cond))
+
+            if (ifOccurrences.TryGetValue(p.Name, out var occList) && occList.Count > 0)
             {
-                writer.Write("if (").Write(EmitDynamicConditionExpression(cond)).WriteLine(")");
-                using (writer.BeginBlock())
+                var gate = BuildBindingGateExpression(occList);
+                if (gate is null)
                 {
+                    // gate なし (常に true 相当) — 無条件 bind
                     ParameterBindingEmitter.Emit(writer, new[] { p }, dialect, cmdVar, options);
+                }
+                else
+                {
+                    writer.Write("if (").Write(gate).WriteLine(")");
+                    using (writer.BeginBlock())
+                    {
+                        ParameterBindingEmitter.Emit(writer, new[] { p }, dialect, cmdVar, options);
+                    }
                 }
             }
             else
@@ -1341,6 +1400,66 @@ internal static class MethodEmitter
                 ParameterBindingEmitter.Emit(writer, new[] { p }, dialect, cmdVar, options);
             }
         }
+    }
+
+    private static void AddOccurrence(
+        System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<(BoolExpr Expr, bool InElse)>> map,
+        string ph,
+        BoolExpr expr,
+        bool inElse)
+    {
+        if (!map.TryGetValue(ph, out var list))
+        {
+            list = new System.Collections.Generic.List<(BoolExpr, bool)>();
+            map[ph] = list;
+        }
+        list.Add((expr, inElse));
+    }
+
+    /// <summary>
+    /// 出現 list から、 「いずれかの出現に対応する gate が成立」 → bind するという OR ゲートを構築する。
+    /// 単一の if-then 出現なら <c>(cond)</c>、 else-only なら <c>!(cond)</c>、 then+else 両方なら gate なし (常に true)。
+    /// 複数 if ブロックなら OR 連結。
+    /// </summary>
+    private static string? BuildBindingGateExpression(System.Collections.Generic.List<(BoolExpr Expr, bool InElse)> occurrences)
+    {
+        // 同一 BoolExpression が then と else 両方で出現するなら常に true なので、 gate 不要を返す。
+        // それ以外は per-occurrence の gate を OR 連結。
+        var perOccurrenceGates = new System.Collections.Generic.List<string>(occurrences.Count);
+        // (Expr identity, hasThen, hasElse) を集約
+        var occByExpr = new System.Collections.Generic.List<(BoolExpr Expr, bool HasThen, bool HasElse)>();
+        foreach (var (expr, inElse) in occurrences)
+        {
+            var idx = -1;
+            for (var i = 0; i < occByExpr.Count; i++)
+            {
+                if (ReferenceEquals(occByExpr[i].Expr, expr)) { idx = i; break; }
+            }
+            if (idx < 0)
+            {
+                occByExpr.Add((expr, !inElse, inElse));
+            }
+            else
+            {
+                var entry = occByExpr[idx];
+                occByExpr[idx] = (entry.Expr, entry.HasThen || !inElse, entry.HasElse || inElse);
+            }
+        }
+
+        foreach (var (expr, hasThen, hasElse) in occByExpr)
+        {
+            if (hasThen && hasElse)
+            {
+                // この {{if}} ブロックでは then / else 両方で参照 → 常に bind 対象 → gate 不要
+                return null;
+            }
+            var emitted = EmitDynamicBoolExpression(expr);
+            perOccurrenceGates.Add(hasElse ? "!(" + emitted + ")" : "(" + emitted + ")");
+        }
+
+        if (perOccurrenceGates.Count == 0) return null;
+        if (perOccurrenceGates.Count == 1) return perOccurrenceGates[0];
+        return string.Join(" || ", perOccurrenceGates);
     }
 
     private enum DynamicEditKind { InClause, Structural }
