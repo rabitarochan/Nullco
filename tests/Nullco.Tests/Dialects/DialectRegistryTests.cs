@@ -41,16 +41,40 @@ public class DialectRegistryTests
     }
 
     [Theory]
-    [InlineData("PostgreSql")]
-    [InlineData("postgresql")]
     [InlineData("MySql")]
     [InlineData("mysql")]
     public void Resolve_returns_DefaultDialect_for_known_stub_names(string name)
     {
-        // PR#6 時点で PostgreSql / MySql は本格実装前のため DefaultDialect に fall-back する。
+        // PR#7 時点で MySql はまだ本格実装前のため DefaultDialect に fall-back する。
         var dialect = DialectRegistry.Resolve(name);
 
         Assert.Same(DefaultDialect.Instance, dialect);
+    }
+
+    [Theory]
+    [InlineData("PostgreSql")]
+    [InlineData("postgresql")]
+    [InlineData("POSTGRESQL")]
+    [InlineData("PostgreSQL")]
+    public void Resolve_PostgreSql_returns_PostgreSqlDialect_Instance(string name)
+    {
+        // v3.1 PR#7 H-6: PostgreSql は本格 dialect 解決。 大小区別なし。
+        var dialect = DialectRegistry.Resolve(name);
+
+        Assert.Same(PostgreSqlDialect.Instance, dialect);
+    }
+
+    [Theory]
+    [InlineData("Postgres")]
+    [InlineData("postgres")]
+    [InlineData("POSTGRES")]
+    public void Resolve_Postgres_alias_returns_PostgreSqlDialect_Instance(string name)
+    {
+        // v3.1 PR#7 (CTO 軽微判断): 別名 "Postgres" も同 instance に解決
+        // (PostgreSql コミュニティで両表記が一般的)。
+        var dialect = DialectRegistry.Resolve(name);
+
+        Assert.Same(PostgreSqlDialect.Instance, dialect);
     }
 
     [Theory]

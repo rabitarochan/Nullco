@@ -106,6 +106,10 @@ internal static class QueryDerivationParser
             }
         }
 
+        // v3.1 PR#7: dialect-aware derivation。 ParameterPrefix / QuoteIdentifier 等を
+        // 実 dialect から取得する (PostgreSql で ":userName"、 SqlServer で "@userName" を emit するため)。
+        // 解決不能 (未登録名) の場合は安全側として DefaultDialect に fall-back する。
+        var derivedDialect = DialectRegistry.Resolve(dialectName) ?? DefaultDialect.Instance;
         var derived = MethodNameQueryParser.TryParse(
             methodName: method.Name,
             parameters: method.Parameters
@@ -114,7 +118,7 @@ internal static class QueryDerivationParser
                 .ToArray(),
             entity: entity.Value,
             namingKind: namingKind,
-            dialect: DefaultDialect.Instance,
+            dialect: derivedDialect,
             entityClassName: entityClassName ?? string.Empty,
             out var failureReason,
             out var hasRecognizedVerb);
