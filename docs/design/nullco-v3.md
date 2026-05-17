@@ -96,7 +96,7 @@ SqlServer / PostgreSql / Oracle の 3 つの本格 dialect 対応で本番案件
 
 | 項目 | 狙い | 実装範囲 | 依存 | 優先度根拠 |
 |---|---|---|---|---|
-| **H-6 (本格)** `SqlServerDialect` | SQL Server 案件への到達 | `OFFSET ... ROWS FETCH NEXT ... ROWS ONLY` 構文 (SQL Server 2012+、 N-7 で `IDialect.FormatLimitClause` 拡張)、 `@p` プレースホルダ、 `[...]` 識別子クォート、 `uniqueidentifier` Native、 `datetimeoffset` Native、 TVP は v3.5 候補 (SqlBulkCopy も同様)。 **互換性 (SQL 2008 以下) が必要な場合は `TOP + ROW_NUMBER()` 実装も考えられる**ことをコメントで残す | v3.0 H-7、 N-7 | エンタープライズ案件で最大需要 |
+| **H-6 (本格)** `SqlServerDialect` | SQL Server 案件への到達 | `OFFSET ... ROWS FETCH NEXT ... ROWS ONLY` 構文 (SQL Server 2012+、 N-7 で `IDialect.FormatLimitClause` 拡張)、 `@p` プレースホルダ、 `[...]` 識別子クォート、 `uniqueidentifier` Native、 `datetimeoffset` Native。 **TVP / SqlBulkCopy は scope 外** (v3.4 C 章「スコープ外」項参照、 Nullco の思想として実装しない)。 **互換性 (SQL 2008 以下) が必要な場合は `TOP + ROW_NUMBER()` 実装も考えられる**ことをコメントで残す | v3.0 H-7、 N-7 | エンタープライズ案件で最大需要 |
 | **H-6 (本格)** `PostgreSqlDialect` | PostgreSQL 案件への到達 | `:name` プレースホルダ + `Postgres` alias (Npgsql の慣習に合わせる、 `$1` numbered 形式は将来必要なら別 PR)、 `"..."` 識別子クォート、 `uuid` Native、 `timestamptz` Native、 標準型 (text/integer/bigint/numeric/bytea)。 **配列型 (`text[]` ↔ `string[]`)・ JSONB・ RETURNING・ COPY はすべて v3.5 PostgreSql 拡張 PR に集約** (ADO.NET 抽象で Provider 固有機能を扱うため Provider 一括対応が scope 整合的) | 同上 | OSS / 中規模スタートアップで需要拡大中 |
 | **H-6 (本格)** `OracleDialect` | Oracle Database 案件への到達 | `:name` プレースホルダ (Oracle 慣習、 ODP.NET 互換)、 `"..."` 識別子クォート (大文字小文字保持) or quote なし (大文字に正規化)、 `OFFSET m ROWS FETCH NEXT n ROWS ONLY` (Oracle 12c+) — 互換性のため `ROWNUM` ベースの実装余地もコメントで残す。 `Guid` → `RAW(16)` Native or `VARCHAR2(36)`、 `DateTimeOffset` → `TIMESTAMP WITH TIME ZONE` | 同上 | エンタープライズ Oracle 案件への到達範囲拡大、 SqlServer / PostgreSql と並ぶ第 3 の本格 dialect |
 | **H-5** satellite NuGet 分離方針 | 本体配布サイズと Dialect 独立リリースサイクルの両立判断 | **[ADR-001](../adr/001-satellite-nuget-and-incremental-source-generator.md) の決定に従う** (v3 では本体同梱、 v4 で再評価) | ADR-001 | Incremental Source Generator の cache 健全性と satellite 分離は両立困難 — ADR-001 で代替案 5 件を比較して決定 |
@@ -147,8 +147,15 @@ v3.3 着地後のユーザーフィードバックを見て採択する候補群
 |---|---|---|---|---|
 | **H-4** `BeginTransactionAsync` スコープ API | DI 不使用環境での横断トランザクション | `await using var scope = repo.BeginTransactionAsync()` で `AsyncLocal<DbTransaction?>` に格納、 同一 AsyncLocal を持つ複数 Repository が自動参加。 v2 の DbTransaction? 引数方式と共存 | v3.3 H-11 (Activity 計測と連動) | v2 で「DI で代替可能」と判断したが、 V3.3 で OpenTelemetry が入ると Activity 境界として有用 |
 | **NULL012 完全廃止 or 再定義** | v3.0 で `Unshipped.md` 記載した方針の本適用 | deprecate なら descriptor + helper を完全削除、 再定義なら新 emit 条件を実装 | v3.0 N-3 で方針確定済 | 表面化していない負債の最終解消 |
-| **TVP / SqlBulkCopy** (v3.1 H-6 持ち越し) | SqlServer 大量 INSERT | `[NullcoBulkInsert]` 属性 or DataTable 引数自動検出 | v3.1 SqlServerDialect | 需要が出てから (典型的にバッチ処理案件) |
-| **PostgreSql 配列型 + RETURNING / COPY + JSONB** (v3.1 H-6 持ち越し) | PostgreSql Provider 固有機能を一括対応 | 配列型 (`text[]` ↔ `string[]`、 `int[]` 等): `EntityShapeAnalyzer` で array property 検出、 新 `TypeStorageKind.ArrayStored` 追加、 `ReaderMappingEmitter` が `reader.GetFieldValue<T[]>(o)` を emit。 `INSERT ... RETURNING id` を Scalar 戻りで自動受け、 COPY は `[NullcoCopyFrom]` 属性、 JSONB は `JsonDocument` / `JsonElement` 経由 | v3.1 PostgreSqlDialect | ADO.NET 抽象で Provider 固有機能 (Npgsql 固有型) を扱うため Provider 一括対応が scope 整合的、 需要発生してから着手 |
+| **PostgreSql 配列型 + COPY + JSONB** (v3.1 H-6 持ち越し) | PostgreSql Provider 固有機能を一括対応 (RETURNING は v3.4 PR#24 で着地済) | 配列型 (`text[]` ↔ `string[]`、 `int[]` 等): `EntityShapeAnalyzer` で array property 検出、 新 `TypeStorageKind.ArrayStored` 追加、 `ReaderMappingEmitter` が `reader.GetFieldValue<T[]>(o)` を emit。 COPY は `[NullcoCopyFrom]` 属性、 JSONB は `JsonDocument` / `JsonElement` 経由 | v3.1 PostgreSqlDialect | ADO.NET 抽象で Provider 固有機能 (Npgsql 固有型) を扱うため Provider 一括対応が scope 整合的、 需要発生してから着手 |
+
+#### スコープ外 (Nullco の思想として実装しない、 ドキュメント記載のみ)
+
+CTO 確定 (2026-05-17): Nullco は **「シンプルな SQL を partial method + Generator で boilerplate ゼロ化する」** ことを目的とするライブラリで、 **システム全 SQL をまかなう汎用 OR マッパーを目指さない**。 以下の Provider 固有 / 高度最適化機能は **scope 外** とし、 該当ユーザーは raw ADO.NET / 各 Provider SDK を直接使う想定:
+
+- **TVP (SqlServer Table-Valued Parameter)**: `SqlDbType.Structured` + `dbo.TypeName` で 100+ id 等を 1 パラメータで送る最適化。 用途自体は理解されているが、 Provider 固有性が高い (Microsoft.Data.SqlClient 必須、 DB 側に `CREATE TYPE` 必要)。 該当ユーザーは `[NullcoOutput]` パターンと同様 `SqlParameter` を直接組み立てて `cmd.Parameters.Add` 経由で使う運用を推奨
+- **SqlBulkCopy (SqlServer 大量 INSERT)**: 数千〜数万件 INSERT 高速化。 高性能だが Nullco の「単純 CRUD 簡略化」 とは別軸。 該当ユーザーは `Microsoft.Data.SqlClient.SqlBulkCopy` を直接使う
+- 上記いずれも `[NullcoConnection]` で取得した `DbConnection` を `SqlConnection` にキャストして利用可能 (Nullco 内では非サポート)。 サンプルコードを将来 DocFX `getting-started.md` に追記検討
 
 ---
 
