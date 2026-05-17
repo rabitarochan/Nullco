@@ -303,4 +303,54 @@ public class MethodNameQueryParserTests
 
         Assert.Null(result);
     }
+
+    // v3.2 N-8: SplitPredicates の Trie リファクタ後も以下の境界事故が起きないことを担保する三角測量テスト
+
+    [Fact]
+    public void Parse_FindByStatusOrCategoryAndOwner_splits_three_predicates_with_mixed_connectors()
+    {
+        // entity に Owner 列を追加した上で、 Or → And の混在を順序通り反映できるか
+        var cols = new[]
+        {
+            new EntityColumnBinding("id", "Id", "int", IsNullable: false),
+            new EntityColumnBinding("status", "Status", "string", IsNullable: false),
+            new EntityColumnBinding("category", "Category", "string", IsNullable: false),
+            new EntityColumnBinding("owner", "Owner", "string", IsNullable: false),
+        };
+        var entity = new EntityShapeModel(
+            TypeFullName: "Sample.User",
+            ConstructionMode: EntityConstructionMode.PositionalRecord,
+            Columns: new EquatableArray<EntityColumnBinding>(cols),
+            TableName: "users");
+
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByStatusOrCategoryAndOwner",
+            parameters: new[] { P("status"), P("category"), P("owner") },
+            entity: entity,
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE status = @status OR category = @category AND owner = @owner", result!.Value.Sql);
+        Assert.Equal(3, result.Value.Parameters.Length);
+    }
+
+    [Fact]
+    public void Parse_FindByCreatedAt_does_not_split_inside_uppercase_property_name()
+    {
+        // "CreatedAt" の中の "At" は And/Or ではないので分割されてはならない。
+        // また "CreatedAt" を 1 つのプロパティとして解決できること。
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByCreatedAt",
+            parameters: new[] { new MethodNameQueryParser.MethodParam("createdAt", "System.DateTime") },
+            entity: UserEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE created_at = @createdAt", result!.Value.Sql);
+        Assert.Single(result.Value.Parameters);
+    }
 }

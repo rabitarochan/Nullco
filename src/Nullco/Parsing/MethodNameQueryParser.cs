@@ -231,10 +231,10 @@ internal static class MethodNameQueryParser
     }
 
     /// <summary>
-    /// "Status", "StatusAndCategory", "StatusOrCategoryAndOwner" などを
-    /// And/Or で切って Predicate 列にする。 切るときは「And/Or の直後がプロパティ候補 (entity 上に存在)」
-    /// を貪欲に探す。 プロパティ自身が "And" や "Or" を含む場合は entity 側に長い名前で
-    /// 一致する候補を優先採用 (LongestMatchFirst)。
+    /// "Status", "StatusAndCategory", "StatusOrCategoryAndOwner" などを And/Or で切って Predicate 列にする。
+    /// N-8 (v3.2) で <see cref="PredicateKeywordTrie"/> 経由の longest-match に基盤を移行し、 PR#10 以降で
+    /// Between/Like/In/IsNull/Not/Exists を追加するときの境界事故 (`IsNullName` 等) を避けられるようにした。
+    /// 本 PR では Trie 上のキーワードは And/Or のみで、 振る舞いは従来と完全互換。
     /// </summary>
     private static List<Predicate>? SplitPredicates(string rest)
     {
@@ -244,10 +244,13 @@ internal static class MethodNameQueryParser
         var i = 0;
         while (i < rest.Length)
         {
-            // 区切り候補: "And" / "Or" だが、 大文字始まりで前文字までで current が空ではないこと
-            if (current.Length > 0 && IsConnectorAt(rest, i, out var conn, out var advance))
+            // 区切り候補: Trie で And/Or に最長一致し、 current が空でなく、 マッチ末尾の次文字が大文字 (= 次プロパティの先頭) であること
+            if (current.Length > 0
+                && PredicateKeywordTrie.AndOr.TryMatchLongest(rest, i, out var keyword, out var advance)
+                && i + advance < rest.Length
+                && char.IsUpper(rest[i + advance]))
             {
-                // 既存 current を Predicate 化
+                var conn = keyword == "Or" ? Conn.Or : Conn.And;
                 list.Add(new Predicate(current.ToString(), connector));
                 current.Clear();
                 connector = conn;
@@ -262,32 +265,6 @@ internal static class MethodNameQueryParser
             list.Add(new Predicate(current.ToString(), connector));
         }
         return list;
-    }
-
-    private static bool IsConnectorAt(string s, int i, out Conn conn, out int length)
-    {
-        // "And" or "Or" with next char being upper letter (= 次の Prop の先頭)
-        if (i + 3 <= s.Length && s[i] == 'A' && s[i + 1] == 'n' && s[i + 2] == 'd')
-        {
-            if (i + 3 < s.Length && char.IsUpper(s[i + 3]))
-            {
-                conn = Conn.And;
-                length = 3;
-                return true;
-            }
-        }
-        if (i + 2 <= s.Length && s[i] == 'O' && s[i + 1] == 'r')
-        {
-            if (i + 2 < s.Length && char.IsUpper(s[i + 2]))
-            {
-                conn = Conn.Or;
-                length = 2;
-                return true;
-            }
-        }
-        conn = Conn.And;
-        length = 0;
-        return false;
     }
 
     private static EntityColumnBinding? FindColumn(EntityShapeModel entity, string propName)
