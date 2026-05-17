@@ -31,6 +31,16 @@ internal static class RepositoryEmitter
         writer.Write(repo.Accessibility).Write(" partial class ").WriteLine(repo.ClassName);
         using (writer.BeginBlock())
         {
+            // v3.4 PR#23 Bug 1 (N-9): いずれかの method の entity が char column を含み、 dialect が
+            // TextStored 経由で char を読む場合、 ReaderMappingEmitter は
+            // __NullcoCharFromText(reader.GetString(o_n)) を emit する。 空文字列 → '\0' に丸めて
+            // IndexOutOfRangeException を防ぐ static helper を Repository 冒頭に出す。
+            if (NeedsCharFromTextHelper(repo, dialect))
+            {
+                writer.WriteLine("private static char __NullcoCharFromText(string s) => s.Length > 0 ? s[0] : default;");
+                writer.WriteLine();
+            }
+
             // v3.0 H-7: scanner で発見された TypeHandler を singleton field として emit。 ParameterBinding/ReaderMapping から参照される。
             for (var i = 0; i < options.TypeHandlers.Length; i++)
             {
@@ -129,6 +139,41 @@ internal static class RepositoryEmitter
         }
 
         return writer.ToString();
+    }
+
+    /// <summary>
+    /// v3.4 PR#23 Bug 1 (N-9): Repository の中で「char column を TextStored 経路で読む」 method が
+    /// 1 つでもあれば true。 helper method <c>__NullcoCharFromText</c> を emit する判定に使う。
+    /// dialect が char を Native 持ちする (= ReaderMethodMap の GetChar に倒れる) 場合は false。
+    /// </summary>
+    private static bool NeedsCharFromTextHelper(RepositoryModel repo, IDialect dialect)
+    {
+        if (dialect is null)
+        {
+            return false;
+        }
+        for (var i = 0; i < repo.Methods.Length; i++)
+        {
+            if (repo.Methods[i].Entity is not { } entity)
+            {
+                continue;
+            }
+            for (var j = 0; j < entity.Columns.Length; j++)
+            {
+                var col = entity.Columns[j];
+                if (col.MemberTypeFullName is not ("char" or "System.Char"))
+                {
+                    continue;
+                }
+                var mapping = dialect.ResolveTypeMapping(col.MemberTypeFullName, col.IsEnum);
+                if (!string.IsNullOrEmpty(mapping.NativeTypeName)
+                    && mapping.StorageKind == TypeStorageKind.TextStored)
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /// <summary>

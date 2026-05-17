@@ -86,4 +86,59 @@ public class RepositoryEmitterTests
         Assert.Contains("public partial global::Sample.User? FindById", source);
         Assert.Contains("public async partial global::System.Threading.Tasks.Task<global::Sample.User?> FindByIdAsync", source);
     }
+
+    // ---------- v3.4 PR#23 Bug 1 (N-9): __NullcoCharFromText helper emission ----------
+
+    private static EntityShapeModel EntityWithCharColumn() =>
+        new(
+            TypeFullName: "Sample.Flag",
+            ConstructionMode: EntityConstructionMode.PositionalRecord,
+            Columns: new EquatableArray<EntityColumnBinding>(new[]
+            {
+                new EntityColumnBinding("id", "Id", "int", IsNullable: false),
+                new EntityColumnBinding("flag", "Flag", "char", IsNullable: false),
+            }));
+
+    private static QueryMethodModel CharMethod() =>
+        new(
+            MethodName: "FindFlagById",
+            Sql: "SELECT id, flag FROM flags WHERE id = @id",
+            ReturnShape: new ReturnShape(ReturnShapeKind.SingleEntity, "Sample.Flag", IsAsync: false, IsNullable: true, IsCollection: false),
+            Entity: EntityWithCharColumn(),
+            Parameters: new EquatableArray<ParameterModel>(new[]
+            {
+                new ParameterModel("id", "int", ParameterKind.Scalar, IsNullable: false),
+            }),
+            SignatureParameters: new EquatableArray<MethodSignatureParameter>(new[]
+            {
+                new MethodSignatureParameter("id", "int", IsNullable: false, MethodSignatureParameterRole.Data, HasEnumeratorCancellation: false, DefaultValueLiteral: null),
+            }),
+            CancellationTokenParamName: null,
+            TransactionParamName: null,
+            DialectTypeName: null,
+            Location: default);
+
+    [Fact]
+    public void Emit_includes_NullcoCharFromText_helper_when_entity_has_char_column_and_sqlite_dialect()
+    {
+        var repo = Repo(new EquatableArray<QueryMethodModel>(new[] { CharMethod() }));
+
+        var source = RepositoryEmitter.Emit(repo, SqliteDialect.Instance);
+
+        Assert.Contains("private static char __NullcoCharFromText(string s)", source);
+        // 期待される変換: 空文字 → '\0'、 非空 → s[0]
+        Assert.Contains("s.Length > 0 ? s[0] : default", source);
+        // ReaderMapping は helper を呼び出す
+        Assert.Contains("__NullcoCharFromText(reader.GetString(o1))", source);
+    }
+
+    [Fact]
+    public void Emit_does_not_include_NullcoCharFromText_helper_when_no_char_column()
+    {
+        var repo = Repo(new EquatableArray<QueryMethodModel>(new[] { Method("FindById", async: false) }));
+
+        var source = RepositoryEmitter.Emit(repo, SqliteDialect.Instance);
+
+        Assert.DoesNotContain("__NullcoCharFromText", source);
+    }
 }

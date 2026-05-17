@@ -376,4 +376,49 @@ public class ParameterBinderTests
 
         Assert.Equal(2, result.Diagnostics.ToArray().Count(d => d.Descriptor.Id == "NULL005"));
     }
+
+    // ---------- v3.4 PR#23 Bug 2: PostgreSql / Oracle ":" prefix placeholder false-positive ----------
+
+    [Fact]
+    public void Colon_prefix_placeholder_matches_scalar_param_and_does_not_emit_NULL005()
+    {
+        // PostgreSql / Oracle 慣習の `:email` prefix SQL でも、 email 引数を unused 扱いしてはいけない
+        var (m, c) = Compile("public void M(string email) {}");
+        var sql = "SELECT id FROM users WHERE email = :email";
+
+        var result = ParameterBinder.Bind(m, sql, c, default);
+
+        Assert.Single(result.Parameters);
+        Assert.Equal(ParameterKind.Scalar, result.Parameters[0].Kind);
+        Assert.DoesNotContain(result.Diagnostics.ToArray(), d => d.Descriptor.Id == "NULL005");
+        Assert.DoesNotContain(result.Diagnostics.ToArray(), d => d.Descriptor.Id == "NULL004");
+    }
+
+    [Fact]
+    public void Colon_prefix_in_clause_collection_does_not_emit_NULL010()
+    {
+        // IN (:ids) も IN (@ids) 同様に InClauseCollection と判定したい
+        var (m, c) = Compile("public void M(IEnumerable<int> ids) {}");
+        var sql = "SELECT * FROM t WHERE id IN (:ids)";
+
+        var result = ParameterBinder.Bind(m, sql, c, default);
+
+        Assert.Single(result.Parameters);
+        Assert.Equal(ParameterKind.InClauseCollection, result.Parameters[0].Kind);
+        Assert.DoesNotContain(result.Diagnostics.ToArray(), d => d.Descriptor.Id == "NULL010");
+    }
+
+    [Fact]
+    public void Postgres_cast_double_colon_does_not_consume_following_param_as_placeholder()
+    {
+        // SELECT id::text FROM ... WHERE id = :id : `::text` は cast、 `:id` のみが placeholder
+        var (m, c) = Compile("public void M(int id) {}");
+        var sql = "SELECT id::text AS s FROM t WHERE id = :id";
+
+        var result = ParameterBinder.Bind(m, sql, c, default);
+
+        Assert.Single(result.Parameters);
+        Assert.DoesNotContain(result.Diagnostics.ToArray(), d => d.Descriptor.Id == "NULL005");
+        Assert.DoesNotContain(result.Diagnostics.ToArray(), d => d.Descriptor.Id == "NULL004");
+    }
 }

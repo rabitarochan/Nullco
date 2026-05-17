@@ -94,11 +94,34 @@ internal static class SqlTokenizer
                 continue;
             }
 
-            if (c == '@' && i + 1 < sql.Length && IsIdentStart(sql[i + 1]))
+            // v3.4 PR#23 Bug 2: placeholder 接頭辞を @ / : / $ の 3 種に拡張。
+            // - @name  : SqlServer / 既存
+            // - :name  : PostgreSql (Npgsql) / Oracle named placeholder
+            // - $name  : PostgreSql 系 driver 一部互換 (named)
+            // - $1     : PostgreSql 標準 positional (numbered)。 name は "1" として返す
+            // PostgreSql の cast operator "::type" は placeholder ではないので skip する
+            // (`::` punctuation token として 2 文字分進める)。
+            if (c == ':' && i + 1 < sql.Length && sql[i + 1] == ':')
+            {
+                tokens.Add(new SqlToken(SqlTokenKind.Punctuation, i, 2, "::"));
+                i += 2;
+                continue;
+            }
+            if ((c == '@' || c == ':' || c == '$')
+                && i + 1 < sql.Length
+                && (IsIdentStart(sql[i + 1]) || (c == '$' && char.IsDigit(sql[i + 1]))))
             {
                 var start = i;
                 i++;
-                while (i < sql.Length && IsIdentPart(sql[i])) i++;
+                if (c == '$' && char.IsDigit(sql[i]))
+                {
+                    // numbered placeholder ($1, $2, $123 ...) — digits only follow
+                    while (i < sql.Length && char.IsDigit(sql[i])) i++;
+                }
+                else
+                {
+                    while (i < sql.Length && IsIdentPart(sql[i])) i++;
+                }
                 tokens.Add(new SqlToken(SqlTokenKind.Placeholder, start, i - start, sql.Substring(start, i - start)));
                 continue;
             }

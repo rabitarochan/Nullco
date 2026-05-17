@@ -147,6 +147,92 @@ public class SqlTokenizerTests
         Assert.Equal(new[] { "id" }, names);
     }
 
+    // ---------- v3.4 PR#23 Bug 2: PostgreSql/Oracle ":" prefix + numbered "$1" placeholders ----------
+
+    [Fact]
+    public void ExtractPlaceholderNames_recognizes_colon_prefix_placeholder()
+    {
+        // PostgreSql / Oracle named placeholder (":name")
+        var sql = "SELECT * FROM t WHERE id = :id AND name = :name";
+
+        var names = SqlTokenizer.ExtractPlaceholderNames(sql);
+
+        Assert.Equal(new[] { "id", "name" }, names);
+    }
+
+    [Fact]
+    public void ExtractPlaceholderNames_recognizes_dollar_named_placeholder()
+    {
+        // 一部のドライバが受理する "$name" 形式 (将来用、 認識のみ)
+        var sql = "SELECT * FROM t WHERE id = $id";
+
+        var names = SqlTokenizer.ExtractPlaceholderNames(sql);
+
+        Assert.Equal(new[] { "id" }, names);
+    }
+
+    [Fact]
+    public void ExtractPlaceholderNames_recognizes_dollar_numbered_placeholder()
+    {
+        // PostgreSql positional placeholder ($1, $2)。 v3.4 PR#23 では認識のみ、 利用は v3.5+
+        var sql = "SELECT * FROM t WHERE id = $1 AND name = $2";
+
+        var names = SqlTokenizer.ExtractPlaceholderNames(sql);
+
+        Assert.Equal(new[] { "1", "2" }, names);
+    }
+
+    [Fact]
+    public void ExtractPlaceholderNames_ignores_postgres_cast_double_colon()
+    {
+        // PostgreSql cast operator "::type" は placeholder ではない
+        var sql = "SELECT id::text FROM t WHERE id = :id";
+
+        var names = SqlTokenizer.ExtractPlaceholderNames(sql);
+
+        Assert.Equal(new[] { "id" }, names);
+    }
+
+    [Fact]
+    public void ExtractPlaceholderNames_ignores_cast_in_value_expression()
+    {
+        // cast 経由のリテラル: '42'::int4 → placeholder 0 件
+        var sql = "SELECT '42'::int4 AS x FROM t";
+
+        var names = SqlTokenizer.ExtractPlaceholderNames(sql);
+
+        Assert.Empty(names);
+    }
+
+    [Fact]
+    public void ExtractPlaceholderNames_mixed_at_and_colon_prefixes()
+    {
+        // 万一同一 SQL に @ と : が混ざっていても両方拾える (regression safety)
+        var sql = "SELECT * FROM t WHERE a = @a AND b = :b";
+
+        var names = SqlTokenizer.ExtractPlaceholderNames(sql);
+
+        Assert.Equal(new[] { "a", "b" }, names);
+    }
+
+    [Fact]
+    public void ExtractPlaceholderNames_ignores_colon_placeholder_in_string_literal()
+    {
+        var sql = "SELECT * FROM t WHERE label = ':notMe' AND id = :id";
+
+        var names = SqlTokenizer.ExtractPlaceholderNames(sql);
+
+        Assert.Equal(new[] { "id" }, names);
+    }
+
+    [Fact]
+    public void Tokenize_classifies_colon_placeholder()
+    {
+        var tokens = SqlTokenizer.Tokenize("SELECT :id FROM t");
+
+        Assert.Contains(tokens, t => t.Kind == SqlTokenKind.Placeholder && t.Text == ":id");
+    }
+
     // ---------- FindInClauseExpansions ----------
 
     [Fact]

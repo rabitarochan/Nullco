@@ -193,7 +193,10 @@ internal static class ReaderMappingEmitter
                         return "decimal.Parse(" + reader + ".GetString(" + oVar + "), global::System.Globalization.CultureInfo.InvariantCulture)";
                     case "char":
                     case "System.Char":
-                        return reader + ".GetString(" + oVar + ")[0]";
+                        // v3.4 PR#23 Bug 1 (N-9): DB 側が "" (空文字) を返した時に [0] で
+                        // IndexOutOfRangeException になるのを防ぐ。 helper method
+                        // __NullcoCharFromText は RepositoryEmitter が emit する。
+                        return "__NullcoCharFromText(" + reader + ".GetString(" + oVar + "))";
                     default:
                         return null;
                 }

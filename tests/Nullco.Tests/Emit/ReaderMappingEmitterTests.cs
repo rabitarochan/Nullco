@@ -281,4 +281,37 @@ public class ReaderMappingEmitterTests
 
         Assert.Contains("reader.GetInt32(o0)", writer.ToString());
     }
+
+    // ---------- v3.4 PR#23 Bug 1 (N-9): char TextStored は __NullcoCharFromText 経由で空文字 safe にする ----------
+
+    [Fact]
+    public void Sqlite_reader_for_char_uses_NullcoCharFromText_helper_not_direct_index()
+    {
+        // DB 側が "" を返した時に [0] でアクセスすると IndexOutOfRangeException になるため、
+        // helper method __NullcoCharFromText 経由で空文字 → '\0' とする
+        var writer = new IndentedWriter();
+        var entity = Entity("Sample.X", EntityConstructionMode.PositionalRecord,
+            Col("c", "C", "char"));
+
+        ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance);
+
+        var output = writer.ToString();
+        Assert.Contains("__NullcoCharFromText(reader.GetString(o0))", output);
+        Assert.DoesNotContain("reader.GetString(o0)[0]", output);
+    }
+
+    [Fact]
+    public void Sqlite_reader_for_nullable_char_still_emits_IsDBNull_then_NullcoCharFromText()
+    {
+        var writer = new IndentedWriter();
+        var entity = Entity("Sample.X", EntityConstructionMode.PositionalRecord,
+            new EntityColumnBinding("c", "C", "char", IsNullable: true));
+
+        ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance);
+
+        var output = writer.ToString();
+        Assert.Contains("reader.IsDBNull(o0)", output);
+        Assert.Contains("__NullcoCharFromText(reader.GetString(o0))", output);
+        Assert.DoesNotContain("reader.GetString(o0)[0]", output);
+    }
 }
