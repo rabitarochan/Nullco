@@ -208,7 +208,8 @@ internal static class QueryDerivationParser
             TransactionParamName: bind.TransactionParamName,
             DialectTypeName: null,
             Location: location,
-            DerivedWrapParameters: derivedWraps);
+            DerivedWrapParameters: derivedWraps,
+            IsDerivedFromMethodName: true);
 
         var combined = MergeDiagnostics(preDiagnostics, adjustedDiagnostics);
         var hasMethodLevelError = HasFatalMethodLevelDiagnostic(combined);

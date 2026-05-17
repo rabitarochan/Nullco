@@ -52,6 +52,11 @@ public class NullcoSourceGenerator : IIncrementalGenerator
         var namingKindProvider = optionsProvider
             .Select(static (options, _) => options.NamingConventionKind);
 
+        // v3.2 PR#13: Custom NamingConvention (MSBuild "Custom:Ns.Type") の有効性を別 provider で配信。
+        // NamingConventionRewriter で sentinel 化を分岐するために使う。
+        var namingFlagProvider = optionsProvider
+            .Select(static (options, _) => (Kind: options.NamingConventionKind, IsCustom: options.IsCustomNamingConvention));
+
         var rawMethodsFromQuery = context.SyntaxProvider
             .ForAttributeWithMetadataName(
                 NullcoQueryAttributeMetadataName,
@@ -105,8 +110,8 @@ public class NullcoSourceGenerator : IIncrementalGenerator
         // 注入できない (transform は context only)。 ここで Combine + Rewrite し、 デフォルトの snake_case
         // で解析済みの RawQueryMethod を実際の規約に書き換える。 規約が SnakeCase の場合は no-op。
         var rawMethods = rawMethodsDefault
-            .Combine(namingKindProvider)
-            .Select(static (pair, _) => NamingConventionRewriter.Rewrite(pair.Left, pair.Right));
+            .Combine(namingFlagProvider)
+            .Select(static (pair, _) => NamingConventionRewriter.Rewrite(pair.Left, pair.Right.Kind, pair.Right.IsCustom));
 
         var connections = context.SyntaxProvider
             .CreateSyntaxProvider(
@@ -301,6 +306,7 @@ public class NullcoSourceGenerator : IIncrementalGenerator
         var global = provider.GlobalOptions;
         string? defaultDialect = null;
         string? namingConvention = null;
+        string? customNamingTypeName = null;
         var configureAwait = false;
         if (global.TryGetValue(BuildPropertyDefaultDialect, out var d) && !string.IsNullOrWhiteSpace(d))
         {
@@ -308,14 +314,36 @@ public class NullcoSourceGenerator : IIncrementalGenerator
         }
         if (global.TryGetValue(BuildPropertyNamingConvention, out var n) && !string.IsNullOrWhiteSpace(n))
         {
-            namingConvention = n;
+            // v3.2 PR#13: "Custom:Ns.Type" 形式を検出。 namingConvention は built-in 5 種 fallback のため残し、
+            // CustomNamingConventionTypeName に型名を格納する。 emit 段 (RepositoryEmitter / MethodEmitter) は
+            // この型名で runtime field を emit し、 SQL 構築化を runtime 経路に切替える。
+            const string CustomPrefix = "Custom:";
+            if (n.StartsWith(CustomPrefix, System.StringComparison.OrdinalIgnoreCase))
+            {
+                var typeName = n.Substring(CustomPrefix.Length).Trim();
+                if (!string.IsNullOrEmpty(typeName))
+                {
+                    customNamingTypeName = typeName;
+                }
+                // built-in fallback は SnakeCase
+                namingConvention = "snake_case";
+            }
+            else
+            {
+                namingConvention = n;
+            }
         }
         if (global.TryGetValue(BuildPropertyConfigureAwait, out var c)
             && bool.TryParse(c, out var parsed))
         {
             configureAwait = parsed;
         }
-        return new NullcoBuildOptions(defaultDialect, namingConvention, configureAwait);
+        return new NullcoBuildOptions(
+            DefaultDialect: defaultDialect,
+            NamingConvention: namingConvention,
+            ConfigureAwait: configureAwait,
+            TypeHandlers: default,
+            CustomNamingConventionTypeName: customNamingTypeName);
     }
 
     /// <summary>

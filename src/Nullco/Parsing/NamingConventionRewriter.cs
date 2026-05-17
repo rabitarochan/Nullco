@@ -13,7 +13,18 @@ namespace Nullco.Parsing;
 internal static class NamingConventionRewriter
 {
     public static RawQueryMethod Rewrite(RawQueryMethod raw, NamingConventionKind kind)
+        => Rewrite(raw, kind, isCustomNaming: false);
+
+    public static RawQueryMethod Rewrite(RawQueryMethod raw, NamingConventionKind kind, bool isCustomNaming)
     {
+        // v3.2 PR#13: Custom NamingConvention は derived query にのみ適用 (inline [NullcoQuery] は
+        // ユーザー責務で column 名を書いているため触らない)。 reader.GetOrdinal は emit 段で
+        // options.IsCustomNamingConvention を見て常に runtime convert に切替えるので、 これで両立する。
+        if (isCustomNaming && raw.Method.IsDerivedFromMethodName)
+        {
+            return RewriteForCustomNaming(raw);
+        }
+
         if (kind == NamingConventionKind.SnakeCase)
         {
             return raw;
@@ -92,6 +103,125 @@ internal static class NamingConventionRewriter
         var newDiagnostics = RecomputePlaceholderDiagnostics(newMethod, raw.BindDiagnostics);
 
         return raw with { Method = newMethod, BindDiagnostics = newDiagnostics };
+    }
+
+    /// <summary>
+    /// v3.2 PR#13: Custom NamingConvention 専用。 derived query SQL の column 名 / table 名を
+    /// sentinel に置換する。 emit 段の <see cref="Nullco.Emit.MethodEmitter"/> が sentinel を
+    /// runtime <c>__nullcoNaming.Convert(...)</c> + dialect quote に置き換える。
+    /// EntityShape の columns ColumnName は維持 (Reader 側は別経路で sentinel-aware にする)。
+    /// </summary>
+    private static RawQueryMethod RewriteForCustomNaming(RawQueryMethod raw)
+    {
+        var method = raw.Method;
+        if (method.Entity is not { } entity || entity.Columns.Length == 0)
+        {
+            return raw;
+        }
+        if (string.IsNullOrEmpty(method.Sql))
+        {
+            return raw;
+        }
+
+        // SQL 内に出てくる SnakeCase 列名を sentinel へ置換 (BuildSelectList シーケンス + 単独参照両方)。
+        var newSql = method.Sql;
+        var snakeList = JoinColumnNames(entity);
+        var sentinelList = JoinSentinelColumnNames(entity);
+        if (snakeList.Length > 0)
+        {
+            var idx = newSql.IndexOf(snakeList, System.StringComparison.Ordinal);
+            if (idx >= 0)
+            {
+                newSql = newSql.Substring(0, idx) + sentinelList + newSql.Substring(idx + snakeList.Length);
+            }
+        }
+        // 単独 column 参照 (WHERE 句 / UPDATE SET / ORDER BY) を 1 件ずつ置換。 longest-first で安全。
+        var sorted = new List<EntityColumnBinding>(entity.Columns.Length);
+        for (var i = 0; i < entity.Columns.Length; i++) sorted.Add(entity.Columns[i]);
+        sorted.Sort(static (a, b) => b.ColumnName.Length.CompareTo(a.ColumnName.Length));
+        foreach (var col in sorted)
+        {
+            var sentinel = MethodNameQueryParser.MakeColumnSentinel(col.MemberName);
+            newSql = ReplaceQuotedAndPlain(newSql, col.ColumnName, sentinel);
+        }
+        // 同じく table 名 (= snake_case(ClassName)) を sentinel に置換。 ClassName を逆引きするには
+        // Method.Entity.TypeFullName から末尾の class 名を取り、 snake_case 化したものを置換。
+        var className = ExtractClassName(entity.TypeFullName);
+        if (!string.IsNullOrEmpty(className))
+        {
+            var snakeTable = entity.TableName ?? NamingConvention.Convert(NamingConventionKind.SnakeCase, className);
+            var tableSentinel = MethodNameQueryParser.MakeTableSentinel(className);
+            newSql = ReplaceQuotedAndPlain(newSql, snakeTable, tableSentinel);
+        }
+
+        var newTokens = string.IsNullOrEmpty(newSql)
+            ? EquatableArray<SqlToken>.Empty
+            : new EquatableArray<SqlToken>(TokensArray(newSql));
+        var newMethod = method with
+        {
+            Sql = newSql,
+            SqlTokens = newTokens,
+        };
+        return raw with { Method = newMethod };
+    }
+
+    private static string ExtractClassName(string typeFullName)
+    {
+        if (string.IsNullOrEmpty(typeFullName)) return string.Empty;
+        var idx = typeFullName.LastIndexOf('.');
+        return idx < 0 ? typeFullName : typeFullName.Substring(idx + 1);
+    }
+
+    private static string JoinSentinelColumnNames(EntityShapeModel entity)
+    {
+        var sb = new System.Text.StringBuilder();
+        for (var i = 0; i < entity.Columns.Length; i++)
+        {
+            if (i > 0) sb.Append(", ");
+            sb.Append(MethodNameQueryParser.MakeColumnSentinel(entity.Columns[i].MemberName));
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// SQL 中の <c>"name"</c> / <c>[name]</c> / <c>name</c> 形式の identifier 参照を sentinel に置換する。
+    /// 単語境界を厳しめにチェック (前後が letter/digit/_ なら置換しない) して partial match を防ぐ。
+    /// </summary>
+    private static string ReplaceQuotedAndPlain(string sql, string identifier, string sentinel)
+    {
+        // quote 付きパターンを先に置換 (各 dialect の QuoteIdentifier 互換)
+        sql = sql.Replace("\"" + identifier + "\"", sentinel);
+        sql = sql.Replace("[" + identifier + "]", sentinel);
+        // 素のパターン (DefaultDialect ベース) は単語境界を見て置換
+        var sb = new System.Text.StringBuilder(sql.Length);
+        var i = 0;
+        while (i < sql.Length)
+        {
+            if (i + identifier.Length <= sql.Length
+                && string.CompareOrdinal(sql, i, identifier, 0, identifier.Length) == 0
+                && IsWordBoundary(sql, i - 1)
+                && IsWordBoundary(sql, i + identifier.Length))
+            {
+                sb.Append(sentinel);
+                i += identifier.Length;
+            }
+            else
+            {
+                sb.Append(sql[i]);
+                i++;
+            }
+        }
+        return sb.ToString();
+    }
+
+    private static bool IsWordBoundary(string s, int pos)
+    {
+        if (pos < 0 || pos >= s.Length) return true;
+        var c = s[pos];
+        // 通常の word boundary 判定に加えて、 SQL parameter prefix (@/:/?) が直前にあるものは
+        // 「parameter placeholder の一部」とみなして boundary でないと扱う (column 名置換から守る)。
+        if (c == '@' || c == ':' || c == '$') return false;
+        return !(c == '_' || char.IsLetterOrDigit(c));
     }
 
     private static SqlToken[] TokensArray(string sql)

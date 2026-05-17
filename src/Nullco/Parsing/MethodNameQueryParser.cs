@@ -71,12 +71,8 @@ internal static class MethodNameQueryParser
         NamingConventionKind namingKind,
         IDialect dialect,
         string entityClassName)
-        => TryParse(methodName, parameters, entity, namingKind, dialect, entityClassName, out _, out _);
+        => TryParse(methodName, parameters, entity, namingKind, dialect, entityClassName, out _, out _, isCustomNaming: false);
 
-    /// <summary>
-    /// 失敗時の理由 (NULL013 用) と verb の認識可否を返すオーバーロード。
-    /// hasRecognizedVerb=false の場合は「derivation 対象外」として silently 扱う。
-    /// </summary>
     public static DerivedQueryResult? TryParse(
         string methodName,
         IReadOnlyList<MethodParam> parameters,
@@ -86,6 +82,40 @@ internal static class MethodNameQueryParser
         string entityClassName,
         out string? failureReason,
         out bool hasRecognizedVerb)
+        => TryParse(methodName, parameters, entity, namingKind, dialect, entityClassName, out failureReason, out hasRecognizedVerb, isCustomNaming: false);
+
+    /// <summary>
+    /// v3.2 PR#13: Custom NamingConvention sentinel。 emit 段で runtime
+    /// __nullcoNaming.Convert(memberName) + dialect quote へ置換される。
+    /// SQL に普通出現しない制御文字  ペアで囲む。
+    /// </summary>
+    internal const char NamingSentinelOpen = '';
+    internal const char NamingSentinelClose = '';
+    internal const string ColumnSentinelTag = "COL:";
+    internal const string TableSentinelTag = "TBL:";
+
+    internal static string MakeColumnSentinel(string memberName)
+        => NamingSentinelOpen + ColumnSentinelTag + memberName + NamingSentinelClose;
+
+    internal static string MakeTableSentinel(string className)
+        => NamingSentinelOpen + TableSentinelTag + className + NamingSentinelClose;
+
+    /// <summary>
+    /// 失敗時の理由 (NULL013 用) と verb の認識可否を返すオーバーロード。
+    /// hasRecognizedVerb=false の場合は「derivation 対象外」として silently 扱う。
+    /// isCustomNaming = true の場合は column / table 名を sentinel に置換し、 emit 段で
+    /// runtime <c>__nullcoNaming.Convert(...)</c> へ置き換える (v3.2 PR#13)。
+    /// </summary>
+    public static DerivedQueryResult? TryParse(
+        string methodName,
+        IReadOnlyList<MethodParam> parameters,
+        EntityShapeModel entity,
+        NamingConventionKind namingKind,
+        IDialect dialect,
+        string entityClassName,
+        out string? failureReason,
+        out bool hasRecognizedVerb,
+        bool isCustomNaming)
     {
         failureReason = null;
         hasRecognizedVerb = false;
@@ -216,7 +246,10 @@ internal static class MethodNameQueryParser
             // 結果として PostgreSql/Oracle は "user_name"、 SqlServer/Sqlite は [user_name]、
             // DefaultDialect は素 (user_name) を返す。 SQL キーワード (AND/OR/IS NULL/BETWEEN/LIKE 等)
             // は quote 対象外で、 column 名のみを quote する。
-            var quotedCol = dialect.QuoteIdentifier(column.Value.ColumnName);
+            // v3.2 PR#13: Custom NamingConvention 有効時は sentinel を埋め、 emit 段で runtime convert に切替。
+            var quotedCol = isCustomNaming
+                ? MakeColumnSentinel(column.Value.MemberName)
+                : dialect.QuoteIdentifier(column.Value.ColumnName);
             switch (pred.Operator)
             {
                 case DerivedPredicateOperator.IsNull:
@@ -343,15 +376,21 @@ internal static class MethodNameQueryParser
         var tableName = ResolveTableName(entity, entityClassName, namingKind);
         // v3.2 PR#12: table 名も dialect 経由で quote。 PostgreSql/Oracle で mixed-case
         // table 名 (例 "UserAccount") が正しく case-preserving に emit されるために必要。
-        var quotedTable = dialect.QuoteIdentifier(tableName);
+        // v3.2 PR#13: Custom NamingConvention 有効時は sentinel を埋め、 emit 段で runtime convert に切替。
+        var quotedTable = isCustomNaming
+            ? MakeTableSentinel(entityClassName)
+            : dialect.QuoteIdentifier(tableName);
+        var updateSetColumnQuoted = updateSetColumn is { } setCol
+            ? (isCustomNaming ? MakeColumnSentinel(setCol.MemberName) : dialect.QuoteIdentifier(setCol.ColumnName))
+            : string.Empty;
         var whereClause = hasAllOnly ? string.Empty : " WHERE " + whereSb.ToString();
         var baseSql = verb switch
         {
             Verb.Count => "SELECT COUNT(*) FROM " + quotedTable + whereClause,
             Verb.Delete => "DELETE FROM " + quotedTable + whereClause,
-            Verb.Update => "UPDATE " + quotedTable + " SET " + dialect.QuoteIdentifier(updateSetColumn!.Value.ColumnName) + " = "
+            Verb.Update => "UPDATE " + quotedTable + " SET " + updateSetColumnQuoted + " = "
                            + dialect.ParameterPrefix + updateSetParamName + whereClause,
-            _ => "SELECT " + BuildSelectList(entity, dialect) + " FROM " + quotedTable + whereClause,
+            _ => "SELECT " + BuildSelectList(entity, dialect, isCustomNaming) + " FROM " + quotedTable + whereClause,
         };
         // Update verb の場合は SET parameter を derived に追加 (順序: predicate → SET の順で詰まる)
         if (verb == Verb.Update && updateSetColumn is not null && updateSetParamName is not null)
@@ -745,16 +784,24 @@ internal static class MethodNameQueryParser
         return NamingConvention.Convert(namingKind, entityClassName);
     }
 
-    private static string BuildSelectList(EntityShapeModel entity, IDialect dialect)
+    private static string BuildSelectList(EntityShapeModel entity, IDialect dialect, bool isCustomNaming = false)
     {
         // v3.2 PR#12: SELECT list の各 column 名を dialect 経由で quote する。
         // ", " 区切りで join し、 PostgreSql/Oracle なら "id", "name"、 SqlServer/Sqlite なら
         // [id], [name]、 DefaultDialect なら素 (id, name) を返す。
+        // v3.2 PR#13: Custom NamingConvention 有効時は sentinel を埋め、 emit 段で runtime convert に切替。
         var sb = new StringBuilder();
         for (var i = 0; i < entity.Columns.Length; i++)
         {
             if (i > 0) sb.Append(", ");
-            sb.Append(dialect.QuoteIdentifier(entity.Columns[i].ColumnName));
+            if (isCustomNaming)
+            {
+                sb.Append(MakeColumnSentinel(entity.Columns[i].MemberName));
+            }
+            else
+            {
+                sb.Append(dialect.QuoteIdentifier(entity.Columns[i].ColumnName));
+            }
         }
         return sb.ToString();
     }

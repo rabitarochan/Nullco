@@ -245,7 +245,7 @@ internal static class MethodEmitter
                 writer.WriteLine("if (!reader.Read()) return null;");
             }
 
-            EmitOrdinalDeclarations(writer, entity);
+            EmitOrdinalDeclarations(writer, entity, options.IsCustomNamingConvention);
 
             writer.Write("return ");
             ReaderMappingEmitter.Emit(writer, entity, "reader", ctorArgCount: null, dialect, options);
@@ -281,7 +281,7 @@ internal static class MethodEmitter
             }
 
             writer.Write("var __result = new ").Write(listFullName).WriteLine("();");
-            EmitOrdinalDeclarations(writer, entity);
+            EmitOrdinalDeclarations(writer, entity, options.IsCustomNamingConvention);
             ReaderMappingEmitter.EmitCollectionLoop(writer, entity, "reader", "__result", isAsync, isAsync ? ctVar : null, dialect, awaitSuffix, options);
             writer.WriteLine("return __result;");
         }
@@ -299,7 +299,7 @@ internal static class MethodEmitter
         var pageIndexParam = FindPageArg(method, "pageIndex", "page_index");
         var usingPrefix = isAsync ? "await using" : "using";
         var rewrite = SqlRewriter.Analyze(method.Sql, GetCachedTokens(method), method.Parameters);
-        var dynamic = rewrite.HasInClauseExpansion || rewrite.HasStructuralFragment;
+        var dynamic = rewrite.HasInClauseExpansion || rewrite.HasStructuralFragment || rewrite.HasDynamicWhere || IsCustomNamingActive(options);
 
         EmitSignature(writer, method);
         using (writer.BeginBlock())
@@ -317,12 +317,19 @@ internal static class MethodEmitter
             using (writer.BeginBlock())
             {
                 writer.Write(usingPrefix).Write(" var cmd = ").Write(connection).WriteLine(".CreateCommand();");
-                EmitPageCommandText(writer, method, rewrite, dynamic, dialect, wrapAsCount: true, appendLimitOffset: false);
+                EmitPageCommandText(writer, method, rewrite, dynamic, dialect, options, wrapAsCount: true, appendLimitOffset: false);
                 if (method.TransactionParamName is { } txName)
                 {
                     writer.Write("if (").Write(txName).Write(" is not null) cmd.Transaction = ").Write(txName).WriteLine(";");
                 }
-                ParameterBindingEmitter.Emit(writer, FilterBindableParameters(method.Parameters), dialect, "cmd", options);
+                if (rewrite.HasDynamicWhere)
+                {
+                    EmitDynamicAwareParameterBinding(writer, method, dialect, "cmd", options);
+                }
+                else
+                {
+                    ParameterBindingEmitter.Emit(writer, FilterBindableParameters(method.Parameters), dialect, "cmd", options);
+                }
                 if (rewrite.HasInClauseExpansion)
                 {
                     EmitInClauseParameterLoop(writer, rewrite, dialect);
@@ -356,12 +363,19 @@ internal static class MethodEmitter
                         writer.WriteLine("var __offset = 0;");
                     }
                 }
-                EmitPageCommandText(writer, method, rewrite, dynamic, dialect, wrapAsCount: false, appendLimitOffset: pageSizeParam is not null);
+                EmitPageCommandText(writer, method, rewrite, dynamic, dialect, options, wrapAsCount: false, appendLimitOffset: pageSizeParam is not null);
                 if (method.TransactionParamName is { } txName2)
                 {
                     writer.Write("if (").Write(txName2).Write(" is not null) cmd.Transaction = ").Write(txName2).WriteLine(";");
                 }
-                ParameterBindingEmitter.Emit(writer, FilterBindableParameters(method.Parameters), dialect, "cmd", options);
+                if (rewrite.HasDynamicWhere)
+                {
+                    EmitDynamicAwareParameterBinding(writer, method, dialect, "cmd", options);
+                }
+                else
+                {
+                    ParameterBindingEmitter.Emit(writer, FilterBindableParameters(method.Parameters), dialect, "cmd", options);
+                }
                 if (rewrite.HasInClauseExpansion)
                 {
                     EmitInClauseParameterLoop(writer, rewrite, dialect);
@@ -376,7 +390,7 @@ internal static class MethodEmitter
                 {
                     writer.WriteLine("using var reader = cmd.ExecuteReader();");
                 }
-                EmitOrdinalDeclarations(writer, entity);
+                EmitOrdinalDeclarations(writer, entity, options.IsCustomNamingConvention);
                 ReaderMappingEmitter.EmitCollectionLoop(writer, entity, "reader", "__items", isAsync, isAsync ? ctVar : null, dialect, awaitSuffix, options);
             }
 
@@ -400,12 +414,13 @@ internal static class MethodEmitter
         SqlRewriteResult rewrite,
         bool dynamic,
         IDialect dialect,
+        NullcoBuildOptions options,
         bool wrapAsCount,
         bool appendLimitOffset)
     {
         if (dynamic)
         {
-            EmitDynamicSqlSetup(writer, method, rewrite, dialect);
+            EmitDynamicSqlSetup(writer, method, rewrite, dialect, options);
             string assigned;
             if (wrapAsCount)
             {
@@ -488,7 +503,7 @@ internal static class MethodEmitter
             writer.Write("await using var reader = await cmd.ExecuteReaderAsync(")
                   .Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
 
-            EmitOrdinalDeclarations(writer, entity);
+            EmitOrdinalDeclarations(writer, entity, options.IsCustomNamingConvention);
 
             writer.Write("while (await reader.ReadAsync(").Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(")");
             using (writer.BeginBlock())
@@ -505,11 +520,11 @@ internal static class MethodEmitter
     {
         var usingPrefix = isAsync ? "await using" : "using";
         var rewrite = SqlRewriter.Analyze(method.Sql, GetCachedTokens(method), method.Parameters);
-        var dynamic = rewrite.HasInClauseExpansion || rewrite.HasStructuralFragment;
+        var dynamic = rewrite.HasInClauseExpansion || rewrite.HasStructuralFragment || rewrite.HasDynamicWhere || IsCustomNamingActive(options);
 
         if (dynamic)
         {
-            EmitDynamicSqlSetup(writer, method, rewrite, dialect);
+            EmitDynamicSqlSetup(writer, method, rewrite, dialect, options);
             writer.Write(usingPrefix).Write(" var cmd = ").Write(connection).WriteLine(".CreateCommand();");
             writer.WriteLine("cmd.CommandText = __sb.ToString();");
         }
@@ -524,8 +539,18 @@ internal static class MethodEmitter
             writer.Write("if (").Write(txName).Write(" is not null) cmd.Transaction = ").Write(txName).WriteLine(";");
         }
 
-        // スカラーパラメータ (structural fragment は除外)
-        ParameterBindingEmitter.Emit(writer, FilterBindableParameters(method.Parameters), dialect, "cmd", options);
+        // v3.2 PR#13: 動的 WHERE 経由のパラメータ binding は if 条件と一致させる (CTO 軽微判断)。
+        // → If block 内の placeholder は、 元 method parameter が null/false 等で句スキップされた場合 bind しない。
+        // 実装: 動的 WHERE の場合は ParameterBindingEmitter を条件付きラップで emit する。
+        if (rewrite.HasDynamicWhere)
+        {
+            EmitDynamicAwareParameterBinding(writer, method, dialect, "cmd", options);
+        }
+        else
+        {
+            // スカラーパラメータ (structural fragment は除外)
+            ParameterBindingEmitter.Emit(writer, FilterBindableParameters(method.Parameters), dialect, "cmd", options);
+        }
 
         // IN 句展開のパラメータループ
         if (rewrite.HasInClauseExpansion)
@@ -533,6 +558,13 @@ internal static class MethodEmitter
             EmitInClauseParameterLoop(writer, rewrite, dialect);
         }
     }
+
+    /// <summary>
+    /// v3.2 PR#13: Custom NamingConvention が有効か (MSBuild NullcoNamingConvention=Custom:Ns.Type)。
+    /// 有効の場合は column/table 名展開を runtime SQL 構築化する。
+    /// </summary>
+    private static bool IsCustomNamingActive(NullcoBuildOptions options)
+        => options.IsCustomNamingConvention;
 
     private static System.Collections.Generic.IEnumerable<ParameterModel> FilterBindableParameters(EquatableArray<ParameterModel> parameters)
     {
@@ -545,7 +577,7 @@ internal static class MethodEmitter
         }
     }
 
-    private static void EmitDynamicSqlSetup(IndentedWriter writer, QueryMethodModel method, SqlRewriteResult rewrite, IDialect dialect)
+    private static void EmitDynamicSqlSetup(IndentedWriter writer, QueryMethodModel method, SqlRewriteResult rewrite, IDialect dialect, NullcoBuildOptions options)
     {
         // 各 IN 句 expansion 対象パラメータについて IReadOnlyList<T> へのキャストを emit
         foreach (var exp in rewrite.Expansions)
@@ -558,12 +590,23 @@ internal static class MethodEmitter
                   .Write(" ?? global::System.Linq.Enumerable.ToList(").Write(exp.ParamName).WriteLine(");");
         }
 
-        // StringBuilder 組み立て
-        // SQL を 編集点 (IN 句 expansion + structural fragment) で分割し、それぞれを動的に挿入。
-        writer.Write("var __sb = new global::System.Text.StringBuilder();");
-        writer.WriteLine();
+        writer.WriteLine("var __sb = new global::System.Text.StringBuilder();");
 
-        var sql = method.Sql;
+        if (rewrite.HasDynamicWhere)
+        {
+            EmitDynamicWhereTemplate(writer, method, rewrite, dialect);
+        }
+        else
+        {
+            EmitStaticSqlWithEdits(writer, method.Sql, rewrite, dialect);
+        }
+    }
+
+    /// <summary>
+    /// 静的 SQL を IN 句 expansion / structural fragment の編集点で分割して StringBuilder に積む。
+    /// </summary>
+    private static void EmitStaticSqlWithEdits(IndentedWriter writer, string sql, SqlRewriteResult rewrite, IDialect dialect)
+    {
         var cursor = 0;
         var edits = BuildSortedEdits(rewrite);
         foreach (var edit in edits)
@@ -571,8 +614,7 @@ internal static class MethodEmitter
             var prefix = sql.Substring(cursor, edit.Position - cursor);
             if (edit.Kind == DynamicEditKind.InClause)
             {
-                // IN (param) → IN (@param_0, @param_1, ...)
-                writer.Write("__sb.Append(").Write(EscapeStringLiteral(prefix + "IN (")).WriteLine(");");
+                EmitSbAppendWithSentinels(writer, prefix + "IN (");
                 writer.Write("for (int i = 0; i < __").Write(edit.ParamName).WriteLine(".Count; i++)");
                 using (writer.BeginBlock())
                 {
@@ -583,10 +625,9 @@ internal static class MethodEmitter
             }
             else
             {
-                // {@param} → 引数値そのものを連結 (identifier 断片)
                 if (prefix.Length > 0)
                 {
-                    writer.Write("__sb.Append(").Write(EscapeStringLiteral(prefix)).WriteLine(");");
+                    EmitSbAppendWithSentinels(writer, prefix);
                 }
                 writer.Write("__sb.Append(").Write(edit.ParamName).WriteLine(");");
             }
@@ -595,7 +636,253 @@ internal static class MethodEmitter
         if (cursor < sql.Length)
         {
             var suffix = sql.Substring(cursor);
-            writer.Write("__sb.Append(").Write(EscapeStringLiteral(suffix)).WriteLine(");");
+            EmitSbAppendWithSentinels(writer, suffix);
+        }
+    }
+
+    /// <summary>
+    /// v3.2 PR#13: Custom NamingConvention sentinel を含む可能性のある SQL 断片を __sb に Append する。
+    /// sentinel が無ければ素の literal Append、 あれば
+    /// <c>__sb.Append("prefix").Append(__nullcoQuoteOpen).Append(__nullcoNaming.Convert("Member")).Append(__nullcoQuoteClose).Append("suffix");</c>
+    /// 形式に展開する。 改行は避けるため 1 行に詰める。
+    /// </summary>
+    private static void EmitSbAppendWithSentinels(IndentedWriter writer, string fragment)
+    {
+        if (string.IsNullOrEmpty(fragment)) return;
+        var parts = SplitSentinels(fragment);
+        if (parts.Count == 1 && parts[0].IsLiteral)
+        {
+            writer.Write("__sb.Append(").Write(EscapeStringLiteral(parts[0].Value)).WriteLine(");");
+            return;
+        }
+        writer.Write("__sb");
+        foreach (var p in parts)
+        {
+            if (p.IsLiteral)
+            {
+                if (p.Value.Length == 0) continue;
+                writer.Write(".Append(").Write(EscapeStringLiteral(p.Value)).Write(")");
+            }
+            else if (p.SentinelTag == "COL")
+            {
+                writer.Write(".Append(__nullcoQuoteOpen).Append(__nullcoNaming.Convert(").Write(EscapeStringLiteral(p.Value)).Write(")).Append(__nullcoQuoteClose)");
+            }
+            else // TBL
+            {
+                writer.Write(".Append(__nullcoQuoteOpen).Append(__nullcoNaming.Convert(").Write(EscapeStringLiteral(p.Value)).Write(")).Append(__nullcoQuoteClose)");
+            }
+        }
+        writer.WriteLine(";");
+    }
+
+    private readonly record struct SentinelPart(bool IsLiteral, string Value, string? SentinelTag);
+
+    /// <summary>
+    /// SQL 断片を sentinel 区切りで <see cref="SentinelPart"/> 列に分解する。
+    /// sentinel 形式: COL:MemberName / TBL:ClassName。
+    /// </summary>
+    private static System.Collections.Generic.List<SentinelPart> SplitSentinels(string fragment)
+    {
+        var list = new System.Collections.Generic.List<SentinelPart>();
+        if (string.IsNullOrEmpty(fragment))
+        {
+            return list;
+        }
+        var openChar = Parsing.MethodNameQueryParser.NamingSentinelOpen;
+        var closeChar = Parsing.MethodNameQueryParser.NamingSentinelClose;
+        var cursor = 0;
+        while (cursor < fragment.Length)
+        {
+            var openIdx = fragment.IndexOf(openChar, cursor);
+            if (openIdx < 0)
+            {
+                list.Add(new SentinelPart(IsLiteral: true, Value: fragment.Substring(cursor), SentinelTag: null));
+                break;
+            }
+            if (openIdx > cursor)
+            {
+                list.Add(new SentinelPart(IsLiteral: true, Value: fragment.Substring(cursor, openIdx - cursor), SentinelTag: null));
+            }
+            var closeIdx = fragment.IndexOf(closeChar, openIdx + 1);
+            if (closeIdx < 0)
+            {
+                // 不正 sentinel (閉じが無い): 残り全部を literal として扱う
+                list.Add(new SentinelPart(IsLiteral: true, Value: fragment.Substring(openIdx), SentinelTag: null));
+                break;
+            }
+            var body = fragment.Substring(openIdx + 1, closeIdx - openIdx - 1);
+            string tag;
+            string name;
+            if (body.StartsWith(Parsing.MethodNameQueryParser.ColumnSentinelTag, System.StringComparison.Ordinal))
+            {
+                tag = "COL";
+                name = body.Substring(Parsing.MethodNameQueryParser.ColumnSentinelTag.Length);
+            }
+            else if (body.StartsWith(Parsing.MethodNameQueryParser.TableSentinelTag, System.StringComparison.Ordinal))
+            {
+                tag = "TBL";
+                name = body.Substring(Parsing.MethodNameQueryParser.TableSentinelTag.Length);
+            }
+            else
+            {
+                // 不明 tag: literal 扱い
+                list.Add(new SentinelPart(IsLiteral: true, Value: fragment.Substring(openIdx, closeIdx - openIdx + 1), SentinelTag: null));
+                cursor = closeIdx + 1;
+                continue;
+            }
+            list.Add(new SentinelPart(IsLiteral: false, Value: name, SentinelTag: tag));
+            cursor = closeIdx + 1;
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// v3.2 PR#13: 動的 WHERE template (DynamicSqlParser) を StringBuilder に展開する。
+    /// Static block はそのまま Append、 If block は <c>if (cond) { __sb.Append("..."); }</c> に変換。
+    /// 条件式の C# 化は <see cref="EmitDynamicConditionExpression"/>。
+    /// </summary>
+    private static void EmitDynamicWhereTemplate(IndentedWriter writer, QueryMethodModel method, SqlRewriteResult rewrite, IDialect dialect)
+    {
+        var template = DynamicSqlParser.Parse(method.Sql);
+        if (template.HasParseError)
+        {
+            // 通常は QueryMethodParser 段で derivation 失敗扱い (NULL013 stub) になる想定だが、
+            // 念のためここでも safe stub を吐く (空 SQL)。 NULL017 専用 descriptor は PR#15 で。
+            return;
+        }
+
+        for (var i = 0; i < template.Blocks.Count; i++)
+        {
+            var b = template.Blocks[i];
+            if (b.Kind == DynamicBlockKind.Static)
+            {
+                if (string.IsNullOrEmpty(b.Text)) continue;
+                // 静的 block でも IN 句 expansion / structural fragment が含まれうるが、
+                // v3.2 範囲では「動的 WHERE と IN/structural の共存」は最小サポートとし、
+                // ここでは literal Append (Custom NamingConvention の sentinel は展開する)。
+                EmitSbAppendWithSentinels(writer, b.Text);
+            }
+            else // If
+            {
+                writer.Write("if (").Write(EmitDynamicConditionExpression(b.Condition!.Value)).WriteLine(")");
+                using (writer.BeginBlock())
+                {
+                    if (!string.IsNullOrEmpty(b.Text))
+                    {
+                        EmitSbAppendWithSentinels(writer, b.Text);
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// 動的 WHERE 条件式 (DynamicCondition) を C# の if 式に変換する。
+    /// </summary>
+    private static string EmitDynamicConditionExpression(DynamicCondition cond)
+    {
+        var op = cond.Operator switch
+        {
+            DynamicComparisonOperator.Equal => "==",
+            DynamicComparisonOperator.NotEqual => "!=",
+            DynamicComparisonOperator.GreaterThan => ">",
+            DynamicComparisonOperator.LessThan => "<",
+            DynamicComparisonOperator.GreaterOrEqual => ">=",
+            DynamicComparisonOperator.LessOrEqual => "<=",
+            _ => "==",
+        };
+        var right = cond.LiteralKind switch
+        {
+            DynamicLiteralKind.Null => "null",
+            DynamicLiteralKind.Integer => cond.LiteralValue ?? "0",
+            DynamicLiteralKind.Boolean => cond.LiteralValue ?? "false",
+            DynamicLiteralKind.String => "\"" + EscapeForCSharpStringLiteralBody(cond.LiteralValue ?? string.Empty) + "\"",
+            _ => "null",
+        };
+        return cond.ParamName + " " + op + " " + right;
+    }
+
+    private static string EscapeForCSharpStringLiteralBody(string s)
+    {
+        var sb = new StringBuilder(s.Length);
+        foreach (var c in s)
+        {
+            switch (c)
+            {
+                case '\\': sb.Append("\\\\"); break;
+                case '"': sb.Append("\\\""); break;
+                case '\n': sb.Append("\\n"); break;
+                case '\r': sb.Append("\\r"); break;
+                case '\t': sb.Append("\\t"); break;
+                default: sb.Append(c); break;
+            }
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// v3.2 PR#13: 動的 WHERE 経由の parameter binding。 If block 内でしか使われない placeholder は
+    /// 元 method parameter の条件 (元 SQL の {{if}} 条件と一致) を満たすときのみ bind する。
+    /// 静的 SQL 部分の placeholder は無条件 bind (既存挙動)。
+    /// </summary>
+    private static void EmitDynamicAwareParameterBinding(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string cmdVar, NullcoBuildOptions options)
+    {
+        var template = DynamicSqlParser.Parse(method.Sql);
+        // placeholder → (binding mode) を計算: static で出現していれば無条件、 if のみで出現していればその if 条件で gate
+        var staticPlaceholders = new System.Collections.Generic.HashSet<string>(System.StringComparer.Ordinal);
+        // 同じ placeholder が複数 if 内で出現する可能性があるが、 v3.2 範囲では「最初の if 条件」を採用する。
+        var ifGate = new System.Collections.Generic.Dictionary<string, DynamicCondition>(System.StringComparer.Ordinal);
+        for (var i = 0; i < template.Blocks.Count; i++)
+        {
+            var b = template.Blocks[i];
+            if (string.IsNullOrEmpty(b.Text)) continue;
+            foreach (var ph in SqlTokenizer.ExtractPlaceholderNames(b.Text))
+            {
+                if (b.Kind == DynamicBlockKind.Static)
+                {
+                    staticPlaceholders.Add(ph);
+                }
+                else
+                {
+                    if (!staticPlaceholders.Contains(ph) && !ifGate.ContainsKey(ph))
+                    {
+                        ifGate[ph] = b.Condition!.Value;
+                    }
+                }
+            }
+        }
+
+        foreach (var p in FilterBindableParameters(method.Parameters))
+        {
+            // structural fragment / page magic / collection は元の経路任せ。
+            if (p.IsStructuralFragment || p.IsPageMagicArg) continue;
+            if (p.Kind == ParameterKind.InClauseCollection) continue;
+
+            // Poco の場合は p.ExpandedProperties の各 SqlName を見て個別に gate を判定する
+            // が、 v3.2 範囲では Poco × 動的 WHERE は要件範囲外 (CTO 軽微判断: Scalar gate のみ)。
+            if (p.Kind == ParameterKind.Poco)
+            {
+                ParameterBindingEmitter.Emit(writer, new[] { p }, dialect, cmdVar, options);
+                continue;
+            }
+
+            if (staticPlaceholders.Contains(p.Name))
+            {
+                ParameterBindingEmitter.Emit(writer, new[] { p }, dialect, cmdVar, options);
+            }
+            else if (ifGate.TryGetValue(p.Name, out var cond))
+            {
+                writer.Write("if (").Write(EmitDynamicConditionExpression(cond)).WriteLine(")");
+                using (writer.BeginBlock())
+                {
+                    ParameterBindingEmitter.Emit(writer, new[] { p }, dialect, cmdVar, options);
+                }
+            }
+            else
+            {
+                // どこにも出現しない (= 純粋に未使用 — NULL005 で別途診断される) → 既存通り bind
+                ParameterBindingEmitter.Emit(writer, new[] { p }, dialect, cmdVar, options);
+            }
         }
     }
 
@@ -874,6 +1161,9 @@ internal static class MethodEmitter
     }
 
     private static void EmitOrdinalDeclarations(IndentedWriter writer, EntityShapeModel entity)
+        => EmitOrdinalDeclarations(writer, entity, isCustomNaming: false);
+
+    private static void EmitOrdinalDeclarations(IndentedWriter writer, EntityShapeModel entity, bool isCustomNaming)
     {
         if (entity.Columns.Length == 0)
         {
@@ -886,8 +1176,19 @@ internal static class MethodEmitter
             {
                 writer.Write(", ");
             }
-            writer.Write("o" + i.ToString(CultureInfo.InvariantCulture))
-                  .Write(" = reader.GetOrdinal(\"").Write(entity.Columns[i].ColumnName).Write("\")");
+            writer.Write("o" + i.ToString(CultureInfo.InvariantCulture));
+            if (isCustomNaming && entity.Columns[i].ExplicitColumnName is null)
+            {
+                // v3.2 PR#13: Custom NamingConvention 経路では runtime convert で column 名を組み立てる。
+                // ExplicitColumnName が指定されている場合は user の指定が優先 (literal そのまま)。
+                writer.Write(" = reader.GetOrdinal(__nullcoNaming.Convert(\"")
+                      .Write(entity.Columns[i].MemberName)
+                      .Write("\"))");
+            }
+            else
+            {
+                writer.Write(" = reader.GetOrdinal(\"").Write(entity.Columns[i].ColumnName).Write("\")");
+            }
         }
         writer.WriteLine(";");
     }

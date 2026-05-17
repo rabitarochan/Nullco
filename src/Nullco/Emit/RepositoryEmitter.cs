@@ -48,6 +48,24 @@ internal static class RepositoryEmitter
                 writer.WriteLine();
             }
 
+            // v3.2 PR#13: Custom NamingConvention (MSBuild "Custom:Ns.Type") 有効時に runtime field を emit。
+            // - __nullcoNaming: singleton instance of user-supplied INullcoNamingConvention implementation
+            // - __nullcoQuoteOpen / __nullcoQuoteClose: dialect 固有 quote 文字 (runtime SQL 構築用)
+            if (options.IsCustomNamingConvention)
+            {
+                writer.Write("private static readonly global::Nullco.Abstractions.INullcoNamingConvention __nullcoNaming = new global::")
+                      .Write(options.CustomNamingConventionTypeName!)
+                      .WriteLine("();");
+                var quoted = dialect.QuoteIdentifier("__nullco_qmark__");
+                var qMarker = "__nullco_qmark__";
+                var qIdx = quoted.IndexOf(qMarker, System.StringComparison.Ordinal);
+                var open = qIdx >= 0 ? quoted.Substring(0, qIdx) : string.Empty;
+                var close = qIdx >= 0 ? quoted.Substring(qIdx + qMarker.Length) : string.Empty;
+                writer.Write("private const string __nullcoQuoteOpen = ").Write(EscapeStringLiteralForRepo(open)).WriteLine(";");
+                writer.Write("private const string __nullcoQuoteClose = ").Write(EscapeStringLiteralForRepo(close)).WriteLine(";");
+                writer.WriteLine();
+            }
+
             var wroteAny = false;
             for (var i = 0; i < repo.Methods.Length; i++)
             {
@@ -85,6 +103,26 @@ internal static class RepositoryEmitter
             var c = typeFullName[i];
             sb.Append(char.IsLetterOrDigit(c) ? c : '_');
         }
+        return sb.ToString();
+    }
+
+    private static string EscapeStringLiteralForRepo(string s)
+    {
+        var sb = new System.Text.StringBuilder(s.Length + 2);
+        sb.Append('"');
+        foreach (var c in s)
+        {
+            switch (c)
+            {
+                case '\\': sb.Append("\\\\"); break;
+                case '"': sb.Append("\\\""); break;
+                case '\n': sb.Append("\\n"); break;
+                case '\r': sb.Append("\\r"); break;
+                case '\t': sb.Append("\\t"); break;
+                default: sb.Append(c); break;
+            }
+        }
+        sb.Append('"');
         return sb.ToString();
     }
 

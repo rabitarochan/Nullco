@@ -19,7 +19,8 @@ internal readonly record struct SqlRewriteResult(
     bool HasInClauseExpansion,
     EquatableArray<InClauseExpansion> Expansions,
     bool HasStructuralFragment,
-    EquatableArray<StructuralFragmentReplacement> StructuralFragments)
+    EquatableArray<StructuralFragmentReplacement> StructuralFragments,
+    bool HasDynamicWhere = false)
 {
     public SqlRewriteResult(bool HasInClauseExpansion, EquatableArray<InClauseExpansion> Expansions)
         : this(HasInClauseExpansion, Expansions, false, EquatableArray<StructuralFragmentReplacement>.Empty)
@@ -83,10 +84,14 @@ internal static class SqlRewriter
 
         var hasIn = inClauseList.Count > 0;
         var hasStruct = structuralList.Count > 0;
+        // v3.2 PR#13: 動的 WHERE {{if}} の存在判定。 SqlTokenizer は {{ を含めて Other token として
+        // 流すため、 構造的 placeholder ({@name}) と被らない高速判定として DynamicSqlParser に委ねる。
+        var hasDynamicWhere = DynamicSqlParser.ContainsDynamicSyntax(sql);
         return new SqlRewriteResult(
             hasIn,
             hasIn ? new EquatableArray<InClauseExpansion>(inClauseList.ToArray()) : EquatableArray<InClauseExpansion>.Empty,
             hasStruct,
-            hasStruct ? new EquatableArray<StructuralFragmentReplacement>(structuralList.ToArray()) : EquatableArray<StructuralFragmentReplacement>.Empty);
+            hasStruct ? new EquatableArray<StructuralFragmentReplacement>(structuralList.ToArray()) : EquatableArray<StructuralFragmentReplacement>.Empty,
+            hasDynamicWhere);
     }
 }
