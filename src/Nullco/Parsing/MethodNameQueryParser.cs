@@ -105,8 +105,101 @@ internal static class MethodNameQueryParser
     /// hasRecognizedVerb=false の場合は「derivation 対象外」として silently 扱う。
     /// isCustomNaming = true の場合は column / table 名を sentinel に置換し、 emit 段で
     /// runtime <c>__nullcoNaming.Convert(...)</c> へ置き換える (v3.2 PR#13)。
+    ///
+    /// v3.4: ~Async suffix strip-on-failure fallback。
+    /// C# 慣習の <c>FooAsync</c> 命名を許容するため、 第 1 試行 (素の name) が失敗した時のみ、
+    /// 末尾が大文字始まりの "Async" であり (= strict、 ~async / ~ASYNC は対象外)、 かつ strip 後が
+    /// 既知 verb で始まる場合に限り、 末尾 Async を剥がして 1 回だけ再試行する。
+    /// 第 1 試行で成功した結果 (例: entity に IsAsync 列が存在 → FindByIsAsync が Equal 述語として成功) は
+    /// そのまま採用するため、 既存挙動の regression は発生しない。
     /// </summary>
     public static DerivedQueryResult? TryParse(
+        string methodName,
+        IReadOnlyList<MethodParam> parameters,
+        EntityShapeModel entity,
+        NamingConventionKind namingKind,
+        IDialect dialect,
+        string entityClassName,
+        out string? failureReason,
+        out bool hasRecognizedVerb,
+        bool isCustomNaming)
+    {
+        // 第 1 試行: 既存挙動のまま method 名全体を parse 試行。
+        var firstResult = TryParseCore(
+            methodName, parameters, entity, namingKind, dialect, entityClassName,
+            out failureReason, out hasRecognizedVerb, isCustomNaming);
+        if (firstResult is not null)
+        {
+            return firstResult;
+        }
+
+        // 第 2 試行: 第 1 試行が失敗 AND 末尾が "Async" (strict 大文字 'A') AND strip 後が verb 始まり、
+        // の場合のみ Async を剥がして 1 回だけ再 parse 試行。
+        // strict 判定: 末尾 5 文字が "Async" であること。 ~async / ~ASYNC 等は対象外。
+        if (HasStrictAsyncSuffix(methodName))
+        {
+            var stripped = methodName.Substring(0, methodName.Length - 5);
+            if (stripped.Length > 0 && StartsWithKnownVerb(stripped))
+            {
+                var secondResult = TryParseCore(
+                    stripped, parameters, entity, namingKind, dialect, entityClassName,
+                    out var secondReason, out var secondHasVerb, isCustomNaming);
+                if (secondResult is not null)
+                {
+                    // 第 2 試行成功 → out 引数も上書きしてクリーンに返す
+                    failureReason = null;
+                    hasRecognizedVerb = secondHasVerb;
+                    return secondResult;
+                }
+                // 第 2 試行も失敗 → 第 1 試行の失敗理由を優先 (元の method 名に基づく方が user-friendly)
+                // ただし第 1 試行が verb 未認識で sliently null だった場合に限り、 第 2 試行の情報を採用
+                if (!hasRecognizedVerb && secondHasVerb)
+                {
+                    failureReason = secondReason;
+                    hasRecognizedVerb = true;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// v3.4: 末尾が strict 大文字 "Async" であるか判定。 "Async" の前は必ず 1 文字以上 (空文字 "Async" 単体は対象外)。
+    /// </summary>
+    private static bool HasStrictAsyncSuffix(string methodName)
+    {
+        const string suffix = "Async";
+        if (methodName.Length <= suffix.Length) return false;
+        return string.CompareOrdinal(methodName, methodName.Length - suffix.Length, suffix, 0, suffix.Length) == 0;
+    }
+
+    /// <summary>
+    /// v3.4: strip 後の名前が既知 verb (Find/Get/Count/Delete/Update/Top<N>/First) で始まるか。
+    /// 末尾 Async strip 後の文字列が verb 始まりでなければ、 random な ~Async 終わり method を誤認するリスクがあるため抑止する。
+    /// </summary>
+    private static bool StartsWithKnownVerb(string name)
+    {
+        if (name.StartsWith("Find", StringComparison.Ordinal)) return true;
+        if (name.StartsWith("Get", StringComparison.Ordinal)) return true;
+        if (name.StartsWith("Count", StringComparison.Ordinal)) return true;
+        if (name.StartsWith("Delete", StringComparison.Ordinal)) return true;
+        if (name.StartsWith("Update", StringComparison.Ordinal)) return true;
+        if (name.StartsWith("First", StringComparison.Ordinal)) return true;
+        if (name.StartsWith("Top", StringComparison.Ordinal)
+            && name.Length > 3
+            && char.IsDigit(name[3]))
+        {
+            // "Top<digit>" の形でないと TryConsumeVerb は受理しないため、 ここでも同様に判定
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// 既存の parse 本体。 TryParse の wrapper から第 1 試行 / 第 2 試行 (Async strip 後) の双方で呼ばれる。
+    /// </summary>
+    private static DerivedQueryResult? TryParseCore(
         string methodName,
         IReadOnlyList<MethodParam> parameters,
         EntityShapeModel entity,

@@ -992,6 +992,312 @@ public class MethodNameQueryParserTests
         Assert.Equal("UPDATE users SET email = @email WHERE id = @id", result!.Value.Sql);
     }
 
+    // ============================================================================
+    // v3.4: ~Async suffix strip-on-failure fallback
+    //   C# 慣習通り FindByNameLikeAsync のような末尾 "Async" を Async-stripped 解釈で
+    //   parse できるようにする (第 1 試行が失敗かつ末尾 "Async" かつ Async strip 後が verb 始まりの場合のみ)。
+    //   IsAsync 等を持つ entity の Equal 述語との互換性 (= 第 1 試行成功なら strip しない) も担保する。
+    // ============================================================================
+
+    [Fact]
+    public void Parse_FindByNameLikeAsync_strips_Async_suffix_and_parses_like()
+    {
+        // Red: 既存挙動では NULL013 "no predicates parsed"。 fallback 実装後は LIKE 述語として成功すること。
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByNameLikeAsync",
+            parameters: new[] { P("name") },
+            entity: ExtendedEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE name LIKE @name", result!.Value.Sql);
+    }
+
+    [Fact]
+    public void Parse_FindByIdAsync_strips_Async_suffix_for_simple_equal()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByIdAsync",
+            parameters: new[] { new MethodNameQueryParser.MethodParam("id", "int") },
+            entity: UserEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE id = @id", result!.Value.Sql);
+    }
+
+    [Fact]
+    public void Parse_FindByStatusOrderByIdAsync_strips_Async_then_handles_orderby()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByStatusOrderByIdAsync",
+            parameters: new[] { P("status") },
+            entity: UserEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE status = @status ORDER BY id ASC", result!.Value.Sql);
+    }
+
+    [Fact]
+    public void Parse_FindByAgeBetweenAsync_strips_Async_for_between()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByAgeBetweenAsync",
+            parameters: new[]
+            {
+                new MethodNameQueryParser.MethodParam("low", "int"),
+                new MethodNameQueryParser.MethodParam("high", "int"),
+            },
+            entity: ExtendedEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE age BETWEEN @low AND @high", result!.Value.Sql);
+    }
+
+    [Fact]
+    public void Parse_FindByNameStartsWithAsync_strips_Async_for_wrap_predicate()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByNameStartsWithAsync",
+            parameters: new[] { P("name") },
+            entity: ExtendedEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE name LIKE @__nameStartsWith", result!.Value.Sql);
+        Assert.Single(result!.Value.WrapParameters);
+    }
+
+    [Fact]
+    public void Parse_FindByStatusInAsync_strips_Async_for_in_predicate()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByStatusInAsync",
+            parameters: new[] { new MethodNameQueryParser.MethodParam("status", "System.Collections.Generic.IEnumerable<string>") },
+            entity: ExtendedEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE status IN (@status)", result!.Value.Sql);
+    }
+
+    [Fact]
+    public void Parse_CountByStatusAsync_strips_Async_for_count_verb()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "CountByStatusAsync",
+            parameters: new[] { P("status") },
+            entity: UserEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.Equal("SELECT COUNT(*) FROM users WHERE status = @status", result!.Value.Sql);
+    }
+
+    [Fact]
+    public void Parse_DeleteByIdAsync_strips_Async_for_delete_verb()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "DeleteByIdAsync",
+            parameters: new[] { new MethodNameQueryParser.MethodParam("id", "int") },
+            entity: UserEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.Equal("DELETE FROM users WHERE id = @id", result!.Value.Sql);
+    }
+
+    [Fact]
+    public void Parse_UpdateStatusByIdAsync_strips_Async_for_update_verb()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "UpdateStatusByIdAsync",
+            parameters: new[]
+            {
+                new MethodNameQueryParser.MethodParam("id", "int"),
+                P("status"),
+            },
+            entity: UserEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.Equal("UPDATE users SET status = @status WHERE id = @id", result!.Value.Sql);
+    }
+
+    [Fact]
+    public void Parse_FindAllAsync_strips_Async_for_findall()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindAllAsync",
+            parameters: System.Array.Empty<MethodNameQueryParser.MethodParam>(),
+            entity: UserEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.Equal("SELECT id, name, email, status, category, created_at FROM users", result!.Value.Sql);
+    }
+
+    [Fact]
+    public void Parse_Top5ByStatusAsync_strips_Async_for_top()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "Top5ByStatusAsync",
+            parameters: new[] { P("status") },
+            entity: UserEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE status = @status LIMIT 5", result!.Value.Sql);
+    }
+
+    [Fact]
+    public void Parse_FirstByEmailAsync_strips_Async_for_first()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FirstByEmailAsync",
+            parameters: new[] { P("email") },
+            entity: UserEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE email = @email LIMIT 1", result!.Value.Sql);
+    }
+
+    [Fact]
+    public void Parse_FindByIsAsync_with_IsAsync_column_does_not_strip_Async()
+    {
+        // エッジケース: entity が "IsAsync" 列を持つ → 第 1 試行 (FindByIsAsync) が成功すべき。
+        // strip 後の "FindByIs" は entity に "Is" 列がないため第 2 試行不要。
+        var cols = new[]
+        {
+            new EntityColumnBinding("id", "Id", "int", IsNullable: false),
+            new EntityColumnBinding("is_async", "IsAsync", "bool", IsNullable: false),
+        };
+        var entity = new EntityShapeModel(
+            TypeFullName: "Sample.Job",
+            ConstructionMode: EntityConstructionMode.PositionalRecord,
+            Columns: new EquatableArray<EntityColumnBinding>(cols),
+            TableName: "jobs");
+
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByIsAsync",
+            parameters: new[] { new MethodNameQueryParser.MethodParam("isAsync", "bool") },
+            entity: entity,
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "Job");
+
+        Assert.NotNull(result);
+        // 第 1 試行 (Async strip 無し) で IsAsync 列の Equal 述語として成功すること
+        Assert.EndsWith("WHERE is_async = @isAsync", result!.Value.Sql);
+    }
+
+    [Fact]
+    public void Parse_FindAsync_alone_returns_null_with_NULL013_reason()
+    {
+        // 第 1 試行 (FindAsync) → "Async" の後に "By" が無く derivation 失敗。
+        // 第 2 試行 (Find のみ) → "By" も "All" も無く derivation 失敗 → NULL013 stub fallback。
+        // hasRecognizedVerb は true で返り、 caller (QueryDerivationParser) が stub を emit する。
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindAsync",
+            parameters: System.Array.Empty<MethodNameQueryParser.MethodParam>(),
+            entity: UserEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User",
+            out var reason,
+            out var hasRecognizedVerb);
+
+        Assert.Null(result);
+        Assert.True(hasRecognizedVerb);
+        Assert.NotNull(reason);
+    }
+
+    [Fact]
+    public void Parse_FindByAsync_returns_null_with_NULL013_reason()
+    {
+        // 第 1 試行: "FindByAsync" → "Async" property を entity に求めるが無し → 失敗
+        // 第 2 試行: "FindBy" → "By" の後に predicate prop が無い → 失敗
+        // → 両方失敗 → null + reason set
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByAsync",
+            parameters: System.Array.Empty<MethodNameQueryParser.MethodParam>(),
+            entity: UserEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User",
+            out var reason,
+            out var hasRecognizedVerb);
+
+        Assert.Null(result);
+        Assert.True(hasRecognizedVerb);
+        Assert.NotNull(reason);
+    }
+
+    [Fact]
+    public void Parse_lowercase_async_suffix_is_not_stripped()
+    {
+        // C# 慣習に合わせ、 ~async (小文字) は剥がさない。
+        // "FindByNameLikeasync" → "Likeasync" として解釈、 trie の Like keyword 後に "async" が
+        // 大文字始まりでないため operator として認識されず、 propName 末尾が解決できず失敗。
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByNameLikeasync",
+            parameters: new[] { P("name") },
+            entity: ExtendedEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User",
+            out var reason,
+            out var _);
+
+        Assert.Null(result);
+        Assert.NotNull(reason);
+    }
+
+    [Fact]
+    public void Parse_DoSomethingAsync_returns_null_when_verb_unrecognized()
+    {
+        // "Async" suffix だけでは verb 認識のトリガーにならない (= verb で始まらない random Async 終わり method を誤認しない)
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "DoSomethingAsync",
+            parameters: new[] { P("email") },
+            entity: UserEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User",
+            out var _,
+            out var hasRecognizedVerb);
+
+        Assert.Null(result);
+        Assert.False(hasRecognizedVerb);
+    }
+
     // ThenBy がプロパティ名の途中で誤認しないこと: "Notification" prefix の "Not" と同様、
     // entity プロパティ名に "ThenBy..." が含まれていても誤分離は起きないこと (FindAll で Find が動詞、
     // entity の "All" は存在しない → derivation 失敗、 でも安全)。

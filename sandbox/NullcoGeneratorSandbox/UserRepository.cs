@@ -41,4 +41,7 @@ public partial class UserRepository
 
     [NullcoQuery("UPDATE users SET name = @name WHERE id = @id")]
     public partial Task UpdateNameAsync(int id, string name, CancellationToken ct);
+
+    public partial Task<List<User>> FindByNameLikeAsync(string name);
+
 }
