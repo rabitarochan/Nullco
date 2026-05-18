@@ -133,6 +133,29 @@ public class NullcoDbParameterTests
         Assert.DoesNotContain(param, AsSequence(prev.Parameters));
     }
 
+    // ----- 7. m_collRef field 経由 (Oracle.ManagedDataAccess.Client.OracleParameter 形式) -----
+
+    [Fact]
+    public void SafeAdd_detaches_via_private_m_collRef_field_oracle()
+    {
+        // Oracle.ManagedDataAccess.Client.OracleParameter は private field "m_collRef" に
+        // owning collection (OracleParameterCollection) の参照を持つ。 v3.4 hotfix で
+        // BuildParentAccessor の候補に "m_collRef" を追加した。 本テストはその field 経由 detach
+        // が動作することを pin する (Oracle integration test の SP OUT 引数 ORA-50030 回避)。
+        var prev = new FakeDbCommand();
+        var next = new FakeDbCommand();
+        var param = new FakeDbParameterWithMCollRef { ParameterName = ":x" };
+
+        prev.Parameters.Add(param);
+        Assert.Same(prev.Parameters, param.GetMCollRef());
+
+        NullcoDbParameter.SafeAdd(next, param);
+
+        Assert.Same(next.Parameters, param.GetMCollRef());
+        Assert.Contains(param, AsSequence(next.Parameters));
+        Assert.DoesNotContain(param, AsSequence(prev.Parameters));
+    }
+
     // ----- fakes (provider 非依存) -----
 
 #pragma warning disable CS8765 // override の nullable 注釈は test fake では緩和して構わない
@@ -179,6 +202,31 @@ public class NullcoDbParameterTests
 
         public DbParameterCollection? GetUnderscoreParent() => _parent as DbParameterCollection;
         public void SetUnderscoreParent(DbParameterCollection? c) => _parent = c;
+    }
+
+    /// <summary>
+    /// Oracle.ManagedDataAccess.Client.OracleParameter と同じく "m_collRef" という private field 経由で
+    /// owning collection を track する FakeDbParameter。 property "Parent" は持たない。
+    /// </summary>
+    private sealed class FakeDbParameterWithMCollRef : DbParameter
+    {
+        public override DbType DbType { get; set; }
+        public override ParameterDirection Direction { get; set; }
+        public override bool IsNullable { get; set; }
+        public override string ParameterName { get; set; } = string.Empty;
+        public override string SourceColumn { get; set; } = string.Empty;
+        public override object? Value { get; set; }
+        public override bool SourceColumnNullMapping { get; set; }
+        public override int Size { get; set; }
+        public override void ResetDbType() { }
+
+        // SafeAdd が reflection で見つけるべき field。 名前は OracleParameter 同様 "m_collRef"。
+#pragma warning disable CS0649, IDE0044, IDE0051
+        private object? m_collRef;
+#pragma warning restore CS0649, IDE0044, IDE0051
+
+        public DbParameterCollection? GetMCollRef() => m_collRef as DbParameterCollection;
+        public void SetMCollRef(DbParameterCollection? c) => m_collRef = c;
     }
 
     /// <summary>Parent property / _parent field を持たない FakeDbParameter (reflection が null を返すケース)。</summary>
@@ -245,6 +293,7 @@ public class NullcoDbParameterTests
         {
             if (p is FakeDbParameterWithParent fp) fp.Parent = this;
             else if (p is FakeDbParameterWithUnderscoreParent fu) fu.SetUnderscoreParent(this);
+            else if (p is FakeDbParameterWithMCollRef fm) fm.SetMCollRef(this);
         }
 
         private void DetachParent(DbParameter p)
@@ -252,6 +301,8 @@ public class NullcoDbParameterTests
             if (p is FakeDbParameterWithParent fp && ReferenceEquals(fp.Parent, this)) fp.Parent = null;
             else if (p is FakeDbParameterWithUnderscoreParent fu && ReferenceEquals(fu.GetUnderscoreParent(), this))
                 fu.SetUnderscoreParent(null);
+            else if (p is FakeDbParameterWithMCollRef fm && ReferenceEquals(fm.GetMCollRef(), this))
+                fm.SetMCollRef(null);
         }
 
         public override void AddRange(Array values)

@@ -69,6 +69,7 @@ public static class NullcoDbParameter
     ///   <item>property <c>Parent</c> (public/internal)</item>
     ///   <item>field <c>_parent</c> (Microsoft.Data.SqlClient.SqlParameter)</item>
     ///   <item>field <c>parent</c></item>
+    ///   <item>field <c>m_collRef</c> (Oracle.ManagedDataAccess.Client.OracleParameter)</item>
     /// </list>
     /// 見つからない場合は <c>null</c> を返し、 cache される。
     /// </summary>
@@ -83,12 +84,17 @@ public static class NullcoDbParameter
             return p => prop.GetValue(p);
         }
 
-        // 2) Field "_parent" (Microsoft.Data.SqlClient.SqlParameter / NpgsqlParameter 系) / "parent"
-        // BaseType まで遡って探す (SqlParameter は派生 type 上に declared)。
+        // 2) Field 候補を BaseType まで遡って探す。
+        // - "_parent" : Microsoft.Data.SqlClient.SqlParameter / Npgsql 系
+        // - "parent"  : 一般慣習
+        // - "m_collRef": Oracle.ManagedDataAccess.Client.OracleParameter (m_collRef は
+        //   OracleParameterCollection への参照を持つ。 v3.4 hotfix で追加)
         var t = parameterType;
         while (t != null && t != typeof(object))
         {
-            var field = t.GetField("_parent", flags) ?? t.GetField("parent", flags);
+            var field = t.GetField("_parent", flags)
+                        ?? t.GetField("parent", flags)
+                        ?? t.GetField("m_collRef", flags);
             if (field != null)
             {
                 return p => field.GetValue(p);

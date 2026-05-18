@@ -1,0 +1,270 @@
+using System;
+using System.Data;
+using System.Diagnostics;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Nullco.IntegrationTests.Sample.Oracle;
+using Oracle.ManagedDataAccess.Client;
+using Xunit;
+
+namespace Nullco.IntegrationTests.Oracle;
+
+/// <summary>
+/// v3.4 追加: Oracle Database (gvenzl/oracle-free) container 上で v3.0-v3.4 主要機能を end-to-end 検証する。
+/// <para>
+/// Postgres / SqlServer fixture と対称な coverage:
+/// - 基本 CRUD (FindById / ListAll / Insert / Update / Delete)
+/// - 述語拡張 (Between / Like / In)
+/// - 動的 WHERE
+/// - Oracle 12c+ OFFSET ... ROWS FETCH NEXT ... ROWS ONLY (inline、 Page&lt;T&gt; ではなく)
+/// - Stored Procedure + OUT parameter
+/// - Observability (db.system = "oracle")
+/// </para>
+/// <para>
+/// Page&lt;T&gt; 経路は generator の COUNT-wrap が "... ) AS __nullco_count_q" を出力し
+/// Oracle が subquery alias の前に AS を禁ずるため別 PR の scope。
+/// 代わりに本 PR では OFFSET/FETCH 構文を inline SQL で検証している (CTO 軽微判断、 報告事項参照)。
+/// </para>
+/// <para>
+/// 全テストは <see cref="SkippableFactAttribute"/> で wrap し、 Docker 不在環境では fixture が
+/// SkipReason を立てて全テスト skip される。 fixture 共有のため <c>[Collection("Oracle")]</c>。
+/// </para>
+/// </summary>
+[Collection("Oracle")]
+[Trait("Category", "Docker")]
+public class OracleEndToEndTests
+{
+    private readonly OracleContainerFixture _fixture;
+
+    public OracleEndToEndTests(OracleContainerFixture fixture) => _fixture = fixture;
+
+    private void RequireDocker() => Skip.If(_fixture.SkipReason != null, _fixture.SkipReason);
+
+    private async Task<OracleConnection> OpenSeededAsync()
+    {
+        await _fixture.ResetAsync();
+        var conn = await _fixture.OpenAsync();
+        // Oracle は単一 ExecuteNonQuery で複数 statement を流せない。 個別投入。
+        await using (var seed1 = conn.CreateCommand())
+        {
+            seed1.CommandText = "INSERT ALL " +
+                "INTO users (id, name, email) VALUES (1, 'alice', 'a@e.com') " +
+                "INTO users (id, name, email) VALUES (2, 'bob', NULL) " +
+                "INTO users (id, name, email) VALUES (3, 'carol', 'c@e.com') " +
+                "SELECT 1 FROM dual";
+            await seed1.ExecuteNonQueryAsync();
+        }
+        await using (var seed2 = conn.CreateCommand())
+        {
+            seed2.CommandText = "INSERT ALL " +
+                "INTO articles (id, title, status, category) VALUES (1, 'alpha', 'Published', 'tech') " +
+                "INTO articles (id, title, status, category) VALUES (2, 'bravo', 'Draft', 'tech') " +
+                "INTO articles (id, title, status, category) VALUES (3, 'charlie', 'Published', 'life') " +
+                "INTO articles (id, title, status, category) VALUES (4, 'delta', 'Published', 'tech') " +
+                "INTO articles (id, title, status, category) VALUES (5, 'echo', 'Archived', 'life') " +
+                "SELECT 1 FROM dual";
+            await seed2.ExecuteNonQueryAsync();
+        }
+        return conn;
+    }
+
+    // ----- 1. 基本 CRUD -----
+
+    [SkippableFact]
+    public async Task FindById_returns_single_row()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new OrUserRepository(conn);
+
+        var user = repo.FindById(1);
+
+        Assert.NotNull(user);
+        Assert.Equal(1, user!.Id);
+        Assert.Equal("alice", user.Name);
+        Assert.Equal("a@e.com", user.Email);
+    }
+
+    [SkippableFact]
+    public async Task ListAll_returns_multiple_rows_with_null_email_handled()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new OrUserRepository(conn);
+
+        var users = repo.ListAll();
+
+        Assert.Equal(3, users.Count);
+        Assert.Null(users.Single(u => u.Id == 2).Email);
+    }
+
+    [SkippableFact]
+    public async Task Insert_Update_Delete_returns_expected_rowcounts()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new OrUserRepository(conn);
+
+        var inserted = repo.Insert(new OrUser(99, "zoe", "z@e.com"));
+        Assert.Equal(1, inserted);
+
+        // positional binding に合わせ method の引数順は (name, id) (SQL :name, :id 出現順と一致)。
+        var updated = await repo.UpdateNameAsync("zoey", 99, CancellationToken.None);
+        Assert.Equal(1, updated);
+        Assert.Equal("zoey", repo.FindById(99)!.Name);
+
+        var deleted = repo.Delete(99);
+        Assert.Equal(1, deleted);
+        Assert.Null(repo.FindById(99));
+    }
+
+    // ----- 2. 述語拡張 (PR#10) / OrderBy / Update verb / Page -----
+
+    [SkippableFact]
+    public async Task FindByIdBetween_returns_inclusive_range()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new OrArticleRepository(conn);
+
+        var rows = repo.FindByIdBetween(2, 4);
+
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(new[] { 2, 3, 4 }, rows.Select(r => r.Id).ToArray());
+    }
+
+    [SkippableFact]
+    public async Task FindByTitleLike_matches_pattern_with_user_supplied_wildcards()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new OrArticleRepository(conn);
+
+        var rows = repo.FindByTitleLike("%a%");
+
+        Assert.NotEmpty(rows);
+        Assert.All(rows, r => Assert.Contains("a", r.Title));
+    }
+
+    [SkippableFact]
+    public async Task FindByStatusIn_uses_IN_clause_expansion_on_oracle()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new OrArticleRepository(conn);
+
+        var rows = repo.FindByStatusIn(new[] { "Published", "Draft" });
+
+        Assert.Equal(4, rows.Count);
+        Assert.All(rows, r => Assert.Contains(r.Status, new[] { "Published", "Draft" }));
+    }
+
+    [SkippableFact]
+    public async Task FindByStatusPaged_uses_oracle_12c_OFFSET_FETCH_inline()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new OrArticleRepository(conn);
+
+        // Oracle 12c+ の OFFSET ... ROWS FETCH NEXT ... ROWS ONLY を inline SQL で実機検証。
+        // (Page<T> 経路は別 issue: COUNT wrap 側で生成される " ) AS __nullco_count_q" が
+        // Oracle 構文非対応のため本 PR scope 外 — 軽微判断として報告)
+        var page1 = repo.FindByStatusPaged("Published", offset: 0, pageSize: 2);
+        Assert.Equal(2, page1.Count);
+        Assert.Equal(1, page1[0].Id);
+        Assert.Equal(3, page1[1].Id);
+
+        var page2 = repo.FindByStatusPaged("Published", offset: 2, pageSize: 2);
+        Assert.Single(page2);
+        Assert.Equal(4, page2[0].Id);
+    }
+
+    [SkippableFact]
+    public async Task UpdateStatusById_modifies_row_and_returns_rowcount()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new OrArticleRepository(conn);
+
+        // method 引数順 (status, id) は SQL placeholder 出現順 (:status, :id) と一致
+        var changed = repo.UpdateStatusById("Published", 2);
+
+        Assert.Equal(1, changed);
+        Assert.Equal("Published", repo.FindByIdAuto(2)!.Status);
+    }
+
+    // ----- 3. 動的 WHERE ({{if}}) -----
+
+    [SkippableFact]
+    public async Task Search_with_null_filter_skips_corresponding_WHERE_clause()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new OrUserRepository(conn);
+
+        // both null → 全件 (3 件)
+        var all = repo.Search(null, null);
+        Assert.Equal(3, all.Count);
+
+        // name 指定 → 1 件
+        var byName = repo.Search("alice", null);
+        Assert.Single(byName);
+        Assert.Equal("alice", byName[0].Name);
+    }
+
+    // ----- 4. Stored Procedure (Oracle PL/SQL + OUT parameter) -----
+
+    [SkippableFact]
+    public async Task StoredProcedure_OUT_parameter_returns_count()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new OrStoredProcRepository(conn);
+
+        // OUT 引数を caller が用意。 Oracle.ManagedDataAccess の OracleParameter は
+        // CommandType.StoredProcedure 既定で positional binding なので、 method 引数順
+        // (name, totalOut) = SP DDL 順 (name IN, totalOut OUT) が一致するように fixture で
+        // SP を定義してある。
+        var totalOut = new OracleParameter("totalOut", OracleDbType.Int32)
+        {
+            Direction = ParameterDirection.Output,
+        };
+
+        repo.CountByName("alice", totalOut);
+        // OracleParameter は Value プロパティに Oracle.ManagedDataAccess.Types.OracleDecimal を返すが、
+        // IConvertible 非実装のため Convert.ToInt32 直は失敗する。 ToString() 経由で int.Parse する
+        // (CTO 軽微判断: Oracle ADO.NET 慣習)。
+        Assert.Equal(1, int.Parse(totalOut.Value!.ToString()!));
+
+        // wildcard で全件 (parameter 使い回し: SafeAdd で Parent collection を detach)
+        totalOut.Value = DBNull.Value;
+        repo.CountByName("*", totalOut);
+        Assert.Equal(3, int.Parse(totalOut.Value!.ToString()!));
+    }
+
+    // ----- 5. Observability (Activity 発火 + db.system = oracle) -----
+
+    [SkippableFact]
+    public async Task Activity_db_system_tag_is_oracle_for_NullcoDialect()
+    {
+        RequireDocker();
+        var activities = new System.Collections.Concurrent.ConcurrentBag<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = src => src.Name == "Nullco",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            ActivityStopped = a => activities.Add(a),
+        };
+        ActivitySource.AddActivityListener(listener);
+
+        await using var conn = await OpenSeededAsync();
+        var repo = new OrUserRepository(conn);
+
+        _ = repo.Count();
+
+        var act = activities.FirstOrDefault(a => a.OperationName == "OrUserRepository.Count");
+        Assert.NotNull(act);
+        Assert.Equal("oracle", act!.GetTagItem("db.system"));
+    }
+}
