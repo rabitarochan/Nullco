@@ -29,9 +29,9 @@ namespace Nullco.IntegrationTests.Sample.Oracle;
 ///    Oracle は subquery alias の前に AS を許容しないため ORA-03048 になる。
 ///    v3.4 hotfix-A で <see cref="Nullco.Dialects.IDialect.SubqueryAliasUsesAs"/> を導入し、
 ///    Oracle のみ <c>... ) __nullco_count_q</c> (AS なし) を emit するようにして解決済。
-/// 4. StartsWith/EndsWith/Contains derivation: wrap parameter 名が <c>__titleStartsWith</c> など
-///    underscore 始まりとなるが、 Oracle bind 名規則は letter 始まりを要求 (ORA-00911)。
-///    別 PR で wrap 命名修正するため skip 予約。
+/// 4. StartsWith/EndsWith/Contains derivation: v3.4 hotfix-B で wrap parameter 命名を
+///    旧 <c>__titleStartsWith</c> (underscore 始まり、 Oracle ORA-00911) から
+///    <c>wrapTitleStartsWith</c> (letter 始まり、 camelCase) へ変更し Oracle 対応完了。
 /// </para>
 /// </summary>
 [NullcoDialect("Oracle")]

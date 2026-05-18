@@ -34,9 +34,9 @@ internal enum DerivedPredicateOperator
     NotIn,        // column NOT IN (@value)
     IsNull,       // column IS NULL (引数 0)
     IsNotNull,    // column IS NOT NULL (引数 0)
-    StartsWith,   // column LIKE @__paramStartsWith (wrap: param + "%")
-    EndsWith,     // column LIKE @__paramEndsWith   (wrap: "%" + param)
-    Contains,     // column LIKE @__paramContains   (wrap: "%" + param + "%")
+    StartsWith,   // column LIKE @wrapParamStartsWith (wrap: param + "%")
+    EndsWith,     // column LIKE @wrapParamEndsWith   (wrap: "%" + param)
+    Contains,     // column LIKE @wrapParamContains   (wrap: "%" + param + "%")
 }
 
 internal static class MethodNameQueryParser
@@ -426,7 +426,11 @@ internal static class MethodNameQueryParser
                             DerivedWrapKind.EndsWith => "EndsWith",
                             _ => "Contains",
                         };
-                        var localName = "__" + p.Value.Name + suffix;
+                        // v3.4 hotfix-B: Oracle bind 名は letter 始まり必須 (ORA-00911)。
+                        // 旧 "__<src><Suffix>" は underscore 始まりで Oracle 不可だったため、
+                        // "wrap" + PascalCase(src) + Suffix へ変更 (letter 始まり + camelCase 慣習)。
+                        // "wrap" prefix は Nullco 内部生成変数識別子として user parameter との衝突を回避する。
+                        var localName = "wrap" + PascalizeFirstChar(p.Value.Name) + suffix;
                         whereSb.Append(quotedCol).Append(" LIKE ").Append(dialect.ParameterPrefix).Append(localName);
                         derived.Add(new DerivedParameter(localName, column.Value.ColumnName));
                         wraps.Add(new DerivedWrapParameter(localName, p.Value.Name, wrapKind));
@@ -866,6 +870,21 @@ internal static class MethodNameQueryParser
             return value;
         }
         return char.ToLowerInvariant(value[0]) + value.Substring(1);
+    }
+
+    /// <summary>
+    /// v3.4 hotfix-B: src パラメータ名の先頭 1 文字のみ大文字化する PascalCase 変換。
+    /// 先頭が既に大文字 / 空文字 / 非英字の場合はそのまま返す。
+    /// 例: "name" → "Name", "createdBy" → "CreatedBy", "t" → "T", "ID" → "ID"。
+    /// wrap local 変数名 "wrap<PascalSrc><Suffix>" の生成にのみ使う。
+    /// </summary>
+    private static string PascalizeFirstChar(string value)
+    {
+        if (string.IsNullOrEmpty(value) || !char.IsLower(value[0]))
+        {
+            return value;
+        }
+        return char.ToUpperInvariant(value[0]) + value.Substring(1);
     }
 
     private static string ResolveTableName(EntityShapeModel entity, string entityClassName, NamingConventionKind namingKind)

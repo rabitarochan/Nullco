@@ -550,9 +550,9 @@ public class MethodNameQueryParserTests
             entityClassName: "User");
 
         Assert.NotNull(result);
-        Assert.EndsWith("WHERE name LIKE @__nameStartsWith", result!.Value.Sql);
+        Assert.EndsWith("WHERE name LIKE @wrapNameStartsWith", result!.Value.Sql);
         Assert.Single(result!.Value.Parameters);
-        Assert.Equal("__nameStartsWith", result.Value.Parameters[0].ParamName);
+        Assert.Equal("wrapNameStartsWith", result.Value.Parameters[0].ParamName);
     }
 
     [Fact]
@@ -567,7 +567,7 @@ public class MethodNameQueryParserTests
             entityClassName: "User");
 
         Assert.NotNull(result);
-        Assert.EndsWith("WHERE name LIKE @__nameEndsWith", result!.Value.Sql);
+        Assert.EndsWith("WHERE name LIKE @wrapNameEndsWith", result!.Value.Sql);
     }
 
     [Fact]
@@ -582,7 +582,7 @@ public class MethodNameQueryParserTests
             entityClassName: "User");
 
         Assert.NotNull(result);
-        Assert.EndsWith("WHERE name LIKE @__nameContains", result!.Value.Sql);
+        Assert.EndsWith("WHERE name LIKE @wrapNameContains", result!.Value.Sql);
     }
 
     [Fact]
@@ -597,12 +597,129 @@ public class MethodNameQueryParserTests
             entityClassName: "User");
 
         Assert.NotNull(result);
-        // Wrap parameter は SourceParamName="name"、 LocalVarName="__nameStartsWith"、 Kind=StartsWith
+        // Wrap parameter は SourceParamName="name"、 LocalVarName="wrapNameStartsWith" (v3.4 hotfix-B 以降は letter 始まり)、 Kind=StartsWith
         var wraps = result!.Value.WrapParameters;
         Assert.Single(wraps);
-        Assert.Equal("__nameStartsWith", wraps[0].LocalVarName);
+        Assert.Equal("wrapNameStartsWith", wraps[0].LocalVarName);
         Assert.Equal("name", wraps[0].SourceParamName);
         Assert.Equal(DerivedWrapKind.StartsWith, wraps[0].Kind);
+    }
+
+    // ============================================================================
+    // v3.4 hotfix-B: derivation wrap parameter は letter 始まりにする (Oracle bind 規則準拠)。
+    // Before: "__<src><Suffix>" (e.g. "__nameStartsWith") は Oracle ORA-00911 で fail。
+    // After : "wrap<PascalSrc><Suffix>" (e.g. "wrapNameStartsWith") で letter 始まり + camelCase。
+    // ============================================================================
+
+    [Fact]
+    public void Parse_FindByNameStartsWith_uses_letter_prefixed_wrap_local_name()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByNameStartsWith",
+            parameters: new[] { P("name") },
+            entity: ExtendedEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        // wrap local 名は "wrap" + PascalCase(src) + Suffix で letter 始まり (Oracle bind 名規則準拠)
+        var wraps = result!.Value.WrapParameters;
+        Assert.Single(wraps);
+        Assert.Equal("wrapNameStartsWith", wraps[0].LocalVarName);
+        Assert.Equal("name", wraps[0].SourceParamName);
+        Assert.Equal(DerivedWrapKind.StartsWith, wraps[0].Kind);
+        // SQL placeholder 名と local 名が完全一致すること
+        Assert.EndsWith("WHERE name LIKE @wrapNameStartsWith", result.Value.Sql);
+        Assert.Equal("wrapNameStartsWith", result.Value.Parameters[0].ParamName);
+    }
+
+    [Fact]
+    public void Parse_FindByEmailEndsWith_letter_prefixed_wrap_for_EndsWith()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByEmailEndsWith",
+            parameters: new[] { P("email") },
+            entity: ExtendedEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE email LIKE @wrapEmailEndsWith", result!.Value.Sql);
+        Assert.Equal("wrapEmailEndsWith", result.Value.WrapParameters[0].LocalVarName);
+    }
+
+    [Fact]
+    public void Parse_FindByPhoneContains_letter_prefixed_wrap_for_Contains()
+    {
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByPhoneContains",
+            parameters: new[] { P("phone") },
+            entity: ExtendedEntity(),
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "User");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE phone LIKE @wrapPhoneContains", result!.Value.Sql);
+        Assert.Equal("wrapPhoneContains", result.Value.WrapParameters[0].LocalVarName);
+    }
+
+    [Fact]
+    public void Parse_single_char_source_param_pascalizes_first_letter()
+    {
+        // single-char src 名 "t" → "T" Pascal 化 → "wrapTStartsWith"
+        // (entity 側に "T" property を持たせ、 method 引数も "t" にする)
+        var cols = new[]
+        {
+            new EntityColumnBinding("t", "T", "string", IsNullable: false),
+        };
+        var entity = new EntityShapeModel(
+            TypeFullName: "Sample.SingleChar",
+            ConstructionMode: EntityConstructionMode.PositionalRecord,
+            Columns: new EquatableArray<EntityColumnBinding>(cols),
+            TableName: "single_char");
+
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByTStartsWith",
+            parameters: new[] { P("t") },
+            entity: entity,
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "SingleChar");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE t LIKE @wrapTStartsWith", result!.Value.Sql);
+        Assert.Equal("wrapTStartsWith", result.Value.WrapParameters[0].LocalVarName);
+    }
+
+    [Fact]
+    public void Parse_camelCase_source_param_pascalizes_first_letter_only()
+    {
+        // camelCase src 名 "createdBy" → "CreatedBy" Pascal 化 (= 先頭 1 文字のみ大文字化)
+        // → "wrapCreatedByContains" (中間は変更しない)
+        var cols = new[]
+        {
+            new EntityColumnBinding("created_by", "CreatedBy", "string", IsNullable: false),
+        };
+        var entity = new EntityShapeModel(
+            TypeFullName: "Sample.CamelTest",
+            ConstructionMode: EntityConstructionMode.PositionalRecord,
+            Columns: new EquatableArray<EntityColumnBinding>(cols),
+            TableName: "camel_test");
+
+        var result = MethodNameQueryParser.TryParse(
+            methodName: "FindByCreatedByContains",
+            parameters: new[] { P("createdBy") },
+            entity: entity,
+            namingKind: NamingConventionKind.SnakeCase,
+            dialect: DefaultDialect.Instance,
+            entityClassName: "CamelTest");
+
+        Assert.NotNull(result);
+        Assert.EndsWith("WHERE created_by LIKE @wrapCreatedByContains", result!.Value.Sql);
+        Assert.Equal("wrapCreatedByContains", result.Value.WrapParameters[0].LocalVarName);
     }
 
     // ---- 複合 ----
@@ -639,10 +756,10 @@ public class MethodNameQueryParserTests
             entityClassName: "User");
 
         Assert.NotNull(result);
-        Assert.EndsWith("WHERE email LIKE @email OR phone LIKE @__phoneStartsWith", result!.Value.Sql);
+        Assert.EndsWith("WHERE email LIKE @email OR phone LIKE @wrapPhoneStartsWith", result!.Value.Sql);
         var wraps = result!.Value.WrapParameters;
         Assert.Single(wraps);
-        Assert.Equal("__phoneStartsWith", wraps[0].LocalVarName);
+        Assert.Equal("wrapPhoneStartsWith", wraps[0].LocalVarName);
     }
 
     [Fact]
@@ -1076,7 +1193,7 @@ public class MethodNameQueryParserTests
             entityClassName: "User");
 
         Assert.NotNull(result);
-        Assert.EndsWith("WHERE name LIKE @__nameStartsWith", result!.Value.Sql);
+        Assert.EndsWith("WHERE name LIKE @wrapNameStartsWith", result!.Value.Sql);
         Assert.Single(result!.Value.WrapParameters);
     }
 

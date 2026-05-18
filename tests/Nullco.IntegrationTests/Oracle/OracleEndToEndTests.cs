@@ -274,14 +274,12 @@ public class OracleEndToEndTests
         Assert.All(rows, r => Assert.Contains(r.Status, new[] { "Published", "Draft" }));
     }
 
-    // Oracle で StartsWith/EndsWith/Contains derivation の wrap parameter 名 (例 "__titleStartsWith")
-    // は ":__titleStartsWith" として SQL に埋まるが、 Oracle の bind variable 名規則は
-    // 「alphanumeric / # / _ で構成し letter 始まり」を要求 (ORA-00911 ":後の文字が無効")。
-    // generator 側 (MethodNameQueryParser.DerivedWrapKind の LocalVarName 命名) を修正する必要があり
-    // 既存 Tests (978件) に影響するため本 PR scope 外。 別 PR で wrap local 名を "p_<src><Suffix>" 等
-    // letter 始まりに変更する予定。
-    [SkippableFact(Skip = "Oracle: derivation wrap parameter name starts with '__' which Oracle bind-var rules reject (ORA-00911). Generator naming fix is separate PR.")]
-    public async Task Derived_FindByTitleStartsWith_skipped_due_to_underscore_param_name_oracle_debt()
+    // v3.4 hotfix-B: derivation wrap parameter 名を旧 "__<src><Suffix>" (例 "__titleStartsWith") から
+    // "wrap<PascalSrc><Suffix>" (例 "wrapTitleStartsWith") へ変更し、 letter 始まり + camelCase に統一。
+    // これにより Oracle の bind variable 名規則 (letter 始まり必須、 ORA-00911) を満たし、
+    // ":wrapTitleStartsWith" として SQL に埋め込み可能となった。 旧 skip を解除して green 化。
+    [SkippableFact]
+    public async Task Derived_FindByTitleStartsWith_wraps_pattern_on_oracle()
     {
         RequireDocker();
         await using var conn = await OpenSeededAsync();

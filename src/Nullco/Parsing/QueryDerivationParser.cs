@@ -177,7 +177,8 @@ internal static class QueryDerivationParser
         var bind = ParameterBinder.Bind(method, sql, compilation, cancellationToken, isPageReturnShape: returnShape.Kind == ReturnShapeKind.PageOfEntity);
 
         // v3.2 PR#10: derived query が StartsWith/EndsWith/Contains 述語 (= wrap parameter) を持つ場合、
-        // SQL の placeholder は @__paramStartsWith 等を含むが、 method 引数には対応しない。
+        // SQL の placeholder は @wrapParamStartsWith 等を含むが (v3.4 hotfix-B 以降は letter 始まり)、
+        // method 引数には対応しない。
         // 対処: (1) bind.Parameters から wrap source の元引数を取り除き、 wrap 用 ParameterModel を追加、
         //       (2) ParameterBinder が出した NULL004 (wrap placeholder 未対応) / NULL005 (source param unused)
         //           を抑止する。
@@ -349,7 +350,7 @@ internal static class QueryDerivationParser
 
     /// <summary>
     /// v3.2 PR#10: wrap source の元引数 (例 "name") を bind.Parameters から除外し、 wrap parameter
-    /// (例 "__nameStartsWith" / string / Scalar / non-nullable) を末尾に追加する。
+    /// (例 "wrapNameStartsWith" / string / Scalar / non-nullable; v3.4 hotfix-B 以降は letter 始まり) を末尾に追加する。
     /// 元引数は SignatureParameters には残るため、 ユーザー API には影響しない。
     /// </summary>
     private static EquatableArray<ParameterModel> AdjustParametersForWraps(

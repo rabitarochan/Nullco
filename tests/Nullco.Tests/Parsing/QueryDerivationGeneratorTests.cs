@@ -277,9 +277,10 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
         var result = RunGenerator(source);
         var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
         var text = tree.GetText().ToString();
-        Assert.Contains("WHERE name LIKE @__nameStartsWith", text);
+        Assert.Contains("WHERE name LIKE @wrapNameStartsWith", text);
         // wrap 用 ローカル変数が冒頭で emit されていること (C# 側 wrap、 dialect 非依存)
-        Assert.Contains("var __nameStartsWith = (name ?? \"\") + \"%\";", text);
+        // v3.4 hotfix-B: letter 始まり ("wrap" prefix + PascalCase(src)) で Oracle bind 名規則準拠。
+        Assert.Contains("var wrapNameStartsWith = (name ?? \"\") + \"%\";", text);
     }
 
     [Fact]
@@ -300,8 +301,8 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
         var result = RunGenerator(source);
         var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
         var text = tree.GetText().ToString();
-        Assert.Contains("WHERE name LIKE @__nameEndsWith", text);
-        Assert.Contains("var __nameEndsWith = \"%\" + (name ?? \"\");", text);
+        Assert.Contains("WHERE name LIKE @wrapNameEndsWith", text);
+        Assert.Contains("var wrapNameEndsWith = \"%\" + (name ?? \"\");", text);
     }
 
     [Fact]
@@ -322,8 +323,8 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
         var result = RunGenerator(source);
         var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
         var text = tree.GetText().ToString();
-        Assert.Contains("WHERE name LIKE @__nameContains", text);
-        Assert.Contains("var __nameContains = \"%\" + (name ?? \"\") + \"%\";", text);
+        Assert.Contains("WHERE name LIKE @wrapNameContains", text);
+        Assert.Contains("var wrapNameContains = \"%\" + (name ?? \"\") + \"%\";", text);
     }
 
     [Fact]

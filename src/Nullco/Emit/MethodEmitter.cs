@@ -350,7 +350,7 @@ internal static class MethodEmitter
     }
 
     // v3.2 PR#10: StartsWith/EndsWith/Contains 述語の wrap 変数を method body 冒頭で emit する。
-    // 例: var __nameStartsWith = (name ?? "") + "%";
+    // 例: var wrapNameStartsWith = (name ?? "") + "%"; (v3.4 hotfix-B 以降は letter 始まり、 Oracle bind 名規則準拠)
     // SQL リテラル連結 (||/+) を避けるため、 全 dialect で同一動作する C# 側 wrap 戦略を採用。
     private static void EmitDerivedWrapPreamble(IndentedWriter writer, QueryMethodModel method)
     {
