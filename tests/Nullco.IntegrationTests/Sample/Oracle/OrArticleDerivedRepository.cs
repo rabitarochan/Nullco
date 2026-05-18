@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Threading;
+using System.Threading.Tasks;
 using Nullco;
 using Nullco.Abstractions;
 
@@ -65,4 +67,17 @@ public partial class OrArticleDerivedRepository
     // Page<T> × Derivation: 既知の Oracle AS keyword 問題 (ORA-03048) のため emit はするが
     // 実行は別 PR まで skip 予定。 sample 自体は emit させて build を通す。
     public partial Page<OrArticle> FindByStatusOrderById(string status, int pageSize, int pageIndex);
+
+    // --- v3.4 追加: async derived methods (Task<T> + CancellationToken カバレッジ、 3 DB 対称化) ---
+    //
+    // "~Async" suffix は parser を壊すため (報告参照) signature のみ async 化。 sync 版と同名の
+    // overload + CancellationToken で区別。
+    //
+    // Oracle 固有: derived UpdateStatusById は SQL placeholder 出現順 (:status, :id) と
+    // method 引数順を揃える (sync 版と同じ慣習)。 BindByName=false なる positional binding を保つため。
+
+    public partial Task<OrArticle?> FindById(int id, CancellationToken ct);
+    public partial Task<List<OrArticle>> FindByStatusOrderById(string status, CancellationToken ct);
+    public partial Task<int> UpdateStatusById(string status, int id, CancellationToken ct);
+    public partial Task<int> CountByStatus(string status, CancellationToken ct);
 }

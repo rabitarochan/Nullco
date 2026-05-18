@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Threading;
+using System.Threading.Tasks;
 using Nullco;
 using Nullco.Abstractions;
 
@@ -54,4 +56,15 @@ public partial class PgArticleDerivedRepository
     // Page<T> × Derivation (PR#11、 Postgres LIMIT/OFFSET 経路)
     // List 版 FindByStatusOrderById との overload (signature が異なるため C# として両立)
     public partial Page<PgArticle> FindByStatusOrderById(string status, int pageSize, int pageIndex);
+
+    // --- v3.4 追加: async derived methods (Task<T> + CancellationToken カバレッジ、 SqlServer と対称) ---
+    //
+    // "~Async" suffix は parser を壊すため (報告参照) signature のみ async 化。 sync 版と同名の
+    // overload を作り CancellationToken を加えて signature 区別する。 PostgreSql ":" prefix dialect で
+    // async emit (await using / OpenAsync(ct) / ExecuteXxxAsync(ct)) を実機確認する目的。
+
+    public partial Task<PgArticle?> FindById(int id, CancellationToken ct);
+    public partial Task<List<PgArticle>> FindByStatusOrderById(string status, CancellationToken ct);
+    public partial Task<int> UpdateStatusById(int id, string status, CancellationToken ct);
+    public partial Task<int> CountByStatus(string status, CancellationToken ct);
 }

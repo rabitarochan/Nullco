@@ -323,6 +323,65 @@ public class OracleEndToEndTests
         Assert.Equal(2, page1.Items.Count);
     }
 
+    // ----- 2-c. v3.4 追加: derived async (Task<T> + CancellationToken) カバレッジ -----
+    //
+    // Parser の "Async" suffix 不対応は SqlServer / Postgres 側コメント参照。
+    // Oracle ":" prefix dialect での async emit + positional binding 整合を実機検証する。
+    // Update verb は (status, id) 引数順 = SQL placeholder 順 (:status, :id) と一致させる。
+
+    [SkippableFact]
+    public async Task Derived_FindById_async_returns_single_row_on_oracle()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new OrArticleDerivedRepository(conn);
+
+        var row = await repo.FindById(1, CancellationToken.None);
+
+        Assert.NotNull(row);
+        Assert.Equal(1, row!.Id);
+        Assert.Equal("alpha", row.Title);
+    }
+
+    [SkippableFact]
+    public async Task Derived_FindByStatusOrderById_async_returns_collection_on_oracle()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new OrArticleDerivedRepository(conn);
+
+        var rows = await repo.FindByStatusOrderById("Published", CancellationToken.None);
+
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(new[] { 1, 3, 4 }, rows.Select(r => r.Id).ToArray());
+    }
+
+    [SkippableFact]
+    public async Task Derived_UpdateStatusById_async_uses_ExecuteNonQueryAsync_on_oracle()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new OrArticleDerivedRepository(conn);
+
+        // Oracle positional binding 対応のため (status, id, ct) 順。
+        var changed = await repo.UpdateStatusById("Published", 2, CancellationToken.None);
+
+        Assert.Equal(1, changed);
+        Assert.Equal("Published", repo.FindById(2)!.Status);
+    }
+
+    [SkippableFact]
+    public async Task Derived_CountByStatus_async_uses_ExecuteScalarAsync_on_oracle()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new OrArticleDerivedRepository(conn);
+
+        var count = await repo.CountByStatus("Published", CancellationToken.None);
+
+        Assert.Equal(3, count);
+    }
+
     // ----- 3. 動的 WHERE ({{if}}) -----
 
     [SkippableFact]

@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Threading;
+using System.Threading.Tasks;
 using Nullco;
 using Nullco.Abstractions;
 
@@ -43,4 +45,27 @@ public partial class MsArticleRepository
 
     // Page<T> × Derivation (SqlServer OFFSET/FETCH を実機で検証)
     public partial Page<MsArticle> FindByStatusOrderById(string status, int pageSize, int pageIndex);
+
+    // --- v3.4 追加: async derived methods (Task<T> + CancellationToken カバレッジ) ---
+    //
+    // 重要 confirmation (CTO 報告事項):
+    //   QueryDerivationParser.TryConsumeVerb は "Find"/"Get"/"Count"/"Delete"/"Update" などの先頭 verb
+    //   しか剥がさないため、 method 名末尾の "Async" は predicate 解析に流れる (= verb parse を壊す)。
+    //   sandbox の FindByNameLikeAsync が実際に NULL013 "no predicates parsed" を出していることで確認済。
+    //   したがって本 sample の async 版は "~Async" suffix を付けず、 戻り型のみ Task<T> にする
+    //   (既存 unit test QueryDerivationGeneratorTests:404 と同様の慣習)。
+    //   sync 版と method 名が同じになるため、 CancellationToken 引数を加えて C# 上の overload を形成する。
+    //   parser は CancellationToken を bind 対象から除外するので derivation も独立に成立する。
+
+    // async single-entity (FindById sync と overload。 ct を追加して signature 区別)
+    public partial Task<MsArticle?> FindById(int id, CancellationToken ct);
+
+    // async collection + single-key OrderBy (sync 版なし、 純粋新規)
+    public partial Task<List<MsArticle>> FindByStatusOrderById(string status, CancellationToken ct);
+
+    // async Update verb → ExecuteNonQueryAsync 経路
+    public partial Task<int> UpdateStatusById(int id, string status, CancellationToken ct);
+
+    // async Count verb → ExecuteScalarAsync 経路 (Count は SELECT COUNT(*) を emit)
+    public partial Task<int> CountByStatus(string status, CancellationToken ct);
 }

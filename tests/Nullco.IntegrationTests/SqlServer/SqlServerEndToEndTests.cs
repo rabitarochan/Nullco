@@ -196,6 +196,68 @@ INSERT INTO articles (id, title, status, category) VALUES
         Assert.Equal(4, page2.Items[0].Id);
     }
 
+    // ----- 2-c. v3.4 追加: derived async (Task<T> + CancellationToken) カバレッジ -----
+    //
+    // QueryDerivationParser は async signature (Task<T> / ValueTask<T>) を unwrap して entity を解決し、
+    // ReturnShapeAnalyzer の IsAsync フラグを介して MethodEmitter が "async partial" / "await using" /
+    // "ExecuteXxxAsync(ct)" / "OpenAsync(ct)" / "ConfigureAwait(false)" を emit する。
+    //
+    // 重要 confirmation: method 名末尾の "Async" suffix は parser が剥がさず predicate 解析に流す
+    // (sandbox 既存 FindByNameLikeAsync が NULL013 "no predicates parsed" を出す事で確認)。
+    // 本テストでは sync 版と同名の overload に CancellationToken を加えて signature 区別する。
+
+    [SkippableFact]
+    public async Task Derived_FindById_async_returns_single_row_on_sqlserver()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new MsArticleRepository(conn);
+
+        var row = await repo.FindById(1, CancellationToken.None);
+
+        Assert.NotNull(row);
+        Assert.Equal(1, row!.Id);
+        Assert.Equal("alpha", row.Title);
+    }
+
+    [SkippableFact]
+    public async Task Derived_FindByStatusOrderById_async_returns_collection_on_sqlserver()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new MsArticleRepository(conn);
+
+        var rows = await repo.FindByStatusOrderById("Published", CancellationToken.None);
+
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(new[] { 1, 3, 4 }, rows.Select(r => r.Id).ToArray());
+    }
+
+    [SkippableFact]
+    public async Task Derived_UpdateStatusById_async_uses_ExecuteNonQueryAsync_on_sqlserver()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new MsArticleRepository(conn);
+
+        var changed = await repo.UpdateStatusById(2, "Published", CancellationToken.None);
+
+        Assert.Equal(1, changed);
+        Assert.Equal("Published", repo.FindByIdAuto(2)!.Status);
+    }
+
+    [SkippableFact]
+    public async Task Derived_CountByStatus_async_uses_ExecuteScalarAsync_on_sqlserver()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new MsArticleRepository(conn);
+
+        var count = await repo.CountByStatus("Published", CancellationToken.None);
+
+        Assert.Equal(3, count);
+    }
+
     // ----- 3. 動的 WHERE -----
 
     [SkippableFact]
