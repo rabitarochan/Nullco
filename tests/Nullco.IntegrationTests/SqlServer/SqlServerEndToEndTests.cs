@@ -95,6 +95,21 @@ INSERT INTO articles (id, title, status, category) VALUES
 
     // ----- 2. Query Derivation (SqlServer dialect = "@" prefix) -----
 
+    // v3.4 追加 (Postgres / Oracle と対称化): 単純 equality derived
+    [SkippableFact]
+    public async Task Derived_FindById_returns_single_row_on_sqlserver()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new MsArticleRepository(conn);
+
+        var row = repo.FindById(1);
+
+        Assert.NotNull(row);
+        Assert.Equal(1, row!.Id);
+        Assert.Equal("alpha", row.Title);
+    }
+
     [SkippableFact]
     public async Task Derived_FindByIdBetween_returns_inclusive_range()
     {

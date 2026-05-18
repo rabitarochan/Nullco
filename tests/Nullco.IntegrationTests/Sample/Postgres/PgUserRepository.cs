@@ -59,7 +59,9 @@ ORDER BY id")]
     public partial List<PgUser> Search(string? name, string? email);
 
     // ----- Query Derivation -----
-
-    // Derivation は entity の [NullcoTable("users")] を参照。 ここで User と column 名が
-    // 完全一致するため、 PgUserRepository に紐付ける entity の指定は [NullcoTable] 経由で十分。
+    //
+    // 備考: v3.3 段階では Postgres dialect (":" prefix) で derivation を走らせると ParameterBinder の
+    // SqlTokenizer が PG cast ("::int") 等を誤検知して NULL005 が出ていたが、 v3.4 PR#23 で解消。
+    // derived 経路用 sample は inline と method 名衝突を避けるため別 class
+    // <see cref="PgArticleDerivedRepository"/> に分離している。
 }

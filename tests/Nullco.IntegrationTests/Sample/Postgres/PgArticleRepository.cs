@@ -55,7 +55,9 @@ public partial class PgArticleRepository
     [NullcoQuery("SELECT id, title, status, category FROM articles WHERE status = @status ORDER BY id")]
     public partial Page<PgArticle> PageByStatus(string status, int pageSize, int pageIndex);
 
-    // 備考: Query Derivation 経路は dialect prefix が ":" になる Postgres 上でも生成 SQL は正しく動くが、
-    // ParameterBinder の警告検査が "@" prefix 前提のため NULL005 false-positive が出る (本 PR 範囲外の既存課題)。
-    // Derivation 経路は SqlServer 側 (@ prefix) で網羅する。
+    // 備考: v3.3 段階では Query Derivation 経路は dialect prefix が ":" になる Postgres 上で
+    // ParameterBinder の "@" prefix 前提検査が NULL005 false-positive を出していたため見送り。
+    // v3.4 PR#23 で SqlTokenizer が ":" / "$" / "::cast" 等を正しく扱うようになり解消。
+    // v3.4 PR (本): inline と method 名衝突を回避するため、 derived 専用の sample は
+    // 別 class <see cref="PgArticleDerivedRepository"/> に分離。
 }

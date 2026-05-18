@@ -198,6 +198,128 @@ INSERT INTO articles (id, title, status, category) VALUES
         Assert.Equal("Published", repo.FindByIdAuto(2)!.Status);
     }
 
+    // ----- 2-b. Query Derivation (v3.4 対称化、 ":" prefix dialect で実 DB 動作確認) -----
+    //
+    // PR#23 で SqlTokenizer の ":" / "$" / "::cast" 対応が入り、 Postgres dialect でも
+    // derived methods が NULL005 false-positive 無しで動作するようになった。
+    // SqlServer 既存 6 件と対称な derived テスト群を Postgres でも検証する。
+    //
+    // sample は <see cref="PgArticleDerivedRepository"/> に分離 (既存 inline と method 名衝突を避けるため)。
+
+    [SkippableFact]
+    public async Task Derived_FindById_uses_colon_prefix_on_postgres()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new PgArticleDerivedRepository(conn);
+
+        var row = repo.FindById(1);
+
+        Assert.NotNull(row);
+        Assert.Equal(1, row!.Id);
+        Assert.Equal("alpha", row.Title);
+    }
+
+    [SkippableFact]
+    public async Task Derived_FindByStatusOrderById_orders_single_key_on_postgres()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new PgArticleDerivedRepository(conn);
+
+        var rows = repo.FindByStatusOrderById("Published");
+
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(new[] { 1, 3, 4 }, rows.Select(r => r.Id).ToArray());
+    }
+
+    [SkippableFact]
+    public async Task Derived_FindByStatusOrderByCategoryAscThenByIdDesc_orders_two_keys_on_postgres()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new PgArticleDerivedRepository(conn);
+
+        var rows = repo.FindByStatusOrderByCategoryAscThenByIdDesc("Published");
+
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(3, rows[0].Id);  // life / 3
+        Assert.Equal(4, rows[1].Id);  // tech / 4 (DESC)
+        Assert.Equal(1, rows[2].Id);  // tech / 1
+    }
+
+    [SkippableFact]
+    public async Task Derived_FindByIdBetween_returns_inclusive_range_on_postgres()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new PgArticleDerivedRepository(conn);
+
+        var rows = repo.FindByIdBetween(2, 4);
+
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(new[] { 2, 3, 4 }, rows.Select(r => r.Id).ToArray());
+    }
+
+    [SkippableFact]
+    public async Task Derived_FindByStatusIn_uses_IN_expansion_on_postgres()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new PgArticleDerivedRepository(conn);
+
+        var rows = repo.FindByStatusIn(new[] { "Published", "Draft" });
+
+        Assert.Equal(4, rows.Count);
+        Assert.All(rows, r => Assert.Contains(r.Status, new[] { "Published", "Draft" }));
+    }
+
+    [SkippableFact]
+    public async Task Derived_FindByTitleStartsWith_wraps_pattern_on_postgres()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new PgArticleDerivedRepository(conn);
+
+        var rows = repo.FindByTitleStartsWith("a");
+
+        Assert.Single(rows);
+        Assert.Equal("alpha", rows[0].Title);
+    }
+
+    [SkippableFact]
+    public async Task Derived_UpdateStatusById_modifies_row_on_postgres()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new PgArticleDerivedRepository(conn);
+
+        var changed = repo.UpdateStatusById(2, "Published");
+
+        Assert.Equal(1, changed);
+        // 再度 FindById で確認 (derived class の FindById)
+        Assert.Equal("Published", repo.FindById(2)!.Status);
+    }
+
+    [SkippableFact]
+    public async Task Derived_Page_FindByStatusOrderById_uses_postgres_LIMIT_OFFSET()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new PgArticleDerivedRepository(conn);
+
+        // overload: Page<T> 版は (string, int, int) 引数で derivation parser が PageOfEntity を検出
+        var page1 = repo.FindByStatusOrderById("Published", pageSize: 2, pageIndex: 0);
+        Assert.Equal(3, page1.TotalCount);
+        Assert.Equal(2, page1.Items.Count);
+        Assert.Equal(1, page1.Items[0].Id);
+        Assert.Equal(3, page1.Items[1].Id);
+
+        var page2 = repo.FindByStatusOrderById("Published", pageSize: 2, pageIndex: 1);
+        Assert.Single(page2.Items);
+        Assert.Equal(4, page2.Items[0].Id);
+    }
+
     // ----- 3. 動的 WHERE ({{if}}) -----
 
     [SkippableFact]

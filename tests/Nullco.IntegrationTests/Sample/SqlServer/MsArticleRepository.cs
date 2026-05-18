@@ -28,6 +28,9 @@ public partial class MsArticleRepository
     [NullcoQuery("SELECT id, title, status, category FROM articles ORDER BY id")]
     public partial Page<MsArticle> SearchAll(int pageSize, int pageIndex);
 
+    // --- v3.4 追加: 単純 equality derived (Postgres / Oracle と対称、 既存 inline FindByIdAuto と独立) ---
+    public partial MsArticle? FindById(int id);
+
     // --- v3.2 PR#10 述語拡張 (Derivation 経路) ---
     public partial List<MsArticle> FindByIdBetween(int low, int high);
     public partial List<MsArticle> FindByTitleLike(string title);

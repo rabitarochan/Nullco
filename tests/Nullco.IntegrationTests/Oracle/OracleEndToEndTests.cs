@@ -194,6 +194,135 @@ public class OracleEndToEndTests
         Assert.Equal("Published", repo.FindByIdAuto(2)!.Status);
     }
 
+    // ----- 2-b. Query Derivation (v3.4 対称化、 SqlServer / Postgres と同 method 名で揃え 3 DB 対称化) -----
+    //
+    // Oracle 固有事情:
+    // - OracleCommand 既定 BindByName=false (positional binding) なので、 derivation 経路の Update では
+    //   method 引数順を SQL placeholder 出現順 (:status, :id) に揃えて宣言している。
+    // - quoted identifier の case 問題は entity 側を <c>[NullcoTable("ARTICLES")]</c> 等で大文字化して回避。
+    // - Page<T> 経路 (AS keyword) と StartsWith wrap (underscore 始まり) は既知の別 PR 預け debt のため
+    //   <c>[SkippableFact(Skip = ...)]</c> で skip マーク。
+    //
+    // sample は <see cref="OrArticleDerivedRepository"/> に分離。
+
+    [SkippableFact]
+    public async Task Derived_FindById_uses_colon_prefix_on_oracle()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new OrArticleDerivedRepository(conn);
+
+        var row = repo.FindById(1);
+
+        Assert.NotNull(row);
+        Assert.Equal(1, row!.Id);
+        Assert.Equal("alpha", row.Title);
+    }
+
+    [SkippableFact]
+    public async Task Derived_FindByStatusOrderById_orders_single_key_on_oracle()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new OrArticleDerivedRepository(conn);
+
+        var rows = repo.FindByStatusOrderById("Published");
+
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(new[] { 1, 3, 4 }, rows.Select(r => r.Id).ToArray());
+    }
+
+    [SkippableFact]
+    public async Task Derived_FindByStatusOrderByCategoryAscThenByIdDesc_orders_two_keys_on_oracle()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new OrArticleDerivedRepository(conn);
+
+        var rows = repo.FindByStatusOrderByCategoryAscThenByIdDesc("Published");
+
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(3, rows[0].Id);  // life / 3
+        Assert.Equal(4, rows[1].Id);  // tech / 4 (DESC)
+        Assert.Equal(1, rows[2].Id);  // tech / 1
+    }
+
+    [SkippableFact]
+    public async Task Derived_FindByIdBetween_returns_inclusive_range_on_oracle()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new OrArticleDerivedRepository(conn);
+
+        var rows = repo.FindByIdBetween(2, 4);
+
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(new[] { 2, 3, 4 }, rows.Select(r => r.Id).ToArray());
+    }
+
+    [SkippableFact]
+    public async Task Derived_FindByStatusIn_uses_IN_expansion_on_oracle()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new OrArticleDerivedRepository(conn);
+
+        var rows = repo.FindByStatusIn(new[] { "Published", "Draft" });
+
+        Assert.Equal(4, rows.Count);
+        Assert.All(rows, r => Assert.Contains(r.Status, new[] { "Published", "Draft" }));
+    }
+
+    // Oracle で StartsWith/EndsWith/Contains derivation の wrap parameter 名 (例 "__titleStartsWith")
+    // は ":__titleStartsWith" として SQL に埋まるが、 Oracle の bind variable 名規則は
+    // 「alphanumeric / # / _ で構成し letter 始まり」を要求 (ORA-00911 ":後の文字が無効")。
+    // generator 側 (MethodNameQueryParser.DerivedWrapKind の LocalVarName 命名) を修正する必要があり
+    // 既存 Tests (978件) に影響するため本 PR scope 外。 別 PR で wrap local 名を "p_<src><Suffix>" 等
+    // letter 始まりに変更する予定。
+    [SkippableFact(Skip = "Oracle: derivation wrap parameter name starts with '__' which Oracle bind-var rules reject (ORA-00911). Generator naming fix is separate PR.")]
+    public async Task Derived_FindByTitleStartsWith_skipped_due_to_underscore_param_name_oracle_debt()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new OrArticleDerivedRepository(conn);
+
+        var rows = repo.FindByTitleStartsWith("a");
+
+        Assert.Single(rows);
+        Assert.Equal("alpha", rows[0].Title);
+    }
+
+    [SkippableFact]
+    public async Task Derived_UpdateStatusById_modifies_row_on_oracle()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new OrArticleDerivedRepository(conn);
+
+        // Oracle positional binding 対応のため method 引数順は (status, id)
+        // (SQL placeholder 順 ":status, :id" と一致)。
+        var changed = repo.UpdateStatusById("Published", 2);
+
+        Assert.Equal(1, changed);
+        Assert.Equal("Published", repo.FindById(2)!.Status);
+    }
+
+    // Page<T> × Derivation: 既知の Oracle AS keyword 問題 (ORA-03048) のため別 PR まで skip。
+    // generator の Page COUNT-wrap が <c>... ) AS __nullco_count_q</c> を emit するが、
+    // Oracle は subquery alias の前に AS を許可しない (table alias は OK、 subquery alias は NG)。
+    // 既存 PageEmitTests 群が "AS" を assert しているため generator 修正は scope が広く、 別 PR に分離。
+    [SkippableFact(Skip = "Oracle: Page<T> COUNT wrap emits 'AS' before subquery alias which Oracle rejects (ORA-03048). Tracked as separate PR; fix requires updating PageEmitTests assertions.")]
+    public async Task Derived_Page_FindByStatusOrderById_skipped_due_to_AS_keyword_oracle_debt()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new OrArticleDerivedRepository(conn);
+
+        var page1 = repo.FindByStatusOrderById("Published", pageSize: 2, pageIndex: 0);
+        Assert.Equal(3, page1.TotalCount);
+        Assert.Equal(2, page1.Items.Count);
+    }
+
     // ----- 3. 動的 WHERE ({{if}}) -----
 
     [SkippableFact]

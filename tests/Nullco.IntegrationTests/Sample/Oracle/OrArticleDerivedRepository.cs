@@ -1,0 +1,68 @@
+using System.Collections.Generic;
+using System.Data.Common;
+using Nullco;
+using Nullco.Abstractions;
+
+namespace Nullco.IntegrationTests.Sample.Oracle;
+
+/// <summary>
+/// v3.4 追加: Oracle 実 DB 経路の Query Derivation sample (inline と分離した derivation 専用 class)。
+/// <para>
+/// Postgres の <see cref="PgArticleDerivedRepository"/> と対称構造。
+/// SqlServer <c>MsArticleRepository</c> と同じ method 名で揃え、 3 DB 対称な derivation カバレッジを確保する。
+/// </para>
+/// <para>
+/// Oracle 固有事情 (本 sample で考慮済):
+/// 1. <c>OracleCommand</c> は CommandType.Text 既定で <c>BindByName=false</c> (positional binding)。
+///    derivation が emit する <c>UPDATE "ARTICLES" SET "STATUS" = :status WHERE "ID" = :id</c>
+///    の placeholder 出現順 (<c>:status, :id</c>) と method 引数順を揃えるため、
+///    Update verb は <c>(string status, int id)</c> 順で記述する。
+///    OracleConfiguration.BindByName=true で named bind に切替える案は既存 SP テスト
+///    (CommandType.StoredProcedure 経路) に regression するため取らない。
+/// 2. table / column 名は dialect が <c>"identifier"</c> と double-quote で emit する。
+///    Oracle は quoted identifier を case-sensitive 扱いするため、 fixture の unquoted CREATE
+///    (= 大文字正規化) と一致させるべく entity 側で <c>[NullcoTable("ARTICLES")]</c> と
+///    <c>[NullcoColumn("ID")]</c> を大文字明示している (OrArticle.cs 参照)。
+/// 3. Page&lt;T&gt; × Derivation: COUNT-wrap が <c>... ) AS __nullco_count_q</c> を emit するが
+///    Oracle は subquery alias の前に AS を許容しない (ORA-03048)。 別 PR で対応するため skip 予約。
+/// 4. StartsWith/EndsWith/Contains derivation: wrap parameter 名が <c>__titleStartsWith</c> など
+///    underscore 始まりとなるが、 Oracle bind 名規則は letter 始まりを要求 (ORA-00911)。
+///    別 PR で wrap 命名修正するため skip 予約。
+/// </para>
+/// </summary>
+[NullcoDialect("Oracle")]
+public partial class OrArticleDerivedRepository
+{
+    private readonly DbConnection _connection;
+
+    public OrArticleDerivedRepository(DbConnection connection) => _connection = connection;
+
+    // ----- Query Derivation (SqlServer MsArticleRepository / Postgres PgArticleDerivedRepository と対称) -----
+
+    // 単純 equality (Oracle ":" prefix を emit、 BindByName=true で名前 bind)
+    public partial OrArticle? FindById(int id);
+
+    // 単一 OrderBy
+    public partial List<OrArticle> FindByStatusOrderById(string status);
+
+    // multi-key OrderBy (PR#11)
+    public partial List<OrArticle> FindByStatusOrderByCategoryAscThenByIdDesc(string status);
+
+    // Between (PR#10、 引数順序で low/high を消費するため method 引数順は (low, high))
+    public partial List<OrArticle> FindByIdBetween(int low, int high);
+
+    // In + IN 句展開 (PR#10、 ParameterBinder の InClauseCollection 経由)
+    public partial List<OrArticle> FindByStatusIn(IEnumerable<string> status);
+
+    // StartsWith (C#-side wrap、 PR#10)
+    public partial List<OrArticle> FindByTitleStartsWith(string title);
+
+    // Update verb (PR#11、 SET <prop> By <PredicateProp>)
+    // Oracle positional binding 対応のため、 method 引数順を SQL placeholder 順 (:status, :id) に
+    // 合わせて (string status, int id) で記述する (CTO 軽微判断、 既存 inline 慣習と同じ)。
+    public partial int UpdateStatusById(string status, int id);
+
+    // Page<T> × Derivation: 既知の Oracle AS keyword 問題 (ORA-03048) のため emit はするが
+    // 実行は別 PR まで skip 予定。 sample 自体は emit させて build を通す。
+    public partial Page<OrArticle> FindByStatusOrderById(string status, int pageSize, int pageIndex);
+}
