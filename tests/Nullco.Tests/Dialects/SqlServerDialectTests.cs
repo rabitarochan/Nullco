@@ -43,6 +43,14 @@ public class SqlServerDialectTests
             expression);
     }
 
+    [Fact]
+    public void SqlServer_SubqueryAliasUsesAs_is_true()
+    {
+        // v3.4 hotfix-A: SqlServer は derived table alias の AS keyword を許容 (ANSI 標準と同じ)。
+        // 既存挙動 (... ) AS __nullco_count_q) を維持するため true を返す。
+        Assert.True(SqlServerDialect.Instance.SubqueryAliasUsesAs);
+    }
+
     // ---------- ResolveTypeMapping: 数値 ----------
 
     [Theory]

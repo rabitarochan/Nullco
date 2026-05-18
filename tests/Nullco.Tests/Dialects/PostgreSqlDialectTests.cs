@@ -46,6 +46,14 @@ public class PostgreSqlDialectTests
             expression);
     }
 
+    [Fact]
+    public void PostgreSql_SubqueryAliasUsesAs_is_true()
+    {
+        // v3.4 hotfix-A: PostgreSql は derived table alias の AS keyword を必須化している
+        // (SELECT ... FROM (subquery) AS alias、 AS は省略不可)。 既存挙動を維持するため true。
+        Assert.True(PostgreSqlDialect.Instance.SubqueryAliasUsesAs);
+    }
+
     // ---------- ResolveTypeMapping: 数値 ----------
 
     [Theory]

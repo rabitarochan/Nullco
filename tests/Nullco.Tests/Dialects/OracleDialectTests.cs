@@ -45,6 +45,16 @@ public class OracleDialectTests
             expression);
     }
 
+    [Fact]
+    public void Oracle_SubqueryAliasUsesAs_is_false()
+    {
+        // v3.4 hotfix-A: Oracle は subquery alias の前に AS keyword を許容しない (ORA-03048)。
+        // 例: SELECT COUNT(*) FROM (...) AS __nullco_count_q は invalid、 AS を省略して
+        //     SELECT COUNT(*) FROM (...) __nullco_count_q とする必要がある。
+        // table alias は AS を許容するが、 subquery (derived table) alias は AS 不可。
+        Assert.False(OracleDialect.Instance.SubqueryAliasUsesAs);
+    }
+
     // ---------- ResolveTypeMapping: 数値 ----------
 
     [Theory]

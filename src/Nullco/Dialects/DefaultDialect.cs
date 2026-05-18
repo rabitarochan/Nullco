@@ -17,6 +17,10 @@ internal sealed class DefaultDialect : IDialect
     public string FormatLimitClause(string limitExpression, string offsetExpression) =>
         "\"LIMIT \" + " + limitExpression + " + \" OFFSET \" + " + offsetExpression;
 
+    // v3.4 hotfix-A: ANSI 標準は subquery alias の前に AS を許容するため、
+    // 既知でない dialect は AS ありの保守的 default を採用する。
+    public bool SubqueryAliasUsesAs => true;
+
     public TypeMapping ResolveTypeMapping(string clrTypeFullName, bool isEnum = false) =>
         new(DbType.Object, string.Empty, TypeStorageKind.Native);
 }

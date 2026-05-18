@@ -25,8 +25,10 @@ namespace Nullco.IntegrationTests.Sample.Oracle;
 ///    Oracle は quoted identifier を case-sensitive 扱いするため、 fixture の unquoted CREATE
 ///    (= 大文字正規化) と一致させるべく entity 側で <c>[NullcoTable("ARTICLES")]</c> と
 ///    <c>[NullcoColumn("ID")]</c> を大文字明示している (OrArticle.cs 参照)。
-/// 3. Page&lt;T&gt; × Derivation: COUNT-wrap が <c>... ) AS __nullco_count_q</c> を emit するが
-///    Oracle は subquery alias の前に AS を許容しない (ORA-03048)。 別 PR で対応するため skip 予約。
+/// 3. Page&lt;T&gt; × Derivation: COUNT-wrap が <c>... ) AS __nullco_count_q</c> を emit すると
+///    Oracle は subquery alias の前に AS を許容しないため ORA-03048 になる。
+///    v3.4 hotfix-A で <see cref="Nullco.Dialects.IDialect.SubqueryAliasUsesAs"/> を導入し、
+///    Oracle のみ <c>... ) __nullco_count_q</c> (AS なし) を emit するようにして解決済。
 /// 4. StartsWith/EndsWith/Contains derivation: wrap parameter 名が <c>__titleStartsWith</c> など
 ///    underscore 始まりとなるが、 Oracle bind 名規則は letter 始まりを要求 (ORA-00911)。
 ///    別 PR で wrap 命名修正するため skip 予約。

@@ -25,6 +25,9 @@ internal sealed class PostgreSqlDialect : IDialect
     public string FormatLimitClause(string limitExpression, string offsetExpression) =>
         "\"LIMIT \" + " + limitExpression + " + \" OFFSET \" + " + offsetExpression;
 
+    // v3.4 hotfix-A: PostgreSql は derived table alias の AS を必須化しているため必ず AS を出す。
+    public bool SubqueryAliasUsesAs => true;
+
     public TypeMapping ResolveTypeMapping(string clrTypeFullName, bool isEnum = false)
     {
         if (isEnum)

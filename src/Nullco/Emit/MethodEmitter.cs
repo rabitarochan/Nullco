@@ -729,7 +729,8 @@ internal static class MethodEmitter
     /// <summary>
     /// Page<T> 用の cmd.CommandText 構築。 動的 SQL なら __sb で組み立てた値を、
     /// 静的なら文字列リテラルを cmd.CommandText に代入する。 wrapAsCount = true なら
-    /// COUNT(*) FROM (...) AS __nullco_count_q で包む。 appendLimitOffset = true なら
+    /// COUNT(*) FROM (...) AS __nullco_count_q で包む (dialect が SubqueryAliasUsesAs = false
+    /// を返す場合は AS を省略、 Oracle 用 hotfix-A)。 appendLimitOffset = true なら
     /// 末尾に " LIMIT N OFFSET M" を付加する。
     /// </summary>
     private static void EmitPageCommandText(
@@ -742,13 +743,26 @@ internal static class MethodEmitter
         bool wrapAsCount,
         bool appendLimitOffset)
     {
+        // v3.4 hotfix-A: Oracle は subquery alias の前に AS を許容しない (ORA-03048)。
+        // SubqueryAliasUsesAs = false の dialect では "AS " を省略する。
+        // 同時に Oracle は unquoted identifier がアンダースコア始まり ("__nullco_count_q") を
+        // 許容しない (ORA-00911) ため、 dialect.QuoteIdentifier で wrap してアンダースコア始まりを
+        // 通す。 SubqueryAliasUsesAs を Oracle 固有 hotfix の判定軸として AS 省略 + alias quote を
+        // 同時に切り替える (CTO 軽微判断、 ORA-00911 を踏んだため hotfix-A 範囲を一段拡張)。
+        var aliasKeyword = dialect.SubqueryAliasUsesAs ? "AS " : string.Empty;
+        var aliasName = dialect.SubqueryAliasUsesAs ? "__nullco_count_q" : dialect.QuoteIdentifier("__nullco_count_q");
+        // closeAndAlias は subquery 閉じ括弧 + (AS) + alias 名 (例: `) AS __nullco_count_q` or `) "__nullco_count_q"`)。
+        var closeAndAlias = ") " + aliasKeyword + aliasName;
+
         if (dynamic)
         {
             EmitDynamicSqlSetup(writer, method, rewrite, dialect, options);
             string assigned;
             if (wrapAsCount)
             {
-                assigned = "\"SELECT COUNT(*) FROM (\" + __sb.ToString() + \") AS __nullco_count_q\"";
+                // closeAndAlias は生 SQL fragment。 C# string literal に埋めるため
+                // EscapeStringLiteral で dquote をエスケープする。
+                assigned = "\"SELECT COUNT(*) FROM (\" + __sb.ToString() + " + EscapeStringLiteral(closeAndAlias);
             }
             else if (appendLimitOffset)
             {
@@ -769,7 +783,7 @@ internal static class MethodEmitter
                 // (SqlServer / PostgreSql 等 dialect では TOP/OFFSET 無しの subquery 内 ORDER BY が
                 // 意味を持たず、 余分なソートで遅延するため)。 本体 SELECT 側の ORDER BY は元 SQL に残る。
                 var innerSql = Nullco.Parsing.SqlTokenizer.StripTrailingOrderBy(method.Sql, GetCachedTokens(method));
-                var countSql = "SELECT COUNT(*) FROM (" + innerSql + ") AS __nullco_count_q";
+                var countSql = "SELECT COUNT(*) FROM (" + innerSql + closeAndAlias;
                 writer.Write("cmd.CommandText = ").Write(EscapeStringLiteral(countSql)).WriteLine(";");
             }
             else if (appendLimitOffset)

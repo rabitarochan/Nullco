@@ -21,6 +21,9 @@ internal sealed class SqlServerDialect : IDialect
     public string FormatLimitClause(string limitExpression, string offsetExpression) =>
         "\"OFFSET \" + " + offsetExpression + " + \" ROWS FETCH NEXT \" + " + limitExpression + " + \" ROWS ONLY\"";
 
+    // v3.4 hotfix-A: SqlServer は derived table alias の前に AS を許容するため既存挙動を維持。
+    public bool SubqueryAliasUsesAs => true;
+
     public TypeMapping ResolveTypeMapping(string clrTypeFullName, bool isEnum = false)
     {
         if (isEnum)

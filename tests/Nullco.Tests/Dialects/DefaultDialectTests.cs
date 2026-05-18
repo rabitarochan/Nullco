@@ -36,4 +36,12 @@ public class DefaultDialectTests
         Assert.Equal("@", dialect.ParameterPrefix);
         Assert.Equal("id", dialect.QuoteIdentifier("id"));
     }
+
+    [Fact]
+    public void SubqueryAliasUsesAs_is_true_by_default()
+    {
+        // v3.4 hotfix-A: ANSI 標準は subquery alias の前に AS を許容するため、
+        // 既知でない dialect は AS を出す保守的 default ("...) AS __nullco_count_q") を採用する。
+        Assert.True(DefaultDialect.Instance.SubqueryAliasUsesAs);
+    }
 }

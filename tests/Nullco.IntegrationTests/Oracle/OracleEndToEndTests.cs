@@ -17,14 +17,15 @@ namespace Nullco.IntegrationTests.Oracle;
 /// - 基本 CRUD (FindById / ListAll / Insert / Update / Delete)
 /// - 述語拡張 (Between / Like / In)
 /// - 動的 WHERE
-/// - Oracle 12c+ OFFSET ... ROWS FETCH NEXT ... ROWS ONLY (inline、 Page&lt;T&gt; ではなく)
+/// - Oracle 12c+ OFFSET ... ROWS FETCH NEXT ... ROWS ONLY (inline と Page&lt;T&gt; 経由の両方)
 /// - Stored Procedure + OUT parameter
 /// - Observability (db.system = "oracle")
 /// </para>
 /// <para>
-/// Page&lt;T&gt; 経路は generator の COUNT-wrap が "... ) AS __nullco_count_q" を出力し
-/// Oracle が subquery alias の前に AS を禁ずるため別 PR の scope。
-/// 代わりに本 PR では OFFSET/FETCH 構文を inline SQL で検証している (CTO 軽微判断、 報告事項参照)。
+/// Page&lt;T&gt; 経路は generator の COUNT-wrap が <c>... ) AS __nullco_count_q</c> を出力すると
+/// Oracle が ORA-03048 を返すため、 v3.4 hotfix-A で <c>IDialect.SubqueryAliasUsesAs = false</c>
+/// を Oracle に追加して AS を省略する出し分けを導入した。 本 fixture でも Page&lt;T&gt; × Derivation を
+/// 実 DB で検証している (<see cref="Derived_Page_FindByStatusOrderById_returns_paged_results_with_total_count"/>)。
 /// </para>
 /// <para>
 /// 全テストは <see cref="SkippableFactAttribute"/> で wrap し、 Docker 不在環境では fixture が
@@ -307,12 +308,12 @@ public class OracleEndToEndTests
         Assert.Equal("Published", repo.FindById(2)!.Status);
     }
 
-    // Page<T> × Derivation: 既知の Oracle AS keyword 問題 (ORA-03048) のため別 PR まで skip。
-    // generator の Page COUNT-wrap が <c>... ) AS __nullco_count_q</c> を emit するが、
-    // Oracle は subquery alias の前に AS を許可しない (table alias は OK、 subquery alias は NG)。
-    // 既存 PageEmitTests 群が "AS" を assert しているため generator 修正は scope が広く、 別 PR に分離。
-    [SkippableFact(Skip = "Oracle: Page<T> COUNT wrap emits 'AS' before subquery alias which Oracle rejects (ORA-03048). Tracked as separate PR; fix requires updating PageEmitTests assertions.")]
-    public async Task Derived_Page_FindByStatusOrderById_skipped_due_to_AS_keyword_oracle_debt()
+    // Page<T> × Derivation: v3.4 hotfix-A で解決。 旧 skip 理由は ORA-03048 (subquery alias の AS keyword)。
+    // IDialect.SubqueryAliasUsesAs = false を Oracle に追加し、 generator が
+    // <c>SELECT COUNT(*) FROM (...) __nullco_count_q</c> (AS なし) を emit するよう出し分けるようにした。
+    // 既存 PageEmitTests (Sqlite/SqlServer/Postgres/Default) は SubqueryAliasUsesAs = true で挙動維持。
+    [SkippableFact]
+    public async Task Derived_Page_FindByStatusOrderById_returns_paged_results_with_total_count()
     {
         RequireDocker();
         await using var conn = await OpenSeededAsync();

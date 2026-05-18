@@ -17,6 +17,9 @@ internal sealed class SqliteDialect : IDialect
     public string FormatLimitClause(string limitExpression, string offsetExpression) =>
         "\"LIMIT \" + " + limitExpression + " + \" OFFSET \" + " + offsetExpression;
 
+    // v3.4 hotfix-A: Sqlite は derived table alias の前に AS を許容するため既存挙動を維持。
+    public bool SubqueryAliasUsesAs => true;
+
     public TypeMapping ResolveTypeMapping(string clrTypeFullName, bool isEnum = false)
     {
         if (isEnum) return new TypeMapping(DbType.Int64, "INTEGER", TypeStorageKind.IntegerStored);

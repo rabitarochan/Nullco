@@ -35,6 +35,14 @@ public class SqliteDialectTests
     }
 
     [Fact]
+    public void Sqlite_SubqueryAliasUsesAs_is_true()
+    {
+        // v3.4 hotfix-A: Sqlite は subquery alias の前に AS を許容 (ANSI 標準と同じ)。
+        // 既存挙動 (... ) AS __nullco_count_q) を維持するため true を返す。
+        Assert.True(SqliteDialect.Instance.SubqueryAliasUsesAs);
+    }
+
+    [Fact]
     public void Sqlite_ResolveTypeMapping_for_Int32_returns_INTEGER_Native()
     {
         var dialect = SqliteDialect.Instance;

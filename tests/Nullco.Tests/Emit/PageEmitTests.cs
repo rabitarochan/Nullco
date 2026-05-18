@@ -614,6 +614,62 @@ public class PageEmitTests : GeneratorTestBase
             selectPart);
     }
 
+    // ---------- v3.4 hotfix-A: Oracle dialect は subquery alias の AS keyword を省略 ----------
+
+    [Fact]
+    public void EmitPage_omits_AS_keyword_before_subquery_alias_on_Oracle_dialect_static_sql()
+    {
+        // Oracle は subquery (derived table) alias の前に AS keyword を許容しない (ORA-03048)。
+        // IDialect.SubqueryAliasUsesAs = false を反映し、 COUNT-wrap は
+        // "SELECT COUNT(*) FROM (...) "__nullco_count_q"" を emit する (AS なし)。
+        // 加えて Oracle は unquoted identifier がアンダースコア始まりを許容しない (ORA-00911) ため、
+        // dialect.QuoteIdentifier で wrap した形 ("__nullco_count_q") を emit する。
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, SyncPageMethod(), OracleDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        Assert.Contains("SELECT COUNT(*) FROM (SELECT id, name FROM users) \\\"__nullco_count_q\\\"", output);
+        Assert.DoesNotContain("AS __nullco_count_q", output);
+        Assert.DoesNotContain("AS \\\"__nullco_count_q\\\"", output);
+    }
+
+    [Fact]
+    public void EmitPage_omits_AS_keyword_before_subquery_alias_on_Oracle_dialect_dynamic_sql()
+    {
+        // 動的 SQL (IN 句展開) を含む Page<T> でも Oracle では AS keyword を省略 + alias を quote する。
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, SyncPageMethodWithInClause(), OracleDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        // 動的 SQL では __sb.ToString() を subquery として COUNT-wrap する
+        Assert.Contains("\"SELECT COUNT(*) FROM (\" + __sb.ToString() + \") \\\"__nullco_count_q\\\"\"", output);
+        Assert.DoesNotContain("\") AS __nullco_count_q\"", output);
+        Assert.DoesNotContain("\") AS \\\"__nullco_count_q\\\"\"", output);
+    }
+
+    [Fact]
+    public void EmitPage_keeps_AS_keyword_on_SqlServer_dialect()
+    {
+        // 三角測量: SqlServer / Sqlite / PostgreSql / Default は SubqueryAliasUsesAs = true を維持。
+        // 既存挙動 (AS __nullco_count_q) を変えないことを確認する。
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, SyncPageMethod(), SqlServerDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        Assert.Contains("SELECT COUNT(*) FROM (SELECT id, name FROM users) AS __nullco_count_q", output);
+    }
+
+    [Fact]
+    public void EmitPage_keeps_AS_keyword_on_PostgreSql_dialect()
+    {
+        // PostgreSql は derived table alias の AS を必須化しているため、 必ず AS を emit する。
+        var writer = new IndentedWriter();
+        MethodEmitter.Emit(writer, SyncPageMethod(), PostgreSqlDialect.Instance, "_connection");
+
+        var output = writer.ToString();
+        Assert.Contains("SELECT COUNT(*) FROM (SELECT id, name FROM users) AS __nullco_count_q", output);
+    }
+
     [Fact]
     public void Generated_Page_T_method_compiles_without_CS_errors()
     {

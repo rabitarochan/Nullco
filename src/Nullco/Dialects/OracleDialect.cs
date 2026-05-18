@@ -29,6 +29,13 @@ internal sealed class OracleDialect : IDialect
     public string FormatLimitClause(string limitExpression, string offsetExpression) =>
         "\"OFFSET \" + " + offsetExpression + " + \" ROWS FETCH NEXT \" + " + limitExpression + " + \" ROWS ONLY\"";
 
+    // v3.4 hotfix-A: Oracle は subquery (derived table) alias の前に AS を許容しない (ORA-03048)。
+    // 例: SELECT COUNT(*) FROM (...) AS __nullco_count_q は invalid。
+    //     "AS" を省いた SELECT COUNT(*) FROM (...) __nullco_count_q を emit するため false を返す。
+    // table alias (SELECT ... FROM users u) の AS 省略とは別判定だが、 generator が出すのは
+    // subquery alias のみのため hotfix としては false 一択で済む。
+    public bool SubqueryAliasUsesAs => false;
+
     public TypeMapping ResolveTypeMapping(string clrTypeFullName, bool isEnum = false)
     {
         if (isEnum)

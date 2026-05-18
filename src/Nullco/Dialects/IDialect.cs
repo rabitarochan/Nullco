@@ -15,5 +15,13 @@ internal interface IDialect
     // 戻り値も C# 式文字列で、 SQL fragment を連結する形 (e.g. "\"LIMIT \" + __limit + \" OFFSET \" + __offset")。
     string FormatLimitClause(string limitExpression, string offsetExpression);
 
+    // v3.4 hotfix-A: Page<T> の COUNT-wrap で subquery (derived table) alias の前に
+    // AS keyword を出すかどうかを dialect 単位で切り替える。
+    // - true (Sqlite / SqlServer / PostgreSql / Default): "(subquery) AS __nullco_count_q" を emit する (既存挙動)。
+    // - false (Oracle): "(subquery) __nullco_count_q" を emit する。
+    //   Oracle は table alias の AS を許容するが、 subquery alias は AS 不可 (ORA-03048)。
+    // 既存 PageEmitTests は default = true 前提で書かれているため挙動非互換にならない。
+    bool SubqueryAliasUsesAs { get; }
+
     TypeMapping ResolveTypeMapping(string clrTypeFullName, bool isEnum = false);
 }
