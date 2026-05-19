@@ -25,7 +25,7 @@
         <!-- NuGet 設定 -->
         <IsPackable>true</IsPackable>
         <PackageId>Nullco</PackageId>
-        <Description>...</Description>
+        <Description>SQL-first ORM for C# powered by a Roslyn source generator. Expands `partial` methods into ADO.NET code at compile time — no reflection, no expression-tree compilation, SQL stays next to your code. Supports SQLite / PostgreSQL / SQL Server / MySQL / Oracle.</Description>
         <Configurations>Debug;Release</Configurations>
 
         <!-- analyzer-only package は lib/ref を持たないが、 H-12 以降は
