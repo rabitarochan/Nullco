@@ -31,10 +31,8 @@ jobs:
       - name: Restore
         run: dotnet restore Nullco.sln
 
-      - name: Build packable projects
-        run: |
-          dotnet build src/Nullco/Nullco.csproj -c Release --no-restore
-          dotnet build src/Nullco.Abstractions/Nullco.Abstractions.csproj -c Release --no-restore
+      - name: Build solution
+        run: dotnet build Nullco.sln -c Release --no-restore
 
       - name: Run unit tests
         run: dotnet test tests/Nullco.Tests/Nullco.Tests.csproj -c Release --no-build --logger "console;verbosity=normal"
