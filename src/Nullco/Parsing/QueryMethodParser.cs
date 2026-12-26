@@ -677,7 +677,7 @@ internal static class QueryMethodParser
         return false;
     }
 
-    private static ITypeSymbol? UnwrapEntityType(ITypeSymbol returnType, ReturnShape shape, Compilation compilation)
+    internal static ITypeSymbol? UnwrapEntityType(ITypeSymbol returnType, ReturnShape shape, Compilation compilation)
     {
         // shape.ElementType (fully-qualified, no global::) を信用してシンボルを再解決
         if (!string.IsNullOrEmpty(shape.ElementType))

@@ -80,7 +80,7 @@ internal static class RepositoryEmitter
             var namedMap = BuildNamedConnectionMap(repo);
 
             // v3.3 PR#17 H-11: [NullcoLogger] field がある場合、 各 emittable method ごとに
-            // LoggerMessage source-gen partial method 宣言を 1 個 emit する (各 method の finally で呼び出される)。
+            // LoggerMessage.Define の delegate を 1 個 emit する (各 method の finally で呼び出される)。
             // 仕様: EventId は 1 から方法インデックス + 1、 LogLevel = Debug、 Message = "Nullco {Repo}.{Method}: {ElapsedMs:F1}ms"。
             var emitLogger = options.EmitObservability && repo.LoggerFieldName is not null;
             var loggableMethods = emitLogger
@@ -88,17 +88,20 @@ internal static class RepositoryEmitter
                 : System.Array.Empty<QueryMethodModel>();
             if (emitLogger)
             {
+                // overload は同じ delegate を共有する
+                var declared = new System.Collections.Generic.HashSet<string>(System.StringComparer.Ordinal);
                 for (var i = 0; i < loggableMethods.Length; i++)
                 {
                     var m = loggableMethods[i];
-                    writer.Write("[global::Microsoft.Extensions.Logging.LoggerMessage(EventId = ")
-                          .Write((i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture))
-                          .Write(", Level = global::Microsoft.Extensions.Logging.LogLevel.Debug, Message = \"Nullco {Repo}.{Method}: {ElapsedMs:F1}ms\")]")
-                          .WriteLine();
-                    writer.Write("private static partial void __NullcoLog_")
-                          .Write(SanitizeIdent(m.MethodName))
-                          .Write("(global::Microsoft.Extensions.Logging.ILogger logger, string Repo, string Method, double ElapsedMs);")
-                          .WriteLine();
+                    var name = "__NullcoLog_" + SanitizeIdent(m.MethodName);
+                    if (!declared.Add(name))
+                    {
+                        continue;
+                    }
+                    // generator の出力は他の generator から見えず、 [LoggerMessage] の実装は生成されない。 delegate を直接定義する
+                    writer.WriteLine("private static readonly global::System.Action<global::Microsoft.Extensions.Logging.ILogger, string, string, double, global::System.Exception?> " + name
+                        + " = global::Microsoft.Extensions.Logging.LoggerMessage.Define<string, string, double>(global::Microsoft.Extensions.Logging.LogLevel.Debug, new global::Microsoft.Extensions.Logging.EventId("
+                        + (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + ", \"" + name + "\"), \"Nullco {Repo}.{Method}: {ElapsedMs:F1}ms\");");
                 }
                 if (loggableMethods.Length > 0)
                 {
@@ -237,7 +240,7 @@ internal static class RepositoryEmitter
     }
 
     /// <summary>
-    /// LoggerMessage partial method を emit する対象 (= IsEmittable な method 群) を取り出す。
+    /// log 用 delegate を emit する対象 (= IsEmittable な method 群) を取り出す。
     /// 順序は repo.Methods のソース順 (EventId 割り当て安定化のため)。
     /// </summary>
     private static QueryMethodModel[] CollectEmittableMethods(RepositoryModel repo)

@@ -143,6 +143,15 @@ internal static class Diagnostics
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
+    // v4: {@name} は SQL にそのまま埋め込まれるため、 列名の誤りはコンパイラにも DB の parameter 検査にもかからない。
+    public static readonly DiagnosticDescriptor Null021OrderByColumnUnknown = new(
+        id: "NULL021",
+        title: "ORDER BY column is unknown",
+        messageFormat: "'{0}' is not a known column of the query run by '{1}'",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
     // v4: 値が DB に保存されないことに気づけるよう、 書き込めない auto-property を知らせる。
     public static readonly DiagnosticDescriptor Null020PropertyNotMapped = new(
         id: "NULL020",

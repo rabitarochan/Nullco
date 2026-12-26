@@ -43,6 +43,11 @@ internal sealed class AggregateRepositoryEmitter
             : null;
     }
 
+    /// <summary>ルートのテーブルの列名。 独自の命名規則には対応しない。</summary>
+    public static IEnumerable<string> ColumnNames(EntityModel root, NamingConventionKind naming)
+        => Flatten(root, string.Empty, string.Empty, string.Empty, false)
+            .Select(c => c.Prefix + (c.Property.ExplicitColumnName ?? NamingConvention.Convert(naming, c.Property.Name)));
+
     private static bool HasSequence(EntityModel entity)
         => entity.Properties.Any(static p => p.Sequence is not null || (p.Nested is { } nested && HasSequence(nested)));
 

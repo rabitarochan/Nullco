@@ -120,6 +120,10 @@ internal static class AggregateRepositoryParser
         return Result(root, forwarded, derived, connection);
     }
 
+    /// <summary>mapping だけを組み立てる。 mapping できない entity では <c>null</c>。</summary>
+    public static EntityModel? BuildRoot(Compilation compilation, INamedTypeSymbol repository, INamedTypeSymbol aggregate)
+        => new EntityModelBuilder(compilation, repository, GetHandledTypes(compilation)).BuildRoot(aggregate);
+
     /// <summary>partial が複数ファイルに分かれていても 1 度だけ生成するため、 基底リストを持つ最初の宣言だけを対象にする。</summary>
     private static bool IsPrimaryDeclaration(INamedTypeSymbol type, TypeDeclarationSyntax declaration, CancellationToken cancellationToken)
         => type.DeclaringSyntaxReferences

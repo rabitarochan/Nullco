@@ -78,7 +78,7 @@ public class NullcoLoggerEmitTests : GeneratorTestBase
     }
 
     [Fact]
-    public void With_NullcoLogger_field_partial_method_declared_per_method()
+    public void With_NullcoLogger_field_delegate_declared_per_method()
     {
         var (driver, _) = RunGeneratorWithDiagnostics(RepoWithLoggerField);
 
@@ -86,10 +86,10 @@ public class NullcoLoggerEmitTests : GeneratorTestBase
             .First(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"))
             .ToString();
 
-        Assert.Contains("[global::Microsoft.Extensions.Logging.LoggerMessage(EventId = 1", text);
-        Assert.Contains("__NullcoLog_Count(global::Microsoft.Extensions.Logging.ILogger logger", text);
-        Assert.Contains("[global::Microsoft.Extensions.Logging.LoggerMessage(EventId = 2", text);
-        Assert.Contains("__NullcoLog_Delete(global::Microsoft.Extensions.Logging.ILogger logger", text);
+        Assert.Contains("__NullcoLog_Count = global::Microsoft.Extensions.Logging.LoggerMessage.Define<", text);
+        Assert.Contains("EventId(1, \"__NullcoLog_Count\")", text);
+        Assert.Contains("__NullcoLog_Delete = global::Microsoft.Extensions.Logging.LoggerMessage.Define<", text);
+        Assert.Contains("EventId(2, \"__NullcoLog_Delete\")", text);
     }
 
     [Fact]
@@ -101,7 +101,7 @@ public class NullcoLoggerEmitTests : GeneratorTestBase
             .First(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"))
             .ToString();
 
-        Assert.Contains("__NullcoLog_Count(_logger, \"UserRepository\", \"Count\", __nullcoElapsed);", text);
+        Assert.Contains("__NullcoLog_Count(_logger, \"UserRepository\", \"Count\", __nullcoElapsed, null);", text);
     }
 
     [Fact]
@@ -121,14 +121,10 @@ public class NullcoLoggerEmitTests : GeneratorTestBase
     {
         var (driver, diags) = RunGeneratorWithDiagnostics(RepoWithLoggerField);
 
-        // 生成された g.cs 自体が C# として valid であることを確認する。 LoggerMessage source-gen は
-        // user 側の compile step で別 generator が走る前提 (本テスト harness では runner として登録されていないため
-        // partial method の impl は未提供 = CS8795 が出る) なので、 partial method の impl 未提供 (CS8795) 以外の
-        // 真にやばい CS error が無いことを assert する。
+        // 他の generator の出力に頼らず、 生成コードだけでコンパイルできること。
         var realErrors = diags.Where(d =>
             d.Severity == DiagnosticSeverity.Error
             && d.Id.StartsWith("CS")
-            && d.Id != "CS8795" // partial method impl 未提供 — LoggerMessage gen 不在の harness では出る
         ).ToList();
         Assert.True(realErrors.Count == 0, "Unexpected CS errors: " + string.Join(" | ", realErrors.Select(e => e.Id + ":" + e.GetMessage())));
     }
