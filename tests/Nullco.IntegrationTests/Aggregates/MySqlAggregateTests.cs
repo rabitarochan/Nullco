@@ -100,6 +100,7 @@ public sealed class MySqlAggregateDatabase : AggregateDatabase
         """;
 }
 
+[Collection("MySql")]
 public sealed class MySqlAggregateTests : AggregateTests
 {
     protected override AggregateDatabase CreateDatabase() => new MySqlAggregateDatabase();

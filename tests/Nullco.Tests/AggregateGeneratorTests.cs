@@ -62,7 +62,7 @@ public class AggregateGeneratorTests : GeneratorTestBase
     [InlineData("public class Item { public int Id { get; set; } public required Part Part { get; set; } } public class Part { public string? Code { get; set; } }")]
     [InlineData("public class Item { public Item(int id) { Id = id; } public int Id { get; } public IList<Part> Parts { get; } = new List<Part>(); } public record Part(string Code);")]
     [InlineData("public class Item { [NullcoPersistenceConstructor] internal Item(int id, string name) { Id = id; Name = name; } public Item() { } public int Id { get; private set; } public string Name { get; private set; } = \"\"; }")]
-    [InlineData("public class Item { public int Id { get; set; } public Part[] Parts { get; set; } = Array.Empty<Part>(); public Dictionary<int, Part> ByNumber { get; set; } = new(); } [NullcoTable(\"other\", Schema = \"s\")] public record Part(string Code);")]
+    [InlineData("public class Item { public int Id { get; set; } [NullcoMappedCollection(IdColumn = \"list_item\")] public Part[] Parts { get; set; } = Array.Empty<Part>(); public Dictionary<int, Part> ByNumber { get; set; } = new(); } [NullcoTable(\"other\", Schema = \"s\")] public record Part(string Code);")]
     [InlineData("public class Item { public int Id { get; set; } public DateTime At { get; set; } public TimeSpan? Length { get; set; } public DayOfWeek? Day { get; set; } public char C { get; set; } public TimeOnly T { get; set; } public DateTimeOffset? O { get; set; } public int[]? Numbers { get; set; } public uint U { get; set; } public Uri? Unused => null; }")]
     [InlineData("public class Item { public int Id { get; set; } [NullcoEmbedded] public Money Price { get; set; } [NullcoEmbedded(Prefix = \"old_\")] public Money? OldPrice { get; set; } } public readonly record struct Money(decimal Amount, string Currency);")]
     [InlineData("public class Item { public int Id { get; set; } [NullcoEmbedded] public Outer? O { get; set; } } public class Outer { [NullcoEmbedded(Prefix = \"i_\")] public Inner? I { get; set; } public AggregateReference<Item, int> Parent { get; set; } } public class Inner { public int A { get; set; } }")]
@@ -82,6 +82,7 @@ public class AggregateGeneratorTests : GeneratorTestBase
     [InlineData("public class Item { public int Id { get; set; } [NullcoCreatedDate] public int V { get; set; } }", "audit date")]
     [InlineData("public class Item { public int Id { get; set; } public IReadOnlyList<Part> Parts { get; } = new List<Part>(); } public record Part(string Code);", "needs a setter or a mutable collection")]
     [InlineData("public class Item { public int Id { get; set; } public HashSet<Part> Parts { get; set; } = new(); } public class Part { public List<Bolt> Bolts { get; set; } = new(); } public record Bolt(int Size);", "needs an ID")]
+    [InlineData("public class Item { public int Id { get; set; } public List<Part> A { get; set; } = new(); public List<Part> B { get; set; } = new(); } public record Part(string Code);", "share the same table")]
     [InlineData("public class Item { private Item(int secret) { } public int Id { get; set; } }", "no accessible constructor")]
     public void Unsupported_shapes_are_reported(string entity, string reason)
     {
@@ -103,6 +104,29 @@ public class AggregateGeneratorTests : GeneratorTestBase
         var (ids, _, _) = Run("public record Item(int Id); public class Repo : ICrudRepository<Item, int> { }");
         Assert.Contains("NULL002", ids);
     }
+
+    [Fact]
+    public void Hand_written_implementations_and_subclasses_are_left_alone()
+        => RunClean("""
+            public record Item(int Id);
+            public interface IItems : ICrudRepository<Item, int> { }
+            public class Fake : IItems
+            {
+                public Item Save(Item entity) => entity;
+                public IReadOnlyList<Item> SaveAll(IEnumerable<Item> entities) => new List<Item>(entities);
+                public Item? FindById(int id) => null;
+                public bool ExistsById(int id) => false;
+                public IReadOnlyList<Item> FindAll() => Array.Empty<Item>();
+                public IReadOnlyList<Item> FindAllById(IEnumerable<int> ids) => Array.Empty<Item>();
+                public long Count() => 0;
+                public void DeleteById(int id) { }
+                public void Delete(Item entity) { }
+                public void DeleteAllById(IEnumerable<int> ids) { }
+                public void DeleteAll(IEnumerable<Item> entities) { }
+                public void DeleteAll() { }
+            }
+            public class Derived(DbConnection connection) : Repo(connection), IDisposable { public void Dispose() { } }
+            """ + Repository("Item", "int"));
 
     [Fact]
     public void Missing_connection_is_reported_once()

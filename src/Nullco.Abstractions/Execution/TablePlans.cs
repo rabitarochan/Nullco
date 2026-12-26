@@ -63,7 +63,7 @@ internal sealed class RowAccess<TEntity>(EntityMapping<TEntity> mapping, Relatio
             else if (id.Sequence is { } sequence)
             {
                 var next = await session.ScalarAsync(session.Sql().Append(dialect.NextSequenceValue(QuoteSequence(sequence)))).ConfigureAwait(false);
-                entity = id.With(entity, next);
+                entity = session.Assign(id, entity, next);
                 hasExplicitId = true;
             }
             else
@@ -129,7 +129,7 @@ internal sealed class RowAccess<TEntity>(EntityMapping<TEntity> mapping, Relatio
         }
 
         var key = await ReadGeneratedKeyAsync(session, sql, generated, strategy).ConfigureAwait(false);
-        return generated.With(entity, key
+        return session.Assign(generated, entity, key
             ?? throw new NullcoDataException($"The database did not return a generated key for '{mapping.Table}.{generated.Name}'."));
     }
 
@@ -298,6 +298,7 @@ internal sealed class ChildPlan<TParent, TChild> : ChildPlan<TParent>
             return parent;
         }
         var items = _relation.GetItems(parent);
+        var originals = new List<ChildItem<TChild>>(items);
         var changed = false;
         for (var i = 0; i < items.Count; i++)
         {
@@ -319,7 +320,16 @@ internal sealed class ChildPlan<TParent, TChild> : ChildPlan<TParent>
                 changed = true;
             }
         }
-        return changed ? _relation.SetItems(parent, items) : parent;
+        if (!changed)
+        {
+            return parent;
+        }
+        var updated = _relation.SetItems(parent, items);
+        if (ReferenceEquals(updated, parent))
+        {
+            session.OnFailure(() => _relation.SetItems(parent, originals));
+        }
+        return updated;
     }
 
     public override async ValueTask LoadAsync(DbSession session, List<TParent> parents, List<object?[]> parentIdentities)
@@ -478,7 +488,7 @@ internal sealed class IdentityComparer : IEqualityComparer<object?[]>
         }
         for (var i = 0; i < x.Length; i++)
         {
-            if (!object.Equals(x[i], y[i]))
+            if (!object.Equals(x[i], y[i]) && !(x[i] is byte[] left && y[i] is byte[] right && left.AsSpan().SequenceEqual(right)))
             {
                 return false;
             }
@@ -493,7 +503,8 @@ internal sealed class IdentityComparer : IEqualityComparer<object?[]>
             var hash = 17;
             foreach (var value in obj)
             {
-                hash = (hash * 31) + (value?.GetHashCode() ?? 0);
+                // 配列の GetHashCode は参照ごとに違うため、 長さだけを使う
+                hash = (hash * 31) + (value is byte[] bytes ? bytes.Length : value?.GetHashCode() ?? 0);
             }
             return hash;
         }

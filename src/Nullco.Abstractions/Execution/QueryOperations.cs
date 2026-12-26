@@ -112,7 +112,7 @@ public abstract class QueryOperations<TResult>
 
     private protected abstract ValueTask<List<TResult>> LoadAsync(DbSession session, AggregateQuery query);
 
-    private protected abstract ValueTask<long> CountAsync(DbSession session, Criteria? criteria);
+    private protected abstract ValueTask<long> CountAsync(DbSession session, AggregateQuery query);
 
     private protected ValueTask<List<TResult>> FindListCore(AggregateQuery query, bool isAsync, CancellationToken ct, [CallerMemberName] string operation = "")
         => RunAsync(operation, isAsync, transactional: false, ct, s => LoadAsync(s, query));
@@ -144,7 +144,7 @@ public abstract class QueryOperations<TResult>
             // 端数のあるページは最終ページなので、 COUNT を発行しなくても総件数が決まる
             var total = items.Count > 0 && items.Count < page.PageSize
                 ? page.Offset + items.Count
-                : await CountAsync(s, query.Criteria).ConfigureAwait(false);
+                : await CountAsync(s, query).ConfigureAwait(false);
             return new Page<TResult>(items, checked((int)total), page.PageSize, page.PageIndex);
         });
 
@@ -175,10 +175,10 @@ public abstract class QueryOperations<TResult>
         var connection = _settings.Connection();
         using var activity = StartActivity(operation);
         var stopwatch = Stopwatch.StartNew();
+        var session = new DbSession(connection, isAsync, Dialect, SqlActivity(activity), ct);
         try
         {
             await OpenAsync(connection, isAsync, ct).ConfigureAwait(false);
-            var session = new DbSession(connection, isAsync, Dialect, SqlActivity(activity), ct);
             TOut result;
             if (transactional)
             {
@@ -190,11 +190,13 @@ public abstract class QueryOperations<TResult>
             {
                 result = await body(session).ConfigureAwait(false);
             }
+            session.Complete();
             RecordSuccess(operation, stopwatch.Elapsed.TotalMilliseconds, activity);
             return result;
         }
         catch (Exception ex)
         {
+            session.Undo();
             RecordFailure(operation, ex, activity);
             throw;
         }
