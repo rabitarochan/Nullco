@@ -9,6 +9,7 @@ namespace Nullco.Parsing;
 internal static class EntityShapeAnalyzer
 {
     private const string NullcoColumnAttributeMetadataName = "Nullco.NullcoColumnAttribute";
+    private const string NullcoTransientAttributeMetadataName = "Nullco.NullcoTransientAttribute";
     private const string NullcoTableAttributeMetadataName = "Nullco.NullcoTableAttribute";
 
     private static readonly SymbolDisplayFormat FullyQualifiedNoGlobal = SymbolDisplayFormat.FullyQualifiedFormat
@@ -54,6 +55,7 @@ internal static class EntityShapeAnalyzer
             .Where(static p => !p.IsStatic && !p.IsImplicitlyDeclared && p.DeclaredAccessibility == Accessibility.Public)
             .Where(static p => p.SetMethod is { DeclaredAccessibility: Accessibility.Public }
                               || p.GetMethod is { DeclaredAccessibility: Accessibility.Public })
+            .Where(static p => !p.GetAttributes().Any(static a => a.AttributeClass?.ToDisplayString() == NullcoTransientAttributeMetadataName))
             .ToList();
 
         // 2) ctor + props: explicit ctor whose parameters all map to existing public properties (or extra props are settable)
@@ -200,7 +202,7 @@ internal static class EntityShapeAnalyzer
         return true;
     }
 
-    private static bool IsEnumType(ITypeSymbol type)
+    internal static bool IsEnumType(ITypeSymbol type)
     {
         if (type is INamedTypeSymbol named && named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
         {
@@ -212,7 +214,7 @@ internal static class EntityShapeAnalyzer
     /// <summary>
     /// v3.0 N-1: enum の underlying 型 ("byte"/"short"/"int"/"long" 等) を返す。 enum でなければ null。
     /// </summary>
-    private static string? GetEnumUnderlyingTypeName(ITypeSymbol type)
+    internal static string? GetEnumUnderlyingTypeName(ITypeSymbol type)
     {
         var effective = type;
         if (type is INamedTypeSymbol named && named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
@@ -250,7 +252,7 @@ internal static class EntityShapeAnalyzer
         return type.NullableAnnotation == NullableAnnotation.Annotated && type.IsReferenceType;
     }
 
-    private static string FormatType(ITypeSymbol type)
+    internal static string FormatType(ITypeSymbol type)
     {
         if (type is INamedTypeSymbol named && named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
         {

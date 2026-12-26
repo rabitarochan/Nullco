@@ -117,7 +117,7 @@ internal static class ReaderMappingEmitter
         return readExpr;
     }
 
-    private static string BuildTypedReadExpression(EntityColumnBinding col, string oVar, string reader, IDialect? dialect, NullcoBuildOptions? options)
+    internal static string BuildTypedReadExpression(EntityColumnBinding col, string oVar, string reader, IDialect? dialect, NullcoBuildOptions? options)
     {
         // v3.0 H-7: TypeHandler が target type に登録されていれば、 4-storage より優先して handler.Get(...) に切替
         if (options is { } o && TryFindHandler(o.TypeHandlers, col.MemberTypeFullName) is { } handlerTargetType)
@@ -141,7 +141,7 @@ internal static class ReaderMappingEmitter
         return reader + "." + GetReaderMethod(col.MemberTypeFullName) + "(" + oVar + ")";
     }
 
-    private static string? TryBuildStorageKindExpression(EntityColumnBinding col, string oVar, string reader, TypeStorageKind kind)
+    internal static string? TryBuildStorageKindExpression(EntityColumnBinding col, string oVar, string reader, TypeStorageKind kind)
     {
         switch (kind)
         {

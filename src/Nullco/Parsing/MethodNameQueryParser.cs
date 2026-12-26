@@ -37,6 +37,15 @@ internal enum DerivedPredicateOperator
     StartsWith,   // column LIKE @wrapParamStartsWith (wrap: param + "%")
     EndsWith,     // column LIKE @wrapParamEndsWith   (wrap: "%" + param)
     Contains,     // column LIKE @wrapParamContains   (wrap: "%" + param + "%")
+    // v4: Spring Data の残りの述語
+    LessThan,
+    LessThanOrEqual,
+    GreaterThan,
+    GreaterThanOrEqual,
+    NotBetween,
+    NotContains,
+    IsTrue,       // 引数 0
+    IsFalse,      // 引数 0
 }
 
 internal static class MethodNameQueryParser
@@ -57,12 +66,12 @@ internal static class MethodNameQueryParser
         EquatableArray<DerivedParameter> Parameters,
         EquatableArray<DerivedWrapParameter> WrapParameters);
 
-    private enum Conn { And, Or }
+    internal enum Conn { And, Or }
 
     // v3.2 PR#11: Update 動詞を追加。 文法は Update<SetProp>By<PredicateProp> (本 PR では単一 SET column、 単一 Equal predicate のみ)。
     private enum Verb { Find, Count, Delete, Update }
 
-    private readonly record struct Predicate(string PropName, Conn Connector, DerivedPredicateOperator Operator);
+    internal readonly record struct Predicate(string PropName, Conn Connector, DerivedPredicateOperator Operator, bool IgnoreCase = false);
 
     public static DerivedQueryResult? TryParse(
         string methodName,
@@ -259,6 +268,11 @@ internal static class MethodNameQueryParser
         // 例: FindAllOrderByCreatedAtDescThenByName, FindAll (述語なし) など。
         // Update verb には適用しない (SET prop extraction で既に rest が処理されている)。
         bool hasAllOnly = false;
+        // v4: FindAllByStatus は FindByStatus と同じ
+        if (rest.StartsWith("AllBy", StringComparison.Ordinal))
+        {
+            rest = rest.Substring(3);
+        }
         if (verb != Verb.Update
             && rest.StartsWith("All", StringComparison.Ordinal)
             && (rest.Length == 3 || char.IsUpper(rest[3])))
@@ -323,6 +337,11 @@ internal static class MethodNameQueryParser
         for (var i = 0; predicates is not null && i < predicates.Count; i++)
         {
             var pred = predicates[i];
+            if (pred.IgnoreCase)
+            {
+                failureReason = "IgnoreCase is supported only in aggregate repositories (ICrudRepository)";
+                return null;
+            }
             var column = FindColumn(entity, pred.PropName);
             if (column is null)
             {
@@ -436,6 +455,39 @@ internal static class MethodNameQueryParser
                         wraps.Add(new DerivedWrapParameter(localName, p.Value.Name, wrapKind));
                         break;
                     }
+                case DerivedPredicateOperator.LessThan:
+                case DerivedPredicateOperator.LessThanOrEqual:
+                case DerivedPredicateOperator.GreaterThan:
+                case DerivedPredicateOperator.GreaterThanOrEqual:
+                    {
+                        // 「AgeGreaterThanAndAgeLessThan(int min, int max)」のように同じプロパティが並ぶと
+                        // 名前では対応づけられないため、 一致しなければ述語の並び順で解決する
+                        var p = MatchParamByName(parameters, ToCamel(pred.PropName)) ?? MatchParamByPosition(parameters, predicates, i);
+                        if (p is null) { failureReason = MissingParamReason(pred); return null; }
+                        var comparison = pred.Operator switch
+                        {
+                            DerivedPredicateOperator.LessThan => " < ",
+                            DerivedPredicateOperator.LessThanOrEqual => " <= ",
+                            DerivedPredicateOperator.GreaterThan => " > ",
+                            _ => " >= ",
+                        };
+                        whereSb.Append(quotedCol).Append(comparison).Append(dialect.ParameterPrefix).Append(p.Value.Name);
+                        derived.Add(new DerivedParameter(p.Value.Name, column.Value.ColumnName));
+                        break;
+                    }
+                case DerivedPredicateOperator.IsTrue:
+                case DerivedPredicateOperator.IsFalse:
+                    {
+                        var isTrue = pred.Operator == DerivedPredicateOperator.IsTrue;
+                        // boolean 型を持つのは PostgreSql だけで、 他は 1 / 0 で比較できる
+                        var literal = dialect is PostgreSqlDialect ? (isTrue ? "TRUE" : "FALSE") : (isTrue ? "1" : "0");
+                        whereSb.Append(quotedCol).Append(" = ").Append(literal);
+                        break;
+                    }
+                case DerivedPredicateOperator.NotContains:
+                case DerivedPredicateOperator.NotBetween:
+                    failureReason = "predicate '" + pred.Operator + "' is supported only in aggregate repositories (ICrudRepository)";
+                    return null;
                 case DerivedPredicateOperator.Equal:
                 default:
                     {
@@ -500,7 +552,14 @@ internal static class MethodNameQueryParser
         }
         if (limit is int n && verb == Verb.Find)
         {
-            baseSql = baseSql + " LIMIT " + n.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var count = n.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            baseSql += dialect switch
+            {
+                // OFFSET / FETCH は SQL Server では ORDER BY が必須
+                SqlServerDialect => (orderByClause is null ? " ORDER BY (SELECT NULL)" : string.Empty) + " OFFSET 0 ROWS FETCH NEXT " + count + " ROWS ONLY",
+                OracleDialect => " FETCH FIRST " + count + " ROWS ONLY",
+                _ => " LIMIT " + count,
+            };
         }
         return new DerivedQueryResult(
             baseSql,
@@ -536,6 +595,28 @@ internal static class MethodNameQueryParser
         }
         return null;
     }
+
+    /// <summary>述語が消費する引数の数を数え、 <paramref name="index"/> 番目の述語に対応する引数を返す。 総数が合わなければ null。</summary>
+    private static MethodParam? MatchParamByPosition(IReadOnlyList<MethodParam> parameters, List<Predicate> predicates, int index)
+    {
+        var position = 0;
+        var total = 0;
+        for (var i = 0; i < predicates.Count; i++)
+        {
+            if (i == index) position = total;
+            total += ArgumentCount(predicates[i].Operator);
+        }
+        return total == parameters.Count ? parameters[position] : null;
+    }
+
+    /// <summary>述語が消費するメソッド引数の数。</summary>
+    internal static int ArgumentCount(DerivedPredicateOperator op) => op switch
+    {
+        DerivedPredicateOperator.IsNull or DerivedPredicateOperator.IsNotNull
+            or DerivedPredicateOperator.IsTrue or DerivedPredicateOperator.IsFalse => 0,
+        DerivedPredicateOperator.Between or DerivedPredicateOperator.NotBetween => 2,
+        _ => 1,
+    };
 
     private static string MissingParamReason(Predicate pred)
         => "no method parameter matches predicate '" + pred.PropName + "'";
@@ -729,7 +810,7 @@ internal static class MethodNameQueryParser
     /// プロパティ名解決は entity の columns 名集合と照合し、 longest-match 述語キーワードが
     /// プロパティ名の一部 (例: "Notification" の "Not") を誤って切り出さないようにする。
     /// </summary>
-    private static List<Predicate>? SplitPredicates(string rest, EntityShapeModel entity)
+    internal static List<Predicate>? SplitPredicates(string rest, EntityShapeModel entity)
     {
         var trie = PredicateKeywordTrie.WithExtendedPredicates;
         var list = new List<Predicate>();
@@ -765,7 +846,17 @@ internal static class MethodNameQueryParser
                 }
             }
 
-            list.Add(new Predicate(propName, connector, op));
+            // v4: 述語の後ろの IgnoreCase / IgnoringCase
+            var ignoreCase = false;
+            if (i < rest.Length && trie.TryMatchLongest(rest, i, out var caseKw, out var caseAdv)
+                && caseKw is "IgnoreCase" or "IgnoringCase"
+                && (i + caseAdv == rest.Length || char.IsUpper(rest[i + caseAdv])))
+            {
+                ignoreCase = true;
+                i += caseAdv;
+            }
+
+            list.Add(new Predicate(propName, connector, op, ignoreCase));
 
             // 3. 連結子 (And/Or) を試行
             if (i >= rest.Length) break;
@@ -832,7 +923,9 @@ internal static class MethodNameQueryParser
 
     private static bool IsRecognizedKeyword(string kw)
         => kw is "And" or "Or" or "Between" or "Like" or "In" or "IsNull" or "IsNotNull"
-                or "Not" or "NotLike" or "NotIn" or "StartsWith" or "EndsWith" or "Contains";
+                or "Not" or "NotLike" or "NotIn" or "StartsWith" or "EndsWith" or "Contains"
+            || MapPredicateKeyword(kw) is not null
+            || kw is "IgnoreCase" or "IgnoringCase";
 
     private static DerivedPredicateOperator? MapPredicateKeyword(string kw)
         => kw switch
@@ -848,6 +941,21 @@ internal static class MethodNameQueryParser
             "StartsWith" => DerivedPredicateOperator.StartsWith,
             "EndsWith" => DerivedPredicateOperator.EndsWith,
             "Contains" => DerivedPredicateOperator.Contains,
+            "LessThan" or "Before" => DerivedPredicateOperator.LessThan,
+            "LessThanEqual" or "LessThanOrEqual" => DerivedPredicateOperator.LessThanOrEqual,
+            "GreaterThan" or "After" => DerivedPredicateOperator.GreaterThan,
+            "GreaterThanEqual" or "GreaterThanOrEqual" => DerivedPredicateOperator.GreaterThanOrEqual,
+            "Is" or "Equals" => DerivedPredicateOperator.Equal,
+            "IsNot" => DerivedPredicateOperator.NotEqual,
+            "Null" => DerivedPredicateOperator.IsNull,
+            "NotNull" => DerivedPredicateOperator.IsNotNull,
+            "True" or "IsTrue" => DerivedPredicateOperator.IsTrue,
+            "False" or "IsFalse" => DerivedPredicateOperator.IsFalse,
+            "StartingWith" => DerivedPredicateOperator.StartsWith,
+            "EndingWith" => DerivedPredicateOperator.EndsWith,
+            "Containing" => DerivedPredicateOperator.Contains,
+            "NotContains" or "NotContaining" => DerivedPredicateOperator.NotContains,
+            "NotBetween" => DerivedPredicateOperator.NotBetween,
             _ => null,
         };
 

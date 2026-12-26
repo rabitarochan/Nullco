@@ -330,6 +330,12 @@ internal static class MethodEmitter
         }
         // 整数系のみ rowcount 候補とする
         var et = method.ReturnShape.ElementType;
+        if (et is "bool" or "System.Boolean")
+        {
+            // v4: 更新系 SQL の bool は「1 行以上変更したか」。 SELECT や WITH は従来どおり値として読む
+            return ExtractSqlOperation(method) is "INSERT" or "UPDATE" or "DELETE" or "MERGE"
+                && !SqlTokenizer.ContainsReturning(GetCachedTokens(method));
+        }
         if (et is not ("int" or "long"))
         {
             return false;
@@ -438,6 +444,7 @@ internal static class MethodEmitter
         var isAsync = method.ReturnShape.IsAsync;
         var ctVar = method.CancellationTokenParamName ?? "default(global::System.Threading.CancellationToken)";
         var emitObs = options.EmitObservability;
+        var isBool = hasReturn && method.ReturnShape.ElementType is "bool" or "System.Boolean";
 
         EmitSignature(writer, method);
         using (writer.BeginBlock())
@@ -460,7 +467,7 @@ internal static class MethodEmitter
                         {
                             writer.WriteLine("__nullcoActivity?.SetTag(\"nullco.rows.affected\", __result);");
                         }
-                        writer.Write("return (").Write(elementType).WriteLine(")__result;");
+                        writer.WriteLine(isBool ? "return __result > 0;" : "return (" + elementType + ")__result;");
                     }
                     else
                     {
@@ -483,11 +490,11 @@ internal static class MethodEmitter
                         {
                             writer.WriteLine("var __result = cmd.ExecuteNonQuery();");
                             writer.WriteLine("__nullcoActivity?.SetTag(\"nullco.rows.affected\", __result);");
-                            writer.WriteLine("return __result;");
+                            writer.WriteLine(isBool ? "return __result > 0;" : "return __result;");
                         }
                         else
                         {
-                            writer.WriteLine("return cmd.ExecuteNonQuery();");
+                            writer.WriteLine(isBool ? "return cmd.ExecuteNonQuery() > 0;" : "return cmd.ExecuteNonQuery();");
                         }
                     }
                     else
@@ -532,6 +539,13 @@ internal static class MethodEmitter
                 EmitDbStatementTagIfEnabled(writer, options, "cmd");
                 EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
 
+                if (method.ReturnsAggregate)
+                {
+                    EmitMaterializeAggregates(writer, "__result", connection, isAsync, ctVar, awaitSuffix);
+                    writer.WriteLine("return __result.Count == 0 ? null : __result[0];");
+                    return;
+                }
+
                 if (isAsync)
                 {
                     writer.Write("await using var reader = await cmd.ExecuteReaderAsync(global::System.Data.CommandBehavior.SingleRow, ")
@@ -575,6 +589,17 @@ internal static class MethodEmitter
                 EmitCommandSetup(writer, method, dialect, connection, isAsync, options);
                 EmitDbStatementTagIfEnabled(writer, options, "cmd");
                 EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
+
+                if (method.ReturnsAggregate)
+                {
+                    EmitMaterializeAggregates(writer, "__result", connection, isAsync, ctVar, awaitSuffix);
+                    if (emitObs)
+                    {
+                        writer.WriteLine("__nullcoActivity?.SetTag(\"nullco.row.count\", __result.Count);");
+                    }
+                    writer.WriteLine("return __result;");
+                    return;
+                }
 
                 if (isAsync)
                 {
@@ -633,10 +658,7 @@ internal static class MethodEmitter
             {
                 writer.Write(usingPrefix).Write(" var cmd = ").Write(connection).WriteLine(".CreateCommand();");
                 EmitPageCommandText(writer, method, rewrite, dynamic, dialect, options, wrapAsCount: true, appendLimitOffset: false);
-                if (method.TransactionParamName is { } txName)
-                {
-                    writer.Write("if (").Write(txName).Write(" is not null) cmd.Transaction = ").Write(txName).WriteLine(";");
-                }
+                EmitTransaction(writer, method.TransactionParamName);
                 if (rewrite.HasDynamicWhere)
                 {
                     EmitDynamicAwareParameterBinding(writer, method, dialect, "cmd", options);
@@ -682,10 +704,7 @@ internal static class MethodEmitter
                 // Page<T> は COUNT + SELECT の二段クエリだが、 ユーザー視点では SELECT が代表的。
                 // db.statement tag は SELECT 側の cmd.CommandText を採用する (CTO 軽微判断)。
                 EmitDbStatementTagIfEnabled(writer, options, "cmd");
-                if (method.TransactionParamName is { } txName2)
-                {
-                    writer.Write("if (").Write(txName2).Write(" is not null) cmd.Transaction = ").Write(txName2).WriteLine(";");
-                }
+                EmitTransaction(writer, method.TransactionParamName);
                 if (rewrite.HasDynamicWhere)
                 {
                     EmitDynamicAwareParameterBinding(writer, method, dialect, "cmd", options);
@@ -699,17 +718,25 @@ internal static class MethodEmitter
                     EmitInClauseParameterLoop(writer, rewrite, dialect);
                 }
 
-                if (isAsync)
+                if (method.ReturnsAggregate)
                 {
-                    writer.Write("await using var reader = await cmd.ExecuteReaderAsync(")
-                          .Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
+                    EmitMaterializeAggregates(writer, "__aggregates", connection, isAsync, ctVar, awaitSuffix);
+                    writer.WriteLine("__items.AddRange(__aggregates);");
                 }
                 else
                 {
-                    writer.WriteLine("using var reader = cmd.ExecuteReader();");
+                    if (isAsync)
+                    {
+                        writer.Write("await using var reader = await cmd.ExecuteReaderAsync(")
+                              .Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
+                    }
+                    else
+                    {
+                        writer.WriteLine("using var reader = cmd.ExecuteReader();");
+                    }
+                    EmitOrdinalDeclarations(writer, entity, options.IsCustomNamingConvention);
+                    ReaderMappingEmitter.EmitCollectionLoop(writer, entity, "reader", "__items", isAsync, isAsync ? ctVar : null, dialect, awaitSuffix, options);
                 }
-                EmitOrdinalDeclarations(writer, entity, options.IsCustomNamingConvention);
-                ReaderMappingEmitter.EmitCollectionLoop(writer, entity, "reader", "__items", isAsync, isAsync ? ctVar : null, dialect, awaitSuffix, options);
             }
 
             // ---- Page<T> 構築 ----
@@ -845,6 +872,17 @@ internal static class MethodEmitter
                 EmitDbStatementTagIfEnabled(writer, options, "cmd");
                 EmitOpenConnection(writer, connection, isAsync: true, ctVar, awaitSuffix);
 
+                if (method.ReturnsAggregate)
+                {
+                    EmitMaterializeAggregates(writer, "__result", connection, isAsync: true, ctVar, awaitSuffix);
+                    if (emitObs)
+                    {
+                        writer.WriteLine("__nullcoActivity?.SetTag(\"nullco.row.count\", __result.Count);");
+                    }
+                    writer.WriteLine("foreach (var __item in __result) yield return __item;");
+                    return;
+                }
+
                 writer.Write("await using var reader = await cmd.ExecuteReaderAsync(")
                       .Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
 
@@ -874,6 +912,26 @@ internal static class MethodEmitter
         }
     }
 
+    /// <summary>
+    /// v4: 手書き SQL の結果を集約として読む。 関連の読み込みに同じ connection を使うため、 先に全行を読み切る。
+    /// </summary>
+    private static void EmitMaterializeAggregates(IndentedWriter writer, string resultVar, string connection, bool isAsync, string ctVar, string awaitSuffix)
+    {
+        writer.Write("var ").Write(resultVar).WriteLine(isAsync
+            ? " = await Aggregates.MaterializeAsync(" + connection + ", await cmd.ExecuteReaderAsync(" + ctVar + ")" + awaitSuffix + ", " + ctVar + ")" + awaitSuffix + ";"
+            : " = Aggregates.Materialize(" + connection + ", cmd.ExecuteReader());");
+    }
+
+    /// <summary>v4: 進行中の NullcoTransaction があれば参加し、 引数で渡された transaction があればそちらを優先する。</summary>
+    private static void EmitTransaction(IndentedWriter writer, string? transactionParameter)
+    {
+        writer.WriteLine("global::Nullco.Abstractions.NullcoTransaction.Enlist(cmd);");
+        if (transactionParameter is not null)
+        {
+            writer.Write("if (").Write(transactionParameter).Write(" is not null) cmd.Transaction = ").Write(transactionParameter).WriteLine(";");
+        }
+    }
+
     // ---------- Command 構築 (IN 句展開 + 動的 SQL + パラメータバインド + Transaction) ----------
     private static void EmitCommandSetup(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, bool isAsync, NullcoBuildOptions options)
     {
@@ -886,10 +944,7 @@ internal static class MethodEmitter
             writer.Write(usingPrefix).Write(" var cmd = ").Write(connection).WriteLine(".CreateCommand();");
             writer.Write("cmd.CommandText = ").Write(EscapeStringLiteral(method.StoredProcedureName ?? method.Sql)).WriteLine(";");
             writer.WriteLine("cmd.CommandType = global::System.Data.CommandType.StoredProcedure;");
-            if (method.TransactionParamName is { } txNameSp)
-            {
-                writer.Write("if (").Write(txNameSp).Write(" is not null) cmd.Transaction = ").Write(txNameSp).WriteLine(";");
-            }
+            EmitTransaction(writer, method.TransactionParamName);
             ParameterBindingEmitter.Emit(writer, FilterBindableParameters(method.Parameters), dialect, "cmd", options);
             return;
         }
@@ -909,10 +964,7 @@ internal static class MethodEmitter
             writer.Write("cmd.CommandText = ").Write(EscapeStringLiteral(method.Sql)).WriteLine(";");
         }
 
-        if (method.TransactionParamName is { } txName)
-        {
-            writer.Write("if (").Write(txName).Write(" is not null) cmd.Transaction = ").Write(txName).WriteLine(";");
-        }
+        EmitTransaction(writer, method.TransactionParamName);
 
         // v3.2 PR#13: 動的 WHERE 経由のパラメータ binding は if 条件と一致させる (CTO 軽微判断)。
         // → If block 内の placeholder は、 元 method parameter が null/false 等で句スキップされた場合 bind しない。
@@ -1751,10 +1803,6 @@ internal static class MethodEmitter
                 }
                 sb.Append(' ').Append(sp.Name);
                 break;
-        }
-        if (sp.DefaultValueLiteral is not null)
-        {
-            sb.Append(" = ").Append(sp.DefaultValueLiteral);
         }
     }
 

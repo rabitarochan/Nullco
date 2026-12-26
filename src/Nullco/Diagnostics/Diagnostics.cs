@@ -133,4 +133,22 @@ internal static class Diagnostics
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
+
+    // v4: 集約 repository (ICrudRepository など) の entity が mapping できない。
+    public static readonly DiagnosticDescriptor Null019AggregateMappingInvalid = new(
+        id: "NULL019",
+        title: "Aggregate cannot be mapped",
+        messageFormat: "Aggregate repository '{0}' cannot be generated: {1}",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    // v4: 値が DB に保存されないことに気づけるよう、 書き込めない auto-property を知らせる。
+    public static readonly DiagnosticDescriptor Null020PropertyNotMapped = new(
+        id: "NULL020",
+        title: "Property is not persisted",
+        messageFormat: "Property '{0}' is not persisted because it has no accessible setter or matching constructor parameter; add one, or mark it [NullcoTransient]",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
 }

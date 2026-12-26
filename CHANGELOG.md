@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Aggregate repositories in the style of Spring Data JDBC**: declare `ICrudRepository<T, TId>`, `IPagingAndSortingRepository<T, TId>`, `IQueryByExampleRepository<T>` or their async counterparts on a `partial` class and the generator implements them.
+- **Mapping** for one-to-one, list, set, array and dictionary children (nested to any depth), embedded values, composite IDs, `AggregateReference<T, TId>`, sequences, read-only and insert-only columns, and immutable records.
+- **Optimistic locking** (`[NullcoVersion]`), **auditing** (`[NullcoCreatedDate]` and related attributes), entity callbacks, lifecycle events and domain events through `AggregateContext`.
+- **Query derivation on aggregates**, including nested properties, `IgnoreCase`, `Distinct`, `Limit`, `Sort`, `PageRequest`, `Slice<T>`, `IAsyncEnumerable<T>`, DTO projections and `[NullcoLock]`.
+- **`Criteria` / `AggregateQuery`** for composing conditions in code, and **query by example**.
+- **`NullcoTransaction`**, an ambient transaction that repositories and `[NullcoQuery]` methods join automatically.
+- Derived queries on existing repositories accept `LessThan`, `GreaterThan`, `Before`, `After`, `True`, `False` and other Spring keywords.
+- `[NullcoQuery]` methods that modify rows can return `bool` (whether any row changed).
+- `Page<T>` has `TotalPages`, `HasNext`, `HasPrevious` and `Map`.
+- Diagnostics NULL019 (aggregate cannot be mapped) and NULL020 (property is not persisted).
+
+### Changed
+
+- `[NullcoQuery]` methods with a `bool` return type that run `INSERT`, `UPDATE`, `DELETE` or `MERGE` now execute as a modification. Previously the result was read as a scalar.
+
+### Fixed
+
+- `Top` / `First` derived queries no longer emit `LIMIT` on SQL Server and Oracle.
+- Implementations of partial methods no longer repeat default parameter values, which raised CS1066.
+
 ## [0.1.0-preview.1] - 2026-05-19
 
 Initial public preview release.

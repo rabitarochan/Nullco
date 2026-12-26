@@ -150,7 +150,7 @@ internal static class ParameterBindingEmitter
         }
     }
 
-    private static System.Func<string, string>? TryBuildValueConversion(TypeStorageKind kind, string typeFullName, bool isEnum, string? enumUnderlyingTypeFullName = null)
+    internal static System.Func<string, string>? TryBuildValueConversion(TypeStorageKind kind, string typeFullName, bool isEnum, string? enumUnderlyingTypeFullName = null)
     {
         switch (kind)
         {

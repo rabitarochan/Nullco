@@ -1,0 +1,236 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Nullco.Abstractions;
+
+/// <summary><see cref="AggregateQuery"/> を SQL の WHERE / ORDER BY / 件数制限に変換する。</summary>
+internal static class QueryRenderer
+{
+    public static void AppendSelect<T>(SqlText sql, EntityMapping<T> mapping, string selectList, AggregateQuery query)
+        where T : class
+    {
+        var dialect = sql.Dialect;
+        sql.Append("SELECT ").Append(query.Distinct ? "DISTINCT " : string.Empty).Append(selectList)
+            .Append(" FROM ").Append(dialect.QuoteTable(mapping.Schema, mapping.Table))
+            .Append(dialect.LockTableHint(query.Lock));
+        AppendWhere(sql, mapping, query.Criteria);
+        AppendOrderBy(sql, mapping, query.Sort);
+        dialect.AppendPaging(sql.Builder, query.Limit, query.Offset, query.Sort.IsSorted);
+        sql.Append(dialect.LockSuffix(query.Lock));
+    }
+
+    public static void AppendWhere<T>(SqlText sql, EntityMapping<T> mapping, Criteria? criteria)
+        where T : class
+    {
+        if (criteria is null)
+        {
+            return;
+        }
+        sql.Append(" WHERE ");
+        AppendCriteria(sql, mapping, criteria);
+    }
+
+    private static void AppendOrderBy<T>(SqlText sql, EntityMapping<T> mapping, Sort sort)
+        where T : class
+    {
+        for (var i = 0; i < sort.Orders.Count; i++)
+        {
+            var order = sort.Orders[i];
+            var column = sql.Dialect.Quote(mapping.Resolve(order.Property).Name);
+            sql.Append(i == 0 ? " ORDER BY " : ", ");
+            if (order.NullHandling != NullHandling.Native)
+            {
+                // NULLS FIRST / LAST は MySQL と SQL Server に無いため、 全 dialect で通る式にする
+                sql.Append("CASE WHEN ").Append(column)
+                    .Append(order.NullHandling == NullHandling.NullsFirst ? " IS NULL THEN 0 ELSE 1 END, " : " IS NULL THEN 1 ELSE 0 END, ");
+            }
+            sql.Append(order.IgnoreCase ? "UPPER(" + column + ")" : column)
+                .Append(order.Direction == SortDirection.Descending ? " DESC" : " ASC");
+        }
+    }
+
+    private static void AppendCriteria<T>(SqlText sql, EntityMapping<T> mapping, Criteria criteria)
+        where T : class
+    {
+        switch (criteria)
+        {
+            case CompositeCriteria composite:
+                AppendOperand(sql, mapping, composite.Left, composite.IsAnd);
+                sql.Append(composite.IsAnd ? " AND " : " OR ");
+                AppendOperand(sql, mapping, composite.Right, composite.IsAnd);
+                break;
+            case NotCriteria not:
+                sql.Append("NOT (");
+                AppendCriteria(sql, mapping, not.Inner);
+                sql.Append(")");
+                break;
+            case ComparisonCriteria comparison:
+                AppendComparison(sql, mapping.Resolve(comparison.Property), comparison);
+                break;
+        }
+    }
+
+    private static void AppendOperand<T>(SqlText sql, EntityMapping<T> mapping, Criteria operand, bool parentIsAnd)
+        where T : class
+    {
+        var needsParentheses = operand is CompositeCriteria composite && composite.IsAnd != parentIsAnd;
+        if (needsParentheses) sql.Append("(");
+        AppendCriteria(sql, mapping, operand);
+        if (needsParentheses) sql.Append(")");
+    }
+
+    private static void AppendComparison<T>(SqlText sql, ColumnMapping<T> column, ComparisonCriteria comparison)
+    {
+        var ignoreCase = comparison.IgnoreCase;
+        if (ignoreCase && column.Codec.ClrType != typeof(string))
+        {
+            throw new NullcoDataException($"IgnoreCase requires a string property, but '{typeof(T).Name}.{column.Path}' is '{column.Codec.ClrType.Name}'.");
+        }
+        var name = sql.Dialect.Quote(column.Name);
+        var left = ignoreCase ? "UPPER(" + name + ")" : name;
+        var values = comparison.Values;
+        switch (comparison.Operator)
+        {
+            case CriteriaOperator.IsNull:
+                sql.Append(name).Append(" IS NULL");
+                return;
+            case CriteriaOperator.IsNotNull:
+                sql.Append(name).Append(" IS NOT NULL");
+                return;
+            case CriteriaOperator.In:
+            case CriteriaOperator.NotIn:
+                AppendIn(sql, column, left, comparison);
+                return;
+            case CriteriaOperator.Between:
+            case CriteriaOperator.NotBetween:
+                sql.Append(left).Append(comparison.Operator == CriteriaOperator.Between ? " BETWEEN " : " NOT BETWEEN ");
+                AppendValue(sql, column.Codec, values[0], ignoreCase);
+                sql.Append(" AND ");
+                AppendValue(sql, column.Codec, values[1], ignoreCase);
+                return;
+            case CriteriaOperator.Like:
+            case CriteriaOperator.NotLike:
+                sql.Append(left).Append(comparison.Operator == CriteriaOperator.Like ? " LIKE " : " NOT LIKE ");
+                AppendValue(sql, ColumnCodec.Text, values[0], ignoreCase);
+                return;
+            case CriteriaOperator.StartsWith:
+            case CriteriaOperator.EndsWith:
+            case CriteriaOperator.Contains:
+            case CriteriaOperator.NotContains:
+                var text = sql.Dialect.EscapeLike((string)values[0]!);
+                var pattern = comparison.Operator switch
+                {
+                    CriteriaOperator.StartsWith => text + "%",
+                    CriteriaOperator.EndsWith => "%" + text,
+                    _ => "%" + text + "%",
+                };
+                sql.Append(left).Append(comparison.Operator == CriteriaOperator.NotContains ? " NOT LIKE " : " LIKE ");
+                AppendValue(sql, ColumnCodec.Text, pattern, ignoreCase);
+                sql.Append(" ESCAPE '!'");
+                return;
+            default:
+                sql.Append(left).Append(comparison.Operator switch
+                {
+                    CriteriaOperator.Equal => " = ",
+                    CriteriaOperator.NotEqual => " <> ",
+                    CriteriaOperator.LessThan => " < ",
+                    CriteriaOperator.LessThanOrEqual => " <= ",
+                    CriteriaOperator.GreaterThan => " > ",
+                    CriteriaOperator.GreaterThanOrEqual => " >= ",
+                    _ => throw new ArgumentOutOfRangeException(nameof(comparison)),
+                });
+                AppendValue(sql, column.Codec, values[0], ignoreCase);
+                return;
+        }
+    }
+
+    private static void AppendIn<T>(SqlText sql, ColumnMapping<T> column, string left, ComparisonCriteria comparison)
+    {
+        var isIn = comparison.Operator == CriteriaOperator.In;
+        if (comparison.Values.Length == 0)
+        {
+            sql.Append(isIn ? "1 = 0" : "1 = 1");
+            return;
+        }
+        sql.Append(left).Append(isIn ? " IN (" : " NOT IN (");
+        for (var i = 0; i < comparison.Values.Length; i++)
+        {
+            if (i > 0) sql.Append(", ");
+            AppendValue(sql, column.Codec, comparison.Values[i], comparison.IgnoreCase);
+        }
+        sql.Append(")");
+    }
+
+    private static void AppendValue(SqlText sql, ColumnCodec codec, object? value, bool ignoreCase)
+    {
+        if (ignoreCase) sql.Append("UPPER(");
+        sql.AppendParameter(codec, value);
+        if (ignoreCase) sql.Append(")");
+    }
+
+    /// <summary>Query by Example を <see cref="Criteria"/> に変換する。 条件が 1 つも無ければ <c>null</c>。</summary>
+    public static Criteria? FromExample<T>(EntityMapping<T> mapping, Example<T> example)
+        where T : class
+    {
+        var matcher = example.Matcher;
+        Criteria? result = null;
+        foreach (var column in mapping.Columns)
+        {
+            if (matcher.IgnoredPaths.Contains(column.Path))
+            {
+                continue;
+            }
+            var value = column.Get(example.Probe);
+            var isKey = column.Is(ColumnRole.Id) || column.Is(ColumnRole.Version);
+            if (isKey && EntityMapping<T>.IsUnset(value))
+            {
+                continue;
+            }
+            if (value is null && !matcher.IncludeNullValues)
+            {
+                continue;
+            }
+            if (value is not null && matcher.IgnoreDefaultValues && IsDefault(value))
+            {
+                continue;
+            }
+            var condition = ToCriteria(column, value, matcher);
+            result = result is null ? condition : matcher.MatchAny ? result.Or(condition) : result.And(condition);
+        }
+        return result;
+    }
+
+    private static Criteria ToCriteria<T>(ColumnMapping<T> column, object? value, ExampleMatcher matcher)
+    {
+        var step = Criteria.Where(column.Path);
+        if (value is not string text)
+        {
+            return step.Is(value);
+        }
+        if (matcher.IgnoreCase)
+        {
+            step = step.IgnoreCase();
+        }
+        return matcher.StringMatch switch
+        {
+            StringMatchMode.StartsWith => step.StartsWith(text),
+            StringMatchMode.EndsWith => step.EndsWith(text),
+            StringMatchMode.Contains => step.Contains(text),
+            _ => step.Is(text),
+        };
+    }
+
+    private static bool IsDefault(object value) => value switch
+    {
+        bool v => !v,
+        DateTime v => v == default,
+        DateTimeOffset v => v == default,
+        TimeSpan v => v == default,
+        double v => v == 0,
+        float v => v == 0,
+        char v => v == '\0',
+        Enum v => Convert.ToDecimal(v, System.Globalization.CultureInfo.InvariantCulture) == 0,
+        _ => EntityMapping<object>.IsUnset(value),
+    };
+}

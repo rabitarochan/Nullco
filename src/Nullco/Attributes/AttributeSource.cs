@@ -69,9 +69,11 @@ internal static class AttributeSource
                 }
 
                 public string Name { get; }
+
+                public string? Schema { get; set; }
             }
 
-            [global::System.AttributeUsage(global::System.AttributeTargets.Property | global::System.AttributeTargets.Field, AllowMultiple = false, Inherited = false)]
+            [global::System.AttributeUsage(global::System.AttributeTargets.Property | global::System.AttributeTargets.Field | global::System.AttributeTargets.Parameter, AllowMultiple = false, Inherited = false)]
             internal sealed class NullcoColumnAttribute : global::System.Attribute
             {
                 public NullcoColumnAttribute(string name)
@@ -121,6 +123,115 @@ internal static class AttributeSource
             [global::System.AttributeUsage(global::System.AttributeTargets.Field | global::System.AttributeTargets.Property, AllowMultiple = false, Inherited = false)]
             internal sealed class NullcoLoggerAttribute : global::System.Attribute
             {
+            }
+
+            // v4: 集約 (aggregate) の mapping。 positional record の引数にもそのまま付けられる。
+
+            // 主キー。 省略時は Id という名前のプロパティを使う。 [NullcoEmbedded] と併用すると複合キーになる。
+            [global::System.AttributeUsage(global::System.AttributeTargets.Property | global::System.AttributeTargets.Parameter, AllowMultiple = false, Inherited = false)]
+            internal sealed class NullcoIdAttribute : global::System.Attribute
+            {
+            }
+
+            // 楽観ロックの version 列 (整数型)。
+            [global::System.AttributeUsage(global::System.AttributeTargets.Property | global::System.AttributeTargets.Parameter, AllowMultiple = false, Inherited = false)]
+            internal sealed class NullcoVersionAttribute : global::System.Attribute
+            {
+            }
+
+            // DB に保存しない。
+            [global::System.AttributeUsage(global::System.AttributeTargets.Property | global::System.AttributeTargets.Parameter, AllowMultiple = false, Inherited = false)]
+            internal sealed class NullcoTransientAttribute : global::System.Attribute
+            {
+            }
+
+            // 読み込むだけで書き込まない。 関連に付けると子の行にも書き込まない。
+            [global::System.AttributeUsage(global::System.AttributeTargets.Property | global::System.AttributeTargets.Parameter, AllowMultiple = false, Inherited = false)]
+            internal sealed class NullcoReadOnlyAttribute : global::System.Attribute
+            {
+            }
+
+            // INSERT 時だけ書き込む。
+            [global::System.AttributeUsage(global::System.AttributeTargets.Property | global::System.AttributeTargets.Parameter, AllowMultiple = false, Inherited = false)]
+            internal sealed class NullcoInsertOnlyAttribute : global::System.Attribute
+            {
+            }
+
+            // 作成日時 (DateTimeOffset / DateTime)。
+            [global::System.AttributeUsage(global::System.AttributeTargets.Property | global::System.AttributeTargets.Parameter, AllowMultiple = false, Inherited = false)]
+            internal sealed class NullcoCreatedDateAttribute : global::System.Attribute
+            {
+            }
+
+            // 更新日時 (DateTimeOffset / DateTime)。
+            [global::System.AttributeUsage(global::System.AttributeTargets.Property | global::System.AttributeTargets.Parameter, AllowMultiple = false, Inherited = false)]
+            internal sealed class NullcoLastModifiedDateAttribute : global::System.Attribute
+            {
+            }
+
+            // 作成ユーザー。 AggregateContext.CurrentAuditor の値が入る。
+            [global::System.AttributeUsage(global::System.AttributeTargets.Property | global::System.AttributeTargets.Parameter, AllowMultiple = false, Inherited = false)]
+            internal sealed class NullcoCreatedByAttribute : global::System.Attribute
+            {
+            }
+
+            // 更新ユーザー。 AggregateContext.CurrentAuditor の値が入る。
+            [global::System.AttributeUsage(global::System.AttributeTargets.Property | global::System.AttributeTargets.Parameter, AllowMultiple = false, Inherited = false)]
+            internal sealed class NullcoLastModifiedByAttribute : global::System.Attribute
+            {
+            }
+
+            // 値オブジェクトの各プロパティを、 親テーブルの列として展開する。
+            // 型が null 許容なら、 全列が NULL のとき null になる。
+            [global::System.AttributeUsage(global::System.AttributeTargets.Property | global::System.AttributeTargets.Parameter, AllowMultiple = false, Inherited = false)]
+            internal sealed class NullcoEmbeddedAttribute : global::System.Attribute
+            {
+                public string? Prefix { get; set; }
+            }
+
+            // 1-1 / 1-n 関連の列名。 IdColumn は親への参照列、 KeyColumn は List の index または Map の key。
+            [global::System.AttributeUsage(global::System.AttributeTargets.Property | global::System.AttributeTargets.Parameter, AllowMultiple = false, Inherited = false)]
+            internal sealed class NullcoMappedCollectionAttribute : global::System.Attribute
+            {
+                public string? IdColumn { get; set; }
+
+                public string? KeyColumn { get; set; }
+            }
+
+            // ID を DB の sequence から採番する ("schema.name" 可)。
+            [global::System.AttributeUsage(global::System.AttributeTargets.Property | global::System.AttributeTargets.Parameter, AllowMultiple = false, Inherited = false)]
+            internal sealed class NullcoSequenceAttribute : global::System.Attribute
+            {
+                public NullcoSequenceAttribute(string name)
+                {
+                    Name = name;
+                }
+
+                public string Name { get; }
+            }
+
+            // 読み込み時に使う constructor を明示する。
+            [global::System.AttributeUsage(global::System.AttributeTargets.Constructor, AllowMultiple = false, Inherited = false)]
+            internal sealed class NullcoPersistenceConstructorAttribute : global::System.Attribute
+            {
+            }
+
+            internal enum NullcoLockMode
+            {
+                PessimisticRead = 1,
+                PessimisticWrite = 2,
+            }
+
+            // メソッド名クエリの SELECT で行ロックを取得する。
+            [global::System.AttributeUsage(global::System.AttributeTargets.Method, AllowMultiple = false, Inherited = false)]
+            internal sealed class NullcoLockAttribute : global::System.Attribute
+            {
+                public NullcoLockAttribute(NullcoLockMode mode)
+                {
+                    Mode = mode;
+                }
+
+                public NullcoLockMode Mode { get; }
             }
         }
         """;
