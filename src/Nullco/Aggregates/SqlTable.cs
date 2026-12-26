@@ -200,7 +200,7 @@ internal sealed class SqlTable
         get
         {
             var sql = InsertOf(null);
-            return Ids.Length == 1 && IsIntegral(Ids[0].Source.Property.Value!.TypeFullName)
+            return HasIntegralId
                 ? _names.Dialect.WrapInsertWithExplicitId(sql, Quoted)
                 : sql;
         }
@@ -209,11 +209,45 @@ internal sealed class SqlTable
     /// <summary>ID 列を省き、 DB が採番した値を受け取る INSERT。</summary>
     public string? InsertGeneratingId => Ids.Length == 1 && NextId is null ? InsertOf(Ids[0]) : null;
 
+    /// <summary>1 文で複数行を入れられるか。 値を渡す列が無ければ、 行ごとの値も無い。</summary>
+    public bool CanInsertRows => InsertColumns(null).Count + LinkParameters.Length > 0;
+
+    /// <param name="rows"><see cref="InsertRow"/> の並びを返す式。</param>
+    public string InsertRows(string rows)
+    {
+        var sql = _names.Dialect.MultiRowInsert == MultiRowInsert.InsertAll
+            ? "INSERT ALL\n" + _names.Embed(rows) + "\nSELECT 1 FROM DUAL"
+            : "INSERT INTO " + Quoted + " " + Parentheses(InsertNames(null)) + "\nVALUES " + _names.Embed(rows);
+        return HasIntegralId ? _names.Dialect.WrapInsertWithExplicitId(sql, Quoted) : sql;
+    }
+
+    /// <param name="number">parameter 名に付ける番号を返す式。</param>
+    public string InsertRow(string number)
+    {
+        var values = "(" + string.Join(", ", InsertColumns(null).Select(static c => c.Parameter).Concat(LinkParameters).Select(p => p + "_" + _names.Embed(number))) + ")";
+        return _names.Dialect.MultiRowInsert == MultiRowInsert.InsertAll
+            ? "INTO " + Quoted + " (" + string.Join(", ", InsertNames(null)) + ") VALUES " + values
+            : values;
+    }
+
+    public string InsertRowSeparator => _names.Dialect.MultiRowInsert == MultiRowInsert.InsertAll ? "\n" : ",\n    ";
+
+    private bool HasIntegralId => Ids.Length == 1 && IsIntegral(Ids[0].Source.Property.Value!.TypeFullName);
+
+    private List<SqlColumn> InsertColumns(SqlColumn? generated)
+        => Columns.Where(c => !c.Source.Is(ColumnRole.ReadOnly) && c != generated).ToList();
+
+    private List<string> InsertNames(SqlColumn? generated)
+    {
+        var names = InsertColumns(generated).Select(static c => c.Quoted).Concat(_backReferences.Select(_names.Quote)).ToList();
+        if (_keyColumn is not null) names.Add(_names.Quote(_keyColumn));
+        return names;
+    }
+
     private string InsertOf(SqlColumn? generated)
     {
-        var columns = Columns.Where(c => !c.Source.Is(ColumnRole.ReadOnly) && c != generated).ToList();
-        var names = columns.Select(static c => c.Quoted).Concat(_backReferences.Select(_names.Quote)).ToList();
-        if (_keyColumn is not null) names.Add(_names.Quote(_keyColumn));
+        var columns = InsertColumns(generated);
+        var names = InsertNames(generated);
         var strategy = _names.Dialect.KeyStrategy;
         var output = generated is not null && strategy == GeneratedKeyStrategy.OutputClause ? "\nOUTPUT INSERTED." + generated.Quoted : string.Empty;
 
@@ -257,30 +291,59 @@ internal sealed class SqlTable
 
     public string DeleteById => "DELETE FROM " + Quoted + "\nWHERE " + IdEquals;
 
+    /// <param name="keys"><see cref="SelectByIds"/> と同じ。</param>
+    public string DeleteByIds(string keys)
+        => "DELETE FROM " + Quoted + "\nWHERE " + (Ids.Length == 1 ? Ids[0].Quoted + " IN (" + _names.Embed(keys) + ")" : _names.Embed(keys));
+
     public string DeleteVersion(bool isUnversioned) => DeleteById + VersionEquals(isUnversioned);
 
     /// <summary>1 つの集約に属する子行の DELETE。</summary>
-    public string DeleteByRoot => "DELETE FROM " + Quoted + "\nWHERE " + _owner!.Owns(Quoted, _backReferences, isQualified: false);
+    public string DeleteByRoot => "DELETE FROM " + Quoted + "\nWHERE " + _owner!.Owns(Quoted, _backReferences, isQualified: false, RootEquals);
+
+    /// <param name="roots">ルートが単一キーなら parameter 名の並び、 複合キーなら条件の並びを返す式。</param>
+    public string DeleteByRoots(string roots)
+        => "DELETE FROM " + Quoted + "\nWHERE " + _owner!.Owns(Quoted, _backReferences, isQualified: false, columns => columns.Length == 1
+            ? columns[0] + " IN (" + _names.Embed(roots) + ")"
+            : "(" + _names.Embed(roots) + ")");
+
+    /// <summary>ルートが複合キーの場合の、 1 集約分の条件。</summary>
+    /// <param name="number">parameter 名に付ける番号を返す式。</param>
+    public string RootCondition(string number)
+    {
+        var condition = string.Empty;
+        // 条件の列は DeleteByRoots と同じ場所のものなので、 同じ手順で辿る
+        _owner!.Owns(Quoted, _backReferences, isQualified: false, columns =>
+            condition = "(" + string.Join(" AND ", columns.Select((c, i) => c + " = " + RootParameters[i] + "_" + _names.Embed(number))) + ")");
+        return condition;
+    }
+
+    public bool HasCompositeRoot => Root.Ids.Length > 1;
+
+    private string RootEquals(string[] columns) => string.Join("\n  AND ", columns.Select((c, i) => c + " = " + RootParameters[i]));
 
     /// <summary>子テーブルは他の集約と共有できるため、 この集約の子として保存された行だけを消す。</summary>
     public string DeleteAll => "DELETE FROM " + Quoted + (_owner is null ? string.Empty : "\nWHERE " + _names.Quote(_backReferences[0]) + " IS NOT NULL");
 
     /// <summary>「<paramref name="table"/> の <paramref name="columns"/> がこのテーブルの行を参照し、 その行が指定の集約ルートに属する」条件。</summary>
-    private string Owns(string table, string[] columns, bool isQualified)
+    /// <param name="table">参照する側の quote 済みのテーブル名。</param>
+    /// <param name="columns">参照する側の列名。</param>
+    /// <param name="isQualified">列名をテーブル名で修飾するか。</param>
+    /// <param name="matchesRoot">集約ルートの ID を持つ列から、 ルートを絞り込む条件を作る。</param>
+    private string Owns(string table, string[] columns, bool isQualified, Func<string[], string> matchesRoot)
     {
         string Column(string column) => (isQualified ? table + "." : string.Empty) + _names.Quote(column);
 
         if (_owner is null)
         {
-            return string.Join("\n  AND ", columns.Select((c, i) => Column(c) + " = " + RootParameters[i]));
+            return matchesRoot(columns.Select(Column).ToArray());
         }
         if (Ids.Length == 0)
         {
             // 自前の ID が無い行は親の識別列を引き継いでいるので、 先頭部分がそのまま親への参照になる
-            return _owner.Owns(table, columns.Take(_backReferences.Length).ToArray(), isQualified);
+            return _owner.Owns(table, columns.Take(_backReferences.Length).ToArray(), isQualified, matchesRoot);
         }
         var conditions = Ids.Select((id, i) => Quoted + "." + id.Quoted + " = " + table + "." + _names.Quote(columns[i]))
-            .Concat([_owner.Owns(Quoted, _backReferences, isQualified: true)]);
+            .Concat([_owner.Owns(Quoted, _backReferences, isQualified: true, matchesRoot)]);
         return "EXISTS (" + Indent("\nSELECT 1\nFROM " + Quoted + "\nWHERE " + string.Join("\n  AND ", conditions)) + "\n)";
     }
 

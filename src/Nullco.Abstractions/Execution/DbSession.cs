@@ -13,9 +13,10 @@ namespace Nullco.Abstractions;
 /// <see cref="IsAsync"/> が <c>false</c> のときは同期 API だけを呼ぶため、 返す <see cref="ValueTask"/> は常に完了済みになる。
 /// これにより集約の処理本体を同期・非同期で共有する。
 /// </summary>
-internal sealed class DbSession(DbConnection connection, bool isAsync, RelationalDialect dialect, Activity? activity, CancellationToken cancellationToken)
+internal sealed class DbSession(DbConnection connection, bool isAsync, RelationalDialect dialect, Activity? activity, CancellationToken cancellationToken, int statementCount = 0)
 {
-    private int _statementCount;
+    // activity に記録済みの文の数
+    private int _statementCount = statementCount;
     private readonly Stack<Action> _undo = new();
     private readonly List<Action> _afterCommit = new();
 

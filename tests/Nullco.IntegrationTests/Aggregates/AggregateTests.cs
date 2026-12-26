@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Diagnostics;
 using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using Nullco.Abstractions;
 
@@ -207,6 +210,89 @@ public abstract class AggregateTests : IAsyncLifetime
         _db.Orders.DeleteAllById(new[] { saved[0].Id });
         _db.Orders.DeleteAll(new[] { saved[1] });
         Assert.Equal("c", Assert.Single(_db.Orders.FindAll()).Customer);
+    }
+
+    [SkippableFact]
+    public async Task Bulk_writes_share_statements_between_aggregates()
+    {
+        SkipIfUnavailable();
+        var bystander = await _db.Orders.SaveAsync(NewOrder("bystander"));
+        var orders = Enumerable.Range(0, 30).Select(i =>
+        {
+            var order = NewOrder("c" + i);
+            for (var n = 0; n < 4; n++) order.Lines.Add(new OrderLine { Sku = $"{i}-{n}", Quantity = n, Discounts = { new LineDiscount("N", n) } });
+            return order;
+        }).ToList();
+
+        // 採番する注文と受領書は 1 件ずつ、 残りの表は 400 parameter ごとに 1 文
+        using var statements = new StatementRecorder();
+        var saved = await _db.Orders.SaveAllAsync(orders);
+        Assert.Equal(new Dictionary<string, int>
+        {
+            ["purchase_orders"] = 30, ["order_lines"] = 2, ["line_discounts"] = 3, ["order_tags"] = 1, ["order_notes"] = 1, ["receipts"] = 30, ["receipt_items"] = 1,
+        }, statements.CountByTable("INSERT"));
+        Check(saved);
+
+        statements.Sql.Clear();
+        foreach (var order in saved) order.Lines.RemoveAt(1);
+        saved = await _db.Orders.SaveAllAsync(saved);
+        Assert.All(statements.CountByTable("DELETE"), t => Assert.Equal(1, t.Value));
+        // 受領書は ID が決まったので、 まとめて入れ直せる
+        Assert.Equal(1, statements.CountByTable("INSERT")["receipts"]);
+        Check(saved);
+
+        Assert.Equal(2, (await _db.Orders.FindByIdAsync(bystander.Id))!.Lines.Count);
+        await _db.Orders.DeleteAllAsync(saved);
+        Assert.Equal(bystander.Id, Assert.Single(_db.Orders.FindAll()).Id);
+        Assert.Equal(3, _db.Scalar("SELECT COUNT(*) FROM line_discounts"));
+        Assert.Equal(2, _db.Scalar("SELECT COUNT(*) FROM receipt_items"));
+
+        void Check(IReadOnlyList<PurchaseOrder> expected)
+        {
+            var loaded = _db.Orders.FindAllById(expected.Select(o => o.Id)).ToDictionary(o => o.Id);
+            Assert.Equal(30, loaded.Count);
+            foreach (var order in expected)
+            {
+                var actual = loaded[order.Id];
+                Assert.Equal(order.Customer, actual.Customer);
+                Assert.Equal(order.Lines.Select(l => (l.Sku, l.Quantity)), actual.Lines.Select(l => (l.Sku, l.Quantity)));
+                Assert.Equal(order.Lines.SelectMany(l => l.Discounts), actual.Lines.SelectMany(l => l.Discounts));
+                Assert.Equal(order.Receipt!.Id, actual.Receipt!.Id);
+                Assert.Equal(new[] { "a", "b" }, actual.Receipt.Items.Select(i => i.Label));
+                Assert.Equal("hello", actual.Notes["en"].Body);
+            }
+        }
+    }
+
+    [SkippableFact]
+    public void The_same_aggregate_twice_is_saved_twice()
+    {
+        SkipIfUnavailable();
+        var order = NewOrder();
+        _db.Orders.SaveAll(new[] { order, NewOrder("other"), order });
+        Assert.Equal(1, order.Version);
+        Assert.Equal(2, _db.Orders.Count());
+        Assert.Equal(2, _db.Orders.FindById(order.Id)!.Lines.Count);
+
+        var key = new StockKey("east", "A");
+        var first = _db.Stocks.Save(new Stock(key, 1, 0, new[] { new StockMove(1) }));
+        _db.Stocks.SaveAll(new[] { first, first with { Version = first.Version + 1, Moves = new[] { new StockMove(2), new StockMove(3) } } });
+        Assert.Equal(new[] { 2, 3 }, _db.Stocks.FindById(key)!.Moves.Select(m => m.Delta));
+    }
+
+    [SkippableFact]
+    public void A_stale_aggregate_in_the_middle_rolls_back_the_whole_batch()
+    {
+        SkipIfUnavailable();
+        var saved = _db.Orders.SaveAll(new[] { NewOrder("a"), NewOrder("b"), NewOrder("c") });
+        var fresh = _db.Orders.FindById(saved[1].Id)!;
+        _db.Orders.Save(fresh);
+        foreach (var order in saved) order.Lines.Clear();
+
+        Assert.Throws<OptimisticLockingException>(() => _db.Orders.SaveAll(saved));
+        Assert.Throws<OptimisticLockingException>(() => _db.Orders.DeleteAll(saved));
+        Assert.Equal(new int?[] { 0, 0, 0 }, saved.Select(o => o.Version));
+        Assert.Equal(6, _db.Scalar("SELECT COUNT(*) FROM order_lines"));
     }
 
     // ---------- version、 監査、 書き込み制御 ----------
@@ -436,7 +522,12 @@ public abstract class AggregateTests : IAsyncLifetime
         SkipIfUnavailable();
         var order = await _db.Orders.SaveAsync(NewOrder());
 
-        Assert.Equal(2, Assert.Single(await _db.Orders.FindRawAsync("acme")).Lines.Count);
+        using (var statements = new StatementRecorder())
+        {
+            Assert.Equal(2, Assert.Single(await _db.Orders.FindRawAsync("acme")).Lines.Count);
+            // 手書きの SQL 1 文と、 子テーブル 6 つ
+            Assert.Equal(7, statements.Sql.Count);
+        }
         Assert.Equal("R-1", _db.Orders.FindRaw(order.Id)!.Receipt!.Number);
         Assert.Null(_db.Orders.FindRaw(-1));
         Assert.True(await _db.Orders.RenameAsync(order.Id, "renamed"));
@@ -529,6 +620,44 @@ public abstract class AggregateTests : IAsyncLifetime
             events);
         Assert.Equal(new object[] { "shipped:  acme " }, domainEvents);
         Assert.Empty(order.DomainEvents);
+    }
+
+    /// <summary>このテストから実行された SQL を、 計測用の activity から集める。</summary>
+    private sealed class StatementRecorder : IDisposable
+    {
+        private static readonly AsyncLocal<StatementRecorder?> Current = new();
+        private readonly ActivityListener _listener;
+
+        public StatementRecorder()
+        {
+            Current.Value = this;
+            _listener = new ActivityListener
+            {
+                ShouldListenTo = static s => ReferenceEquals(s, NullcoActivity.Source),
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+                ActivityStopped = activity =>
+                {
+                    // 他のテストも並行して動くため、 自分の流れの中で終わったものだけを数える
+                    if (Current.Value != this) return;
+                    Sql.AddRange(activity.TagObjects.Where(t => t.Key.StartsWith("db.statement", StringComparison.Ordinal)).Select(t => (string)t.Value!));
+                },
+            };
+            ActivitySource.AddActivityListener(_listener);
+        }
+
+        public List<string> Sql { get; } = new();
+
+        public Dictionary<string, int> CountByTable(string verb)
+            => Sql.Where(s => s.Contains(verb + " ", StringComparison.Ordinal))
+                .Select(s => Regex.Match(s, @"(?:INTO|FROM)\s+[""\[`]?(\w+)", RegexOptions.IgnoreCase).Groups[1].Value.ToLowerInvariant())
+                .GroupBy(t => t)
+                .ToDictionary(g => g.Key, g => g.Count());
+
+        public void Dispose()
+        {
+            _listener.Dispose();
+            Current.Value = null;
+        }
     }
 
     private sealed class TrimCustomer : IBeforeConvertCallback<PurchaseOrder>

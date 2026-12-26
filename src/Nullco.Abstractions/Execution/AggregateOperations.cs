@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -17,8 +18,6 @@ namespace Nullco.Abstractions;
 public sealed class AggregateOperations<T, TId> : QueryOperations<T>
     where T : class
 {
-    private const int IdBatchSize = 400;
-
     private string? _columnNames;
     private readonly AggregateMapping<T, TId> _mapping;
     private readonly EntityMapping<T> _root;
@@ -41,37 +40,37 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
 
     // ---------- 保存 ----------
 
-    public T Save(T entity) => Sync(WriteAsync(nameof(Save), entity, SaveCore, false, default));
+    public T Save(T entity) => Sync(WriteAsync(nameof(Save), entity, IsNew, false, default));
 
     public Task<T> SaveAsync(T entity, CancellationToken cancellationToken = default)
-        => WriteAsync(nameof(Save), entity, SaveCore, true, cancellationToken).AsTask();
+        => WriteAsync(nameof(Save), entity, IsNew, true, cancellationToken).AsTask();
 
-    public IReadOnlyList<T> SaveAll(IEnumerable<T> entities) => Sync(WriteAllAsync(nameof(SaveAll), entities, SaveCore, false, default));
+    public IReadOnlyList<T> SaveAll(IEnumerable<T> entities) => Sync(WriteAllAsync(nameof(SaveAll), entities, IsNew, false, default));
 
     public Task<IReadOnlyList<T>> SaveAllAsync(IEnumerable<T> entities, CancellationToken cancellationToken = default)
-        => WriteAllAsync(nameof(SaveAll), entities, SaveCore, true, cancellationToken).AsTask();
+        => WriteAllAsync(nameof(SaveAll), entities, IsNew, true, cancellationToken).AsTask();
 
     /// <summary>新規かどうかを判定せずに INSERT する。 ID をアプリ側で採番した集約に使う。</summary>
-    public T Insert(T entity) => Sync(WriteAsync(nameof(Insert), entity, InsertCore, false, default));
+    public T Insert(T entity) => Sync(WriteAsync(nameof(Insert), entity, static _ => true, false, default));
 
     public Task<T> InsertAsync(T entity, CancellationToken cancellationToken = default)
-        => WriteAsync(nameof(Insert), entity, InsertCore, true, cancellationToken).AsTask();
+        => WriteAsync(nameof(Insert), entity, static _ => true, true, cancellationToken).AsTask();
 
-    public IReadOnlyList<T> InsertAll(IEnumerable<T> entities) => Sync(WriteAllAsync(nameof(InsertAll), entities, InsertCore, false, default));
+    public IReadOnlyList<T> InsertAll(IEnumerable<T> entities) => Sync(WriteAllAsync(nameof(InsertAll), entities, static _ => true, false, default));
 
     public Task<IReadOnlyList<T>> InsertAllAsync(IEnumerable<T> entities, CancellationToken cancellationToken = default)
-        => WriteAllAsync(nameof(InsertAll), entities, InsertCore, true, cancellationToken).AsTask();
+        => WriteAllAsync(nameof(InsertAll), entities, static _ => true, true, cancellationToken).AsTask();
 
     /// <summary>新規かどうかを判定せずに UPDATE する。 行が無ければ <see cref="EntityNotFoundException"/>。</summary>
-    public T Update(T entity) => Sync(WriteAsync(nameof(Update), entity, UpdateCore, false, default));
+    public T Update(T entity) => Sync(WriteAsync(nameof(Update), entity, static _ => false, false, default));
 
     public Task<T> UpdateAsync(T entity, CancellationToken cancellationToken = default)
-        => WriteAsync(nameof(Update), entity, UpdateCore, true, cancellationToken).AsTask();
+        => WriteAsync(nameof(Update), entity, static _ => false, true, cancellationToken).AsTask();
 
-    public IReadOnlyList<T> UpdateAll(IEnumerable<T> entities) => Sync(WriteAllAsync(nameof(UpdateAll), entities, UpdateCore, false, default));
+    public IReadOnlyList<T> UpdateAll(IEnumerable<T> entities) => Sync(WriteAllAsync(nameof(UpdateAll), entities, static _ => false, false, default));
 
     public Task<IReadOnlyList<T>> UpdateAllAsync(IEnumerable<T> entities, CancellationToken cancellationToken = default)
-        => WriteAllAsync(nameof(UpdateAll), entities, UpdateCore, true, cancellationToken).AsTask();
+        => WriteAllAsync(nameof(UpdateAll), entities, static _ => false, true, cancellationToken).AsTask();
 
     // ---------- 読込 ----------
 
@@ -198,10 +197,16 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
 
     /// <summary>生成コード用。 手書き SQL の結果を集約として読み、 子も読み込む。 <paramref name="reader"/> は閉じられる。</summary>
     public List<T> Materialize(DbConnection connection, DbDataReader reader)
-        => Sync(MaterializeCore(new DbSession(connection, false, Dialect, null, default), reader));
+        => Sync(MaterializeCore(new DbSession(connection, false, Dialect, QueryActivity(), default, statementCount: 1), reader));
 
     public Task<List<T>> MaterializeAsync(DbConnection connection, DbDataReader reader, CancellationToken cancellationToken = default)
-        => MaterializeCore(new DbSession(connection, true, Dialect, null, cancellationToken), reader).AsTask();
+        => MaterializeCore(new DbSession(connection, true, Dialect, QueryActivity(), cancellationToken, statementCount: 1), reader).AsTask();
+
+    /// <summary>手書き SQL を実行中の query method の activity。 子を読む SQL も同じ activity に記録する。</summary>
+    private Activity? QueryActivity()
+        => Settings.EmitObservability && Settings.EmitSqlInActivity && Activity.Current is { } current && ReferenceEquals(current.Source, NullcoActivity.Source)
+            ? current
+            : null;
 
     // ---------- 実装 ----------
 
@@ -282,28 +287,86 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
         return items;
     }
 
-    private ValueTask<T> WriteAsync(string operation, T entity, Func<DbSession, T, ValueTask<T>> write, bool isAsync, CancellationToken ct)
+    private ValueTask<T> WriteAsync(string operation, T entity, Func<T, bool> isNew, bool isAsync, CancellationToken ct)
     {
         if (entity is null) throw new ArgumentNullException(nameof(entity));
-        return RunAsync(operation, isAsync, transactional: true, ct, s => write(s, entity));
+        return RunAsync(operation, isAsync, transactional: true, ct, async s => (await WriteCoreAsync(s, new[] { entity }, isNew).ConfigureAwait(false))[0]);
     }
 
-    private ValueTask<IReadOnlyList<T>> WriteAllAsync(string operation, IEnumerable<T> entities, Func<DbSession, T, ValueTask<T>> write, bool isAsync, CancellationToken ct)
+    private ValueTask<IReadOnlyList<T>> WriteAllAsync(string operation, IEnumerable<T> entities, Func<T, bool> isNew, bool isAsync, CancellationToken ct)
     {
         if (entities is null) throw new ArgumentNullException(nameof(entities));
-        return RunAsync<IReadOnlyList<T>>(operation, isAsync, transactional: true, ct, async s =>
-        {
-            var saved = new List<T>();
-            foreach (var entity in entities)
-            {
-                saved.Add(await write(s, entity).ConfigureAwait(false));
-            }
-            return saved;
-        });
+        return RunAsync<IReadOnlyList<T>>(operation, isAsync, transactional: true, ct, async s => await WriteCoreAsync(s, entities, isNew).ConfigureAwait(false));
     }
 
-    private ValueTask<T> SaveCore(DbSession session, T entity)
-        => IsNew(entity) ? InsertCore(session, entity) : UpdateCore(session, entity);
+    /// <summary>
+    /// 集約をまとめて保存する。 ルートの行を渡された順に書いてから、 全集約の子をテーブルごとにまとめて書く。
+    /// </summary>
+    private async ValueTask<List<T>> WriteCoreAsync(DbSession session, IEnumerable<T> entities, Func<T, bool> isNew)
+    {
+        var saved = new List<T>();
+        var batch = new WriteBatch();
+        foreach (var entity in entities)
+        {
+            if (entity is null) throw new ArgumentNullException(nameof(entities), "The sequence contains a null aggregate.");
+            if (!batch.TryReserve(entity, _root))
+            {
+                // 同じ集約の 2 回目の保存は、 1 回目の結果 (採番された ID、 version、 子の行) を見てから行う
+                await FlushAsync(session, batch, saved).ConfigureAwait(false);
+                batch = new WriteBatch();
+                batch.TryReserve(entity, _root);
+            }
+            if (isNew(entity))
+            {
+                batch.Add(PrepareInsert(session, entity), isNew: true);
+            }
+            else
+            {
+                await InsertPendingRootsAsync(session, batch).ConfigureAwait(false);
+                batch.Add(await UpdateRootAsync(session, entity).ConfigureAwait(false), isNew: false);
+                batch.WrittenRoots = batch.Entities.Count;
+            }
+        }
+        await FlushAsync(session, batch, saved).ConfigureAwait(false);
+        return saved;
+    }
+
+    /// <summary>書き込みを待っている、 新規の集約ルートを INSERT する。</summary>
+    private async ValueTask InsertPendingRootsAsync(DbSession session, WriteBatch batch)
+    {
+        var start = batch.WrittenRoots;
+        var roots = batch.Entities.GetRange(start, batch.Entities.Count - start);
+        await _plan.Rows.InsertAsync(session, roots).ConfigureAwait(false);
+        for (var i = 0; i < roots.Count; i++)
+        {
+            batch.Entities[start + i] = roots[i];
+        }
+        batch.WrittenRoots = batch.Entities.Count;
+    }
+
+    private async ValueTask FlushAsync(DbSession session, WriteBatch batch, List<T> saved)
+    {
+        await InsertPendingRootsAsync(session, batch).ConfigureAwait(false);
+        var entities = batch.Entities;
+        if (_plan.Children.Length > 0 && entities.Count > 0)
+        {
+            var ids = entities.ConvertAll(_root.GetId);
+            var updated = ids.Where((_, i) => !batch.IsNew[i]).ToList();
+            // Spring Data JDBC と同じく、 子は差分を取らずに入れ直す
+            foreach (var child in _plan.Children)
+            {
+                await child.DeleteAsync(session, _plan.Rows.IdCodecs, updated).ConfigureAwait(false);
+            }
+            foreach (var child in _plan.Children)
+            {
+                await child.InsertAsync(session, entities, ids).ConfigureAwait(false);
+            }
+        }
+        for (var i = 0; i < entities.Count; i++)
+        {
+            saved.Add(AfterSave(session, entities[i], batch.IsNew[i]));
+        }
+    }
 
     /// <summary>Spring と同じ順で判定する: <see cref="IPersistable"/>、 version、 ID。</summary>
     private bool IsNew(T entity)
@@ -320,7 +383,7 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
         return _root.IsIdUnset(entity);
     }
 
-    private async ValueTask<T> InsertCore(DbSession session, T entity)
+    private T PrepareInsert(DbSession session, T entity)
     {
         entity = Audit(entity, isNew: true);
         entity = BeforeConvert(entity);
@@ -329,31 +392,15 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
             // null 許容なら 0、 そうでなければ 0 が「新規」を表すため 1 から始める
             entity = session.Assign(version, entity, version.IsNullable ? 0 : 1);
         }
-        entity = BeforeSave(entity, isNew: true);
-        entity = await _plan.Rows.InsertAsync(session, entity).ConfigureAwait(false);
-        entity = await InsertChildrenAsync(session, entity).ConfigureAwait(false);
-        return AfterSave(session, entity, isNew: true);
+        return BeforeSave(entity, isNew: true);
     }
 
-    private async ValueTask<T> UpdateCore(DbSession session, T entity)
+    private async ValueTask<T> UpdateRootAsync(DbSession session, T entity)
     {
         entity = Audit(entity, isNew: false);
         entity = BeforeConvert(entity);
         entity = BeforeSave(entity, isNew: false);
-
         var id = _root.GetId(entity);
-        entity = await UpdateRootAsync(session, entity, id).ConfigureAwait(false);
-        // Spring Data JDBC と同じく、 子は差分を取らずに入れ直す
-        foreach (var child in _plan.Children)
-        {
-            await child.DeleteAsync(session, _plan.Rows.IdCodecs, id).ConfigureAwait(false);
-        }
-        entity = await InsertChildrenAsync(session, entity).ConfigureAwait(false);
-        return AfterSave(session, entity, isNew: false);
-    }
-
-    private async ValueTask<T> UpdateRootAsync(DbSession session, T entity, object?[] id)
-    {
         if (_plan.Sql.Update is not { } update)
         {
             // 更新する列が無い集約。 UPDATE の件数で確かめられないので、 存在だけを確認する
@@ -409,20 +456,6 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
         }
     }
 
-    private async ValueTask<T> InsertChildrenAsync(DbSession session, T entity)
-    {
-        if (_plan.Children.Length == 0)
-        {
-            return entity;
-        }
-        var id = _root.GetId(entity);
-        foreach (var child in _plan.Children)
-        {
-            entity = await child.InsertAsync(session, entity, id).ConfigureAwait(false);
-        }
-        return entity;
-    }
-
     private ValueTask<T?> FindByIdCore(TId id, LockMode lockMode, bool isAsync, CancellationToken ct)
     {
         var split = _mapping.SplitId(id);
@@ -447,18 +480,20 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
     {
         if (ids is null) throw new ArgumentNullException(nameof(ids));
         var distinct = ids.Select(_mapping.SplitId).Distinct(IdentityComparer.Instance).ToList();
+        return RunAsync<IReadOnlyList<T>>(nameof(FindAllById), isAsync, transactional: false, ct, async s => await LoadByIdsAsync(s, distinct).ConfigureAwait(false));
+    }
+
+    private async ValueTask<List<T>> LoadByIdsAsync(DbSession session, List<object?[]> ids)
+    {
         var idParameters = Array.ConvertAll(_root.IdColumns, static c => c.Parameter);
-        return RunAsync<IReadOnlyList<T>>(nameof(FindAllById), isAsync, transactional: false, ct, async s =>
+        var result = new List<T>(ids.Count);
+        for (var start = 0; start < ids.Count; start += KeyList.BatchSize)
         {
-            var result = new List<T>(distinct.Count);
-            for (var start = 0; start < distinct.Count; start += IdBatchSize)
-            {
-                var batch = distinct.GetRange(start, Math.Min(IdBatchSize, distinct.Count - start));
-                var sql = KeyList.Select(s, _plan.Sql.SelectByIds, _plan.Sql.IdCondition, idParameters, _plan.Rows.IdCodecs, idParameters.Length, batch);
-                result.AddRange(await LoadAsync(s, sql).ConfigureAwait(false));
-            }
-            return result;
-        });
+            var batch = ids.GetRange(start, Math.Min(KeyList.BatchSize, ids.Count - start));
+            var sql = KeyList.Render(session, _plan.Sql.SelectByIds, _plan.Sql.IdCondition, idParameters, _plan.Rows.IdCodecs, idParameters.Length, batch);
+            result.AddRange(await LoadAsync(session, sql).ConfigureAwait(false));
+        }
+        return result;
     }
 
     private ValueTask<long> CountCore(AggregateQuery query, bool isAsync, CancellationToken ct)
@@ -488,13 +523,9 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
         var split = ids.Select(_mapping.SplitId).ToList();
         return RunAsync(nameof(DeleteById), isAsync, transactional: true, ct, async s =>
         {
-            foreach (var id in split)
-            {
-                var publicId = PublicId(id);
-                if (Context.HasEventListeners) Context.Publish(new BeforeDeleteEvent<T>(null, publicId));
-                await DeleteRowsAsync(s, id, null, null).ConfigureAwait(false);
-                if (Context.HasEventListeners) Context.Publish(new AfterDeleteEvent<T>(null, publicId));
-            }
+            if (Context.HasEventListeners) split.ForEach(id => Context.Publish(new BeforeDeleteEvent<T>(null, PublicId(id))));
+            await DeleteRowsAsync(s, split).ConfigureAwait(false);
+            if (Context.HasEventListeners) split.ForEach(id => Context.Publish(new AfterDeleteEvent<T>(null, PublicId(id))));
             return true;
         });
     }
@@ -504,6 +535,8 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
         if (entities is null) throw new ArgumentNullException(nameof(entities));
         return RunAsync(nameof(Delete), isAsync, transactional: true, ct, async s =>
         {
+            var deleted = new List<T>();
+            var ids = new List<object?[]>();
             foreach (var original in entities)
             {
                 var entity = original ?? throw new ArgumentNullException(nameof(entities), "The sequence contains a null aggregate.");
@@ -513,19 +546,32 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
                 }
                 var id = _root.GetId(entity);
                 if (Context.HasEventListeners) Context.Publish(new BeforeDeleteEvent<T>(entity, PublicId(id)));
-                var version = _root.VersionColumn;
-                var affected = await DeleteRowsAsync(s, id, version, version?.Get(entity)).ConfigureAwait(false);
-                if (affected == 0 && version is not null)
+                deleted.Add(entity);
+                ids.Add(id);
+            }
+
+            if (_root.VersionColumn is { } version)
+            {
+                await DeleteChildrenAsync(s, ids).ConfigureAwait(false);
+                for (var i = 0; i < ids.Count; i++)
                 {
-                    throw new OptimisticLockingException($"{Describe(id)} was updated or deleted since version {version.Get(entity) ?? "null"} was read.");
+                    await DeleteVersionAsync(s, ids[i], version.Get(deleted[i])).ConfigureAwait(false);
                 }
+            }
+            else
+            {
+                await DeleteRowsAsync(s, ids).ConfigureAwait(false);
+            }
+
+            for (var i = 0; i < ids.Count; i++)
+            {
+                var entity = deleted[i];
                 foreach (var callback in Context.Callbacks)
                 {
                     if (callback is IAfterDeleteCallback<T> after) entity = after.OnAfterDelete(entity);
                 }
-                if (Context.HasEventListeners) Context.Publish(new AfterDeleteEvent<T>(entity, PublicId(id)));
-                var deleted = entity;
-                s.AfterCommit(() => Context.PublishDomainEvents(deleted));
+                if (Context.HasEventListeners) Context.Publish(new AfterDeleteEvent<T>(entity, PublicId(ids[i])));
+                s.AfterCommit(() => Context.PublishDomainEvents(entity));
             }
             return true;
         });
@@ -567,26 +613,34 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
                 }
                 ids.Add(id);
             }).ConfigureAwait(false);
-            long deleted = 0;
-            foreach (var id in ids)
-            {
-                deleted += await DeleteRowsAsync(s, id, null, null).ConfigureAwait(false);
-            }
-            return deleted;
+            return await DeleteRowsAsync(s, ids).ConfigureAwait(false);
         });
 
-    private async ValueTask<int> DeleteRowsAsync(DbSession session, object?[] id, ColumnMapping<T>? version, object? versionValue)
+    /// <summary>集約を子ごと削除し、 削除したルートの行数を返す。</summary>
+    private async ValueTask<long> DeleteRowsAsync(DbSession session, List<object?[]> ids)
+    {
+        await DeleteChildrenAsync(session, ids).ConfigureAwait(false);
+        var parameters = Array.ConvertAll(_root.IdColumns, static c => c.Parameter);
+        return await KeyList.DeleteAsync(session, _plan.Sql.Delete, _plan.Sql.DeleteByIds, _plan.Sql.IdCondition, parameters, _plan.Rows.IdCodecs, ids).ConfigureAwait(false);
+    }
+
+    private async ValueTask DeleteChildrenAsync(DbSession session, List<object?[]> ids)
     {
         foreach (var child in _plan.Children)
         {
-            await child.DeleteAsync(session, _plan.Rows.IdCodecs, id).ConfigureAwait(false);
+            await child.DeleteAsync(session, _plan.Rows.IdCodecs, ids).ConfigureAwait(false);
         }
-        var sql = session.Sql(version is null ? _plan.Sql.Delete
-            : versionValue is null ? _plan.Sql.DeleteUnversioned!
-            : _plan.Sql.DeleteVersion!);
+    }
+
+    private async ValueTask DeleteVersionAsync(DbSession session, object?[] id, object? version)
+    {
+        var sql = session.Sql(version is null ? _plan.Sql.DeleteUnversioned! : _plan.Sql.DeleteVersion!);
         BindId(sql, id);
-        BindCurrentVersion(sql, versionValue);
-        return await session.ExecuteAsync(sql).ConfigureAwait(false);
+        BindCurrentVersion(sql, version);
+        if (await session.ExecuteAsync(sql).ConfigureAwait(false) == 0)
+        {
+            throw new OptimisticLockingException($"{Describe(id)} was updated or deleted since version {version ?? "null"} was read.");
+        }
     }
 
     private Criteria IdEquals(object?[] id)
@@ -682,4 +736,37 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
     private static object? PublicId(object?[] id) => id.Length == 1 ? id[0] : id;
 
     private static string Describe(object?[] id) => $"{typeof(T).Name} with id ({string.Join(", ", id)})";
+
+    /// <summary>まとめて保存する集約。</summary>
+    private sealed class WriteBatch
+    {
+        private readonly HashSet<object?[]> _ids = new(IdentityComparer.Instance);
+        private readonly HashSet<T> _instances = new(InstanceComparer.Instance);
+
+        public List<T> Entities { get; } = new();
+
+        public List<bool> IsNew { get; } = new();
+
+        /// <summary><see cref="Entities"/> のうち、 ルートの行を書き終えた数。</summary>
+        public int WrittenRoots { get; set; }
+
+        /// <summary>同じ集約がまだ含まれていなければ <c>true</c>。 ID が無い新規の集約は、 同じ instance かどうかで判定する。</summary>
+        public bool TryReserve(T entity, EntityMapping<T> root)
+            => _instances.Add(entity) && (root.IsIdUnset(entity) || _ids.Add(root.GetId(entity)));
+
+        public void Add(T entity, bool isNew)
+        {
+            Entities.Add(entity);
+            IsNew.Add(isNew);
+        }
+    }
+
+    private sealed class InstanceComparer : IEqualityComparer<T>
+    {
+        public static InstanceComparer Instance { get; } = new();
+
+        public bool Equals(T? x, T? y) => ReferenceEquals(x, y);
+
+        public int GetHashCode(T obj) => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj);
+    }
 }

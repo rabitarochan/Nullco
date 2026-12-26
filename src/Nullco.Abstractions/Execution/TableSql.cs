@@ -18,6 +18,15 @@ public abstract class TableSql
     /// <summary>ID を DB に採番させ、 その値を受け取る INSERT。 ID 列が 1 つでなければ <c>null</c>。</summary>
     public string? InsertGeneratingId { get; init; }
 
+    /// <summary>複数行の INSERT。 引数は、 <see cref="InsertRow"/> を <see cref="InsertRowSeparator"/> でつないだもの。</summary>
+    public Func<string, string>? InsertRows { get; init; }
+
+    /// <summary><see cref="InsertRows"/> の 1 行分。 引数は parameter 名に付ける番号。</summary>
+    public Func<int, string>? InsertRow { get; init; }
+
+    /// <summary><see cref="InsertRow"/> をつなぐ文字列。</summary>
+    public string InsertRowSeparator { get; init; } = string.Empty;
+
     /// <summary>全集約の行を消す DELETE。</summary>
     public string DeleteAll { get; init; } = string.Empty;
 
@@ -61,6 +70,9 @@ public sealed class RootSql : TableSql
     /// <summary>ID だけで消す DELETE。</summary>
     public string Delete { get; init; } = string.Empty;
 
+    /// <summary>複数の ID の DELETE。 引数は <see cref="SelectByIds"/> と同じ。</summary>
+    public Func<string, string> DeleteByIds { get; init; } = static _ => string.Empty;
+
     /// <summary>version も照合する DELETE。 version 列が無ければ <c>null</c>。</summary>
     public string? DeleteVersion { get; init; }
 
@@ -82,6 +94,12 @@ public sealed class ChildSql : TableSql
 
     /// <summary>1 つの集約に属する行を消す DELETE。</summary>
     public string Delete { get; init; } = string.Empty;
+
+    /// <summary>複数の集約に属する行を消す DELETE。 引数は、 parameter 名の並び (<see cref="RootCondition"/> があれば、 それを OR でつないだ条件)。</summary>
+    public Func<string, string> DeleteByRoots { get; init; } = static _ => string.Empty;
+
+    /// <summary>集約ルートが複合キーの場合の、 1 集約分の条件。 引数は parameter 名に付ける番号。</summary>
+    public Func<int, string>? RootCondition { get; init; }
 
     /// <summary>親への参照と、 List の index や Map の key の parameter 名。</summary>
     public string[] LinkParameters { get; init; } = Array.Empty<string>();
