@@ -91,10 +91,73 @@ public sealed record SqlOperations(
     Func<DbConnection, AggregateOperations<Member, int>> Members,
     Func<DbConnection, AggregateOperations<Awkward, int>> Awkward,
     Func<DbConnection, AggregateOperations<Bare, int>> Bare,
-    Func<DbConnection, PageRequest, Page<AgeOnly>> DistinctAges);
+    Func<DbConnection, PageRequest, Page<AgeOnly>> DistinctAges,
+    Func<DbConnection, IDerivedQueries> Derived);
+
+/// <summary>メソッド名から組み立てる SQL の、 演算子、 並び順、 件数制限、 lock の組み合わせ。</summary>
+public interface IDerivedQueries
+{
+    // 引数名は Oracle の予約語
+    IReadOnlyList<Member> FindByName(string date);
+
+    IReadOnlyList<Member> FindByNameIgnoreCase(string comment);
+
+    IReadOnlyList<Member> FindByEmailNotIgnoreCase(string? email);
+
+    IReadOnlyList<Member> FindByNameLike(string pattern);
+
+    IReadOnlyList<Member> FindByNameNotLike(string pattern);
+
+    IReadOnlyList<Member> FindByNameStartingWith(string prefix);
+
+    IReadOnlyList<Member> FindByNameEndingWithIgnoreCase(string suffix);
+
+    IReadOnlyList<Member> FindByNameNotContaining(string part);
+
+    IReadOnlyList<Member> FindByNameInIgnoreCase(params string[] names);
+
+    IReadOnlyList<Member> FindByNameNotInIgnoreCaseAndAgeIn(IReadOnlyList<string> names, HashSet<int> ages);
+
+    IReadOnlyList<Member> FindByAgeNotBetweenOrIsActiveFalseAndEmailIsNotNull(int low, int high);
+
+    IReadOnlyList<Member> FindByEmailOrEmail(string? first, string? second);
+
+    IReadOnlyList<Member> FindByAgeGreaterThanOrderByAgeDesc(int size, Sort sort, Limit limit);
+
+    IReadOnlyList<Member> FindTop1ByAgeGreaterThan(int age, Sort sort);
+
+    [NullcoLock(NullcoLockMode.PessimisticRead)]
+    IReadOnlyList<Member> FindLockedByAge(int age);
+
+    [NullcoLock(NullcoLockMode.PessimisticWrite)]
+    Member? FindLockedByName(string name);
+
+    [NullcoLock(NullcoLockMode.PessimisticWrite)]
+    IReadOnlyList<Member> FindTop2ByAgeGreaterThanOrderByAgeDescName(int age);
+
+    [NullcoLock(NullcoLockMode.PessimisticWrite)]
+    IReadOnlyList<Member> FindLockedByAgeGreaterThan(int age, PageRequest page);
+
+    [NullcoLock(NullcoLockMode.PessimisticRead)]
+    IReadOnlyList<Member> FindLockedByAgeGreaterThanEqual(int age, Sort sort);
+
+    IReadOnlyList<AgeOnly> FindDistinctByIsActive(bool isActive);
+
+    IReadOnlyList<AgeOnly> FindDistinctTop2ByIsActiveOrderByAgeDesc(bool isActive);
+
+    IReadOnlyList<AgeOnly> FindDistinctTop1ByIsActive(bool isActive);
+
+    IReadOnlyList<AgeOnly> FindDistinctByAgeGreaterThan(int age, Sort sort, Limit limit);
+
+    bool ExistsByAgeGreaterThan(int age);
+
+    long DeleteFirst1ByAgeGreaterThanOrderByAge(int age);
+
+    int DeleteByNameIn(IEnumerable<string> names);
+}
 
 [NullcoDialect("Sqlite")]
-public partial class SqliteQueryRepository(DbConnection connection) : ICrudRepository<Member, int>
+public partial class SqliteQueryRepository(DbConnection connection) : ICrudRepository<Member, int>, IDerivedQueries
 {
     private readonly DbConnection _connection = connection;
 
@@ -120,7 +183,7 @@ public partial class SqliteBareRepository(DbConnection connection) : ICrudReposi
 }
 
 [NullcoDialect("PostgreSql")]
-public partial class PostgreSqlQueryRepository(DbConnection connection) : ICrudRepository<Member, int>
+public partial class PostgreSqlQueryRepository(DbConnection connection) : ICrudRepository<Member, int>, IDerivedQueries
 {
     private readonly DbConnection _connection = connection;
 
@@ -146,7 +209,7 @@ public partial class PostgreSqlBareRepository(DbConnection connection) : ICrudRe
 }
 
 [NullcoDialect("MySql")]
-public partial class MySqlQueryRepository(DbConnection connection) : ICrudRepository<Member, int>
+public partial class MySqlQueryRepository(DbConnection connection) : ICrudRepository<Member, int>, IDerivedQueries
 {
     private readonly DbConnection _connection = connection;
 
@@ -172,7 +235,7 @@ public partial class MySqlBareRepository(DbConnection connection) : ICrudReposit
 }
 
 [NullcoDialect("SqlServer")]
-public partial class SqlServerQueryRepository(DbConnection connection) : ICrudRepository<Member, int>
+public partial class SqlServerQueryRepository(DbConnection connection) : ICrudRepository<Member, int>, IDerivedQueries
 {
     private readonly DbConnection _connection = connection;
 

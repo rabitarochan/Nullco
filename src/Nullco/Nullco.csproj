@@ -27,6 +27,7 @@
         <PackageId>Nullco</PackageId>
         <Description>SQL-first ORM for C# powered by a Roslyn source generator. Expands `partial` methods into ADO.NET code at compile time — no reflection, no expression-tree compilation, SQL stays next to your code. Supports SQLite / PostgreSQL / SQL Server / MySQL / Oracle.</Description>
         <Configurations>Debug;Release</Configurations>
+        <DefineConstants>$(DefineConstants);NULLCO_GENERATOR</DefineConstants>
 
         <!-- analyzer-only package は lib/ref を持たないが、 H-12 以降は
              Nullco.Abstractions を dependency として宣言する。 lib/ref 不在と
@@ -50,8 +51,9 @@
     </ItemGroup>
 
     <ItemGroup>
-        <!-- generator は Abstractions を実行時に参照できないため、 検査規則は source を共有する -->
+        <!-- generator は Abstractions を実行時に参照できないため、 検査規則と SQL の方言は source を共有する -->
         <Compile Include="..\Nullco.Abstractions\Execution\OrderByText.cs" Link="Analyzers\OrderByText.cs" />
+        <Compile Include="..\Nullco.Abstractions\Execution\RelationalDialect.cs" Link="Aggregates\RelationalDialect.cs" />
     </ItemGroup>
 
     <ItemGroup>

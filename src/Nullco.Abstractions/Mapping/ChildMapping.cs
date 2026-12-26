@@ -14,14 +14,12 @@ public abstract class ChildMapping<TParent>
     {
     }
 
-    internal abstract ChildPlan<TParent> CreatePlan(OwnerPlan owner, RelationalDialect dialect);
+    internal abstract ChildPlan<TParent> CreatePlan(ColumnCodec[] ownerIdentity, ChildSql sql, RelationalDialect dialect);
 }
 
 public sealed class ChildMapping<TParent, TChild>(
     EntityMapping<TChild> entity,
     ColumnCodec? keyCodec,
-    string? idColumn,
-    string? keyColumn,
     bool isReadOnly,
     Func<TParent, List<ChildItem<TChild>>> getItems,
     Func<TParent, List<ChildItem<TChild>>, TParent> setItems) : ChildMapping<TParent>
@@ -32,18 +30,14 @@ public sealed class ChildMapping<TParent, TChild>(
 
     internal ColumnCodec? KeyCodec { get; } = keyCodec;
 
-    internal string? IdColumn { get; } = idColumn;
-
-    internal string? KeyColumn { get; } = keyColumn;
-
     internal bool IsReadOnly { get; } = isReadOnly;
 
     internal List<ChildItem<TChild>> GetItems(TParent parent) => getItems(parent);
 
     internal TParent SetItems(TParent parent, List<ChildItem<TChild>> items) => setItems(parent, items);
 
-    internal override ChildPlan<TParent> CreatePlan(OwnerPlan owner, RelationalDialect dialect)
-        => new ChildPlan<TParent, TChild>(this, owner, dialect);
+    internal override ChildPlan<TParent> CreatePlan(ColumnCodec[] ownerIdentity, ChildSql sql, RelationalDialect dialect)
+        => new ChildPlan<TParent, TChild>(this, ownerIdentity, sql, dialect);
 }
 
 /// <summary>生成コードがコレクション型の差を吸収するための helper。</summary>

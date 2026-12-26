@@ -8,7 +8,7 @@ using Nullco.Naming;
 
 namespace Nullco.Aggregates;
 
-/// <summary>集約 repository の実装を出力する。 SQL の実行は実行時の AggregateOperations に任せ、 ここでは mapping と委譲だけを書く。</summary>
+/// <summary>集約 repository の実装を出力する。 SQL は定数として書き、 実行は実行時の AggregateOperations に任せる。</summary>
 internal sealed class AggregateRepositoryEmitter
 {
     private const string Ns = "global::Nullco.Abstractions.";
@@ -20,6 +20,9 @@ internal sealed class AggregateRepositoryEmitter
     private readonly NullcoBuildOptions _options;
     private readonly IndentedWriter _writer = new();
     private readonly Dictionary<string, string> _entityFields = new();
+    private readonly SqlNames _names;
+    private readonly SqlTable _root;
+    private readonly AggregateSqlEmitter _sql;
 
     private AggregateRepositoryEmitter(AggregateRepositoryModel repository, IDialect dialect, string runtimeDialect, NullcoBuildOptions options)
     {
@@ -27,15 +30,24 @@ internal sealed class AggregateRepositoryEmitter
         _dialect = dialect;
         _runtimeDialect = runtimeDialect;
         _options = options;
+        _names = new SqlNames(ResolveRuntimeDialect(runtimeDialect), options);
+        _root = SqlTable.CreateRoot(repository.Root!, _names);
+        _sql = new AggregateSqlEmitter(_writer, _names, options, runtimeDialect);
     }
 
     public static string Emit(AggregateRepositoryModel repository, IDialect dialect, string? dialectName, NullcoBuildOptions options)
     {
-        return new AggregateRepositoryEmitter(repository, dialect, RuntimeDialectName(dialect, dialectName), options).Emit();
+        var source = new AggregateRepositoryEmitter(repository, dialect, RuntimeDialectName(dialect, dialectName), options).Emit();
+        return TypeNameShortener.Shorten(source, repository.Namespace, repository.ReservedNames);
     }
 
+    /// <summary>DB と命名規則が決まるまで分からない mapping の誤りがあれば、 その理由を返す。</summary>
+    public static string? FindInvalidMapping(EntityModel root, IDialect dialect, string? dialectName, NullcoBuildOptions options)
+        => FindUnsupportedSequence(root, dialect, dialectName)
+            ?? SqlTable.CreateRoot(root, new SqlNames(ResolveRuntimeDialect(RuntimeDialectName(dialect, dialectName)), options)).FindInvalidIdColumn();
+
     /// <summary>sequence を持たない DB で [NullcoSequence] が使われていれば、 その理由を返す。</summary>
-    public static string? FindUnsupportedSequence(EntityModel root, IDialect dialect, string? dialectName)
+    private static string? FindUnsupportedSequence(EntityModel root, IDialect dialect, string? dialectName)
     {
         var runtimeDialect = RuntimeDialectName(dialect, dialectName);
         return runtimeDialect is "Sqlite" or "MySql" or "Default" && HasSequence(root)
@@ -45,7 +57,7 @@ internal sealed class AggregateRepositoryEmitter
 
     /// <summary>ルートのテーブルの列名。 独自の命名規則には対応しない。</summary>
     public static IEnumerable<string> ColumnNames(EntityModel root, NamingConventionKind naming)
-        => Flatten(root, string.Empty, string.Empty, string.Empty, false)
+        => FlatColumn.Flatten(root, string.Empty, string.Empty, string.Empty, false)
             .Select(c => c.Prefix + (c.Property.ExplicitColumnName ?? NamingConvention.Convert(naming, c.Property.Name)));
 
     private static bool HasSequence(EntityModel entity)
@@ -63,6 +75,16 @@ internal sealed class AggregateRepositoryEmitter
             _ => "Default",
         };
     }
+
+    private static RelationalDialect ResolveRuntimeDialect(string name) => name switch
+    {
+        "Sqlite" => RelationalDialect.Sqlite,
+        "PostgreSql" => RelationalDialect.PostgreSql,
+        "SqlServer" => RelationalDialect.SqlServer,
+        "MySql" => RelationalDialect.MySql,
+        "Oracle" => RelationalDialect.Oracle,
+        _ => RelationalDialect.Default,
+    };
 
     private string RootType => _repository.Root!.TypeFullName;
 
@@ -96,6 +118,15 @@ internal sealed class AggregateRepositoryEmitter
         using (_writer.BeginBlock())
         {
             EmitOperationsProperty();
+            var derived = new DerivedMethodEmitter(_writer, _names, _root, _options);
+            var projectionIndex = 0;
+            foreach (var method in _repository.Derived)
+            {
+                _writer.WriteLine();
+                derived.Emit(method, method.Projection is null ? null : MappingClass + ".Projection" + Index(projectionIndex++));
+            }
+            _writer.WriteLine();
+            _sql.Emit(_root);
             foreach (var method in _repository.Forwarded)
             {
                 _writer.WriteLine();
@@ -103,21 +134,6 @@ internal sealed class AggregateRepositoryEmitter
                 using (_writer.BeginScope())
                 {
                     _writer.WriteLine("=> " + method.Call + ";");
-                }
-            }
-            var projectionIndex = 0;
-            foreach (var method in _repository.Derived)
-            {
-                var body = method.Body;
-                if (method.Projection is not null)
-                {
-                    body = body.Replace(DerivedMethodBuilder.ProjectionPlaceholder, "Aggregates.Project(" + MappingClass + ".Projection" + Index(projectionIndex++) + ")");
-                }
-                _writer.WriteLine();
-                _writer.WriteLine(method.Signature);
-                using (_writer.BeginBlock())
-                {
-                    _writer.WriteLine(body);
                 }
             }
             _writer.WriteLine();
@@ -130,7 +146,7 @@ internal sealed class AggregateRepositoryEmitter
         _writer.WriteLine("private " + OperationsType + "? __nullcoAggregates;");
         _writer.WriteLine();
         _writer.WriteLine("/// <summary>集約の低レベル操作。 Criteria を使った独自の query を書くときに使う。</summary>");
-        _writer.WriteLine("private " + OperationsType + " Aggregates => __nullcoAggregates ??= new " + OperationsType + "(");
+        _writer.WriteLine("private " + OperationsType + " Aggregates => __nullcoAggregates ??= new(");
         using (_writer.BeginScope())
         {
             _writer.WriteLine(MappingClass + ".Aggregate,");
@@ -163,18 +179,15 @@ internal sealed class AggregateRepositoryEmitter
                 _writer.WriteLine("private static readonly " + Ns + "INullcoTypeHandler<global::" + handler.TargetTypeFullName + "> __nullcoHandler_"
                     + RepositoryEmitter.SanitizeIdent(handler.TargetTypeFullName) + " = new global::" + handler.HandlerTypeFullName + "();");
             }
-            if (_options.IsCustomNamingConvention)
-            {
-                _writer.WriteLine("private static readonly " + Ns + "INullcoNamingConvention __nullcoNaming = new global::" + _options.CustomNamingConventionTypeName + "();");
-            }
             _writer.WriteLine("private static char __NullcoCharFromText(string s) => s.Length > 0 ? s[0] : default;");
             _writer.WriteLine();
-            var root = EmitEntity(_repository.Root!);
+            var root = EmitEntity(_root);
             _writer.WriteLine("public static readonly " + Ns + "AggregateMapping<" + RootType + ", " + _repository.IdTypeName + "> Aggregate = new(");
             using (_writer.BeginScope())
             {
                 _writer.WriteLine(Ns + "RelationalDialect." + _runtimeDialect + ",");
                 _writer.WriteLine(root + ",");
+                _sql.EmitInstance(_root);
                 _writer.WriteLine("static id => new object?[] { " + string.Join(", ", IdParts()) + " });");
             }
             var projectionIndex = 0;
@@ -195,41 +208,39 @@ internal sealed class AggregateRepositoryEmitter
         {
             return new[] { "id" };
         }
-        return Flatten(id.Nested!, string.Empty, "id", string.Empty, false).Select(static c => c.Getter);
+        return FlatColumn.Flatten(id.Nested!, string.Empty, "id", string.Empty, false).Select(static c => c.Getter);
     }
 
     /// <summary>子を先に出力してから entity の mapping field を書き、 その field 名を返す。</summary>
-    private string EmitEntity(EntityModel entity)
+    private string EmitEntity(SqlTable table)
     {
+        var entity = table.Entity;
         // 同じ型が集約内の複数の場所に現れても mapping は 1 つで足りる
         if (_entityFields.TryGetValue(entity.TypeFullName, out var existing))
         {
             return existing;
         }
         var children = entity.Properties.Where(static p => p.Kind == PropertyKind.Child).ToList();
-        var childFields = children.ConvertAll(c => EmitEntity(c.Nested!));
+        var childFields = table.Children.Select(EmitEntity).ToList();
         var field = "Entity" + Index(_entityFields.Count);
         _entityFields.Add(entity.TypeFullName, field);
 
-        var columns = Flatten(entity, string.Empty, "e", string.Empty, false).ToList();
         _writer.WriteLine("private static readonly " + Ns + "EntityMapping<" + entity.TypeFullName + "> " + field + " = new(");
         using (_writer.BeginScope())
         {
-            _writer.WriteLine((entity.Schema is null ? "null" : Literal(entity.Schema)) + ",");
-            _writer.WriteLine(Name(entity.ClassName, entity.ExplicitTableName, string.Empty) + ",");
-            _writer.WriteLine(Literal(KeySuffix()) + ",");
+            _writer.WriteLine(_names.ToExpression(table.Name) + ",");
             _writer.WriteLine("new " + Ns + "ColumnMapping<" + entity.TypeFullName + ">[]");
             _writer.WriteLine("{");
             using (_writer.BeginScope())
             {
-                foreach (var column in columns)
+                foreach (var column in table.Columns)
                 {
                     EmitColumn(column);
                 }
             }
             _writer.WriteLine("},");
-            var ordinals = columns.Select(static (c, i) => (c.Path, i)).ToDictionary(static x => x.Path, static x => x.i);
-            _writer.WriteLine("static (r, o) => " + Construct(entity, string.Empty, ordinals) + ",");
+            var ordinals = table.Columns.Select(static (c, i) => (c.Source.Path, i)).ToDictionary(static x => x.Path, static x => x.i);
+            WriteLines("static (r, o) => " + Construct(entity, string.Empty, ordinals) + ",");
             _writer.WriteLine("new " + Ns + "ChildMapping<" + entity.TypeFullName + ">[]");
             _writer.WriteLine("{");
             using (_writer.BeginScope())
@@ -245,38 +256,13 @@ internal sealed class AggregateRepositoryEmitter
         return field;
     }
 
-    private readonly record struct FlatColumn(PropertyModel Property, string Path, string Prefix, string Getter, bool IsNullable, ColumnRole Role);
-
-    /// <summary>埋め込みを展開した列の一覧。 順序は ordinal 配列の添字になる。</summary>
-    private static IEnumerable<FlatColumn> Flatten(EntityModel entity, string path, string access, string prefix, bool isParentNullable)
+    private void EmitColumn(SqlColumn mapped)
     {
-        foreach (var property in entity.Properties)
-        {
-            var propertyPath = path.Length == 0 ? property.Name : path + "." + property.Name;
-            var getter = access + "." + AggregateSymbols.Identifier(property.Name);
-            if (property.Kind == PropertyKind.Column)
-            {
-                // Nullable<AggregateReference> は値を取り出すのにも ?. が要る
-                var value = property.Value!.ReferenceTypeName is null ? getter : getter + (property.IsNullable ? "?.Id" : ".Id");
-                yield return new FlatColumn(property, propertyPath, prefix, value, property.IsNullable || isParentNullable, property.Role);
-            }
-            else if (property.Kind == PropertyKind.Embedded)
-            {
-                var isNullable = property.IsNullable || isParentNullable;
-                foreach (var column in Flatten(property.Nested!, propertyPath, property.IsNullable ? getter + "?" : getter, prefix + property.Prefix, isNullable))
-                {
-                    yield return column;
-                }
-            }
-        }
-    }
-
-    private void EmitColumn(FlatColumn column)
-    {
+        var column = mapped.Source;
         var property = column.Property;
         var value = property.Value!;
-        _writer.WriteLine("new(" + Name(property.Name, property.ExplicitColumnName, column.Prefix) + ", " + Literal(column.Path) + ", " + RoleExpression(column.Role)
-            + ", " + (value.IsNullable ? "true" : "false") + ",");
+        _writer.WriteLine("new(" + _names.ToExpression(mapped.Name) + ", " + Literal(column.Path) + ", " + Literal(mapped.Parameter) + ", " + RoleExpression(column.Role)
+            + ", isNullable: " + (value.IsNullable ? "true" : "false") + ",");
         using (_writer.BeginScope())
         {
             _writer.WriteLine(Codec(value) + ",");
@@ -332,8 +318,7 @@ internal sealed class AggregateRepositoryEmitter
         _writer.WriteLine("new " + Ns + "ChildMapping<" + parent.TypeFullName + ", " + childType + ">(");
         using (_writer.BeginScope())
         {
-            _writer.WriteLine(childField + ", " + keyCodec + ", " + NullableLiteral(child.IdColumn) + ", " + NullableLiteral(child.KeyColumn) + ", "
-                + ((child.Role & ColumnRole.ReadOnly) != 0 ? "true" : "false") + ",");
+            _writer.WriteLine(childField + ", " + keyCodec + ", isReadOnly: " + ((child.Role & ColumnRole.ReadOnly) != 0 ? "true" : "false") + ",");
             _writer.WriteLine("static e => " + Ns + "ChildItems." + items + ",");
             _writer.WriteLine("static (e, items) => " + assign + "),");
         }
@@ -376,13 +361,32 @@ internal sealed class AggregateRepositoryEmitter
             }
         }
 
-        var expression = "new " + entity.TypeFullName + "(" + string.Join(", ", entity.ConstructorProperties.Select(i => ValueOf(entity.Properties[i]))) + ")";
+        var arguments = entity.ConstructorProperties.Select((p, i) => AggregateSymbols.Identifier(entity.ConstructorParameterNames[i]) + ": " + ValueOf(entity.Properties[p])).ToList();
         // 関連も required の場合があるため、 setter のあるものは一律に初期化する
         var initializers = entity.Properties
             .Where(static p => p.InInitializer)
             .Select(p => AggregateSymbols.Identifier(p.Name) + " = " + ValueOf(p))
             .ToList();
-        return initializers.Count == 0 ? expression : expression + " { " + string.Join(", ", initializers) + " }";
+        return New(entity.TypeFullName, arguments, initializers);
+    }
+
+    /// <summary>1 行に 1 項目ずつ書いた生成式。 改行の後ろは、 式の先頭からの相対的な字下げを持つ。</summary>
+    private static string New(string typeName, List<string> arguments, List<string> initializers)
+    {
+        var expression = "new " + typeName + (arguments.Count == 0
+            ? "()"
+            : "(\n    " + string.Join(",\n    ", arguments.Select(SqlTable.Indent)) + ")");
+        return initializers.Count == 0
+            ? expression
+            : expression + "\n{\n    " + string.Join(",\n    ", initializers.Select(SqlTable.Indent)) + ",\n}";
+    }
+
+    private void WriteLines(string text)
+    {
+        foreach (var line in text.Split('\n'))
+        {
+            _writer.WriteLine(line);
+        }
     }
 
     private void EmitProjection(ProjectionModel projection, int index)
@@ -390,17 +394,16 @@ internal sealed class AggregateRepositoryEmitter
         var members = projection.Values
             .Select((v, i) => (Name: AggregateSymbols.Identifier(projection.MemberNames[i]), Value: Read(v, Index(i))))
             .ToList();
-        var expression = "new " + projection.TypeFullName + "(" + string.Join(", ", members.Take(projection.ConstructorArgumentCount).Select(static m => m.Value)) + ")";
-        if (members.Count > projection.ConstructorArgumentCount)
-        {
-            expression += " { " + string.Join(", ", members.Skip(projection.ConstructorArgumentCount).Select(static m => m.Name + " = " + m.Value)) + " }";
-        }
+        var expression = New(
+            projection.TypeFullName,
+            members.Take(projection.ConstructorArgumentCount).Select(static m => m.Name + ": " + m.Value).ToList(),
+            members.Skip(projection.ConstructorArgumentCount).Select(static m => m.Name + " = " + m.Value).ToList());
         _writer.WriteLine();
         _writer.WriteLine("public static readonly " + Ns + "ProjectionMapping<" + projection.TypeFullName + "> Projection" + Index(index) + " = new(");
         using (_writer.BeginScope())
         {
             _writer.WriteLine("new[] { " + string.Join(", ", projection.Paths.Select(Literal)) + " },");
-            _writer.WriteLine("static r => " + expression + ");");
+            WriteLines("static r => " + expression + ");");
         }
     }
 
@@ -500,35 +503,12 @@ internal sealed class AggregateRepositoryEmitter
 
     // ---------- 名前 ----------
 
-    private string Name(string clrName, string? explicitName, string prefix)
-    {
-        if (explicitName is not null)
-        {
-            return Literal(prefix + explicitName);
-        }
-        if (!_options.IsCustomNamingConvention)
-        {
-            return Literal(prefix + NamingConvention.Convert(_options.NamingConventionKind, clrName));
-        }
-        var converted = "__nullcoNaming.Convert(" + Literal(clrName) + ")";
-        return prefix.Length == 0 ? converted : Literal(prefix) + " + " + converted;
-    }
-
-    private string KeySuffix() => _options.IsCustomNamingConvention ? "_key" : _options.NamingConventionKind switch
-    {
-        NamingConventionKind.UpperSnakeCase => "_KEY",
-        NamingConventionKind.SnakeCase => "_key",
-        _ => "Key",
-    };
-
     private static string RoleExpression(ColumnRole role)
         => role == ColumnRole.None
             ? Ns + "ColumnRole.None"
             : string.Join(" | ", role.ToString().Split(',').Select(static r => Ns + "ColumnRole." + r.Trim()));
 
     private static string Literal(string value) => AggregateSymbols.Literal(value);
-
-    private static string NullableLiteral(string? value) => value is null ? "null" : Literal(value);
 
     private static string Index(int value) => value.ToString(CultureInfo.InvariantCulture);
 }

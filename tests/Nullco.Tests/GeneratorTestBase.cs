@@ -19,6 +19,25 @@ public abstract class GeneratorTestBase
         IReadOnlyDictionary<string, string>? globalBuildProperties = null,
         IReadOnlyDictionary<string, string>? additionalFiles = null)
     {
+        var (result, compilation) = Compile(source, globalBuildProperties, additionalFiles);
+        return (result, compilation.GetDiagnostics());
+    }
+
+    /// <summary>生成コードを含めて compile し、 実行できる assembly として読み込む。</summary>
+    protected static System.Reflection.Assembly EmitAssembly(string source, IReadOnlyDictionary<string, string>? globalBuildProperties = null)
+    {
+        var (_, compilation) = Compile(source, globalBuildProperties, null);
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream);
+        Assert.True(result.Success, string.Join("\n", result.Diagnostics));
+        return System.Reflection.Assembly.Load(stream.ToArray());
+    }
+
+    private static (GeneratorDriverRunResult Driver, Compilation Compilation) Compile(
+        string source,
+        IReadOnlyDictionary<string, string>? globalBuildProperties,
+        IReadOnlyDictionary<string, string>? additionalFiles)
+    {
         var syntaxTree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Latest));
 
         // v3.0 H-12: Page<T> は Nullco.Abstractions アセンブリから提供されるため、
@@ -58,8 +77,7 @@ public abstract class GeneratorTestBase
                 optionsProvider: optionsProvider);
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var updatedCompilation, out _);
 
-        var compileDiagnostics = updatedCompilation.GetDiagnostics();
-        return (driver.GetRunResult(), compileDiagnostics);
+        return (driver.GetRunResult(), updatedCompilation);
     }
 
     private sealed class TestAdditionalText : AdditionalText

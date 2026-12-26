@@ -39,6 +39,10 @@ internal static class SqlLiteralWriter
         }
     }
 
+    /// <summary>条件式など、 SQL の短い断片を 1 行に書く。</summary>
+    public static void WriteInline(IndentedWriter writer, IReadOnlyList<SqlPart> parts)
+        => WriteEscaped(writer, parts, parts.Any(static p => p.IsExpression));
+
     /// <summary>通常の文字列リテラル。</summary>
     public static string Escape(string value) => "\"" + EscapeBody(value) + "\"";
 

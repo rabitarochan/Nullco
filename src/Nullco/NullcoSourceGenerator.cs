@@ -256,7 +256,7 @@ public class NullcoSourceGenerator : IIncrementalGenerator
                 new EquatableArray<string>(new[] { dialectName ?? string.Empty })).ToDiagnostic());
             return;
         }
-        if (AggregateRepositoryEmitter.FindUnsupportedSequence(repository.Root, dialect, dialectName) is { } reason)
+        if (AggregateRepositoryEmitter.FindInvalidMapping(repository.Root, dialect, dialectName, options) is { } reason)
         {
             context.ReportDiagnostic(new DiagnosticInfo(
                 NullcoDiagnostics.Null019AggregateMappingInvalid,

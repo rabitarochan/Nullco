@@ -7,17 +7,16 @@ namespace Nullco.Abstractions;
 /// <summary><see cref="AggregateQuery"/> を SQL の WHERE / ORDER BY / 件数制限に変換する。</summary>
 internal static class QueryRenderer
 {
-    public static void AppendSelect<T>(SqlText sql, EntityMapping<T> mapping, string selectList, AggregateQuery query)
+    /// <summary>生成された <c>SELECT ... FROM table</c> の後ろに、 条件、 並び順、 件数制限、 lock を足す。</summary>
+    public static void AppendSelect<T>(SqlText sql, EntityMapping<T> mapping, RootSql root, string select, AggregateQuery query)
         where T : class
     {
         var dialect = sql.Dialect;
-        sql.Append("SELECT ").Append(query.Distinct ? "DISTINCT " : string.Empty).Append(selectList)
-            .Append(" FROM ").Append(dialect.QuoteTable(mapping.Schema, mapping.Table))
-            .Append(dialect.LockTableHint(query.Lock));
+        sql.Append(select).Append(dialect.LockTableHint(query.Lock));
         if (query.Lock != LockMode.None && (query.Limit is not null || query.Offset > 0) && !dialect.SupportsLockWithPaging)
         {
             sql.Append(" WHERE ROWID IN (");
-            AppendSelect(sql, mapping, "ROWID", query with { Lock = LockMode.None });
+            AppendSelect(sql, mapping, root, "SELECT ROWID FROM " + root.Table, query with { Lock = LockMode.None });
             sql.Append(")");
             AppendOrderBy(sql, mapping, query.Sort);
             sql.Append(dialect.LockSuffix(query.Lock));
@@ -29,11 +28,47 @@ internal static class QueryRenderer
         sql.Append(dialect.LockSuffix(query.Lock));
     }
 
-    /// <summary>
-    /// 重複を除いた一部の列を読む。 SELECT DISTINCT は ORDER BY に書ける式を制限するため、 並べ替えと件数制限は外側で行う。
-    /// </summary>
-    public static void AppendDistinctSelect<T>(SqlText sql, EntityMapping<T> mapping, string selectList, IReadOnlyList<string> paths, AggregateQuery query)
+    /// <summary>メソッド名からコンパイル時に組み立てた SQL。 引数で決まる並び順と件数制限だけを足す。</summary>
+    public static void AppendStatement<T>(SqlText sql, EntityMapping<T> mapping, AggregateQuery query)
         where T : class
+    {
+        var statement = query.Statement!;
+        sql.Append(statement.Sql);
+        statement.BindTo(sql, mapping);
+        if (!statement.AcceptsPaging)
+        {
+            return;
+        }
+        if (statement.RowSelect is { } rows)
+        {
+            sql.Append(" WHERE ROWID IN (").Append(rows);
+            AppendOrderBy(sql, mapping, query.Sort);
+            sql.Dialect.AppendPaging(sql.Builder, query.Limit, query.Offset, query.Sort.IsSorted);
+            sql.Append(")");
+            AppendOrderBy(sql, mapping, query.Sort);
+        }
+        else
+        {
+            AppendOrderBy(sql, mapping, query.Sort);
+            sql.Dialect.AppendPaging(sql.Builder, query.Limit, query.Offset, query.Sort.IsSorted);
+        }
+        sql.Append(sql.Dialect.LockSuffix(query.Lock));
+    }
+
+    public static void AppendCount<T>(SqlText sql, EntityMapping<T> mapping, RootSql root, AggregateQuery query)
+        where T : class
+    {
+        if (query.Statement is { } statement)
+        {
+            sql.Append(statement.CountSql ?? statement.Sql);
+            statement.BindTo(sql, mapping);
+            return;
+        }
+        sql.Append(root.Count);
+        AppendWhere(sql, mapping, query.Criteria);
+    }
+
+    public static void CheckDistinct(IReadOnlyList<string> paths, AggregateQuery query)
     {
         if (query.Lock != LockMode.None)
         {
@@ -46,18 +81,26 @@ internal static class QueryRenderer
                 throw new NullcoDataException($"A distinct query can sort only by the columns it returns, but '{order.Property}' is not one of them.");
             }
         }
+    }
+
+    /// <summary>
+    /// 重複を除いた一部の列を読む。 SELECT DISTINCT は ORDER BY に書ける式を制限するため、 並べ替えと件数制限は外側で行う。
+    /// </summary>
+    public static void AppendDistinctSelect<T>(SqlText sql, EntityMapping<T> mapping, RootSql root, string selectList, AggregateQuery query)
+        where T : class
+    {
         sql.Append("SELECT ").Append(selectList).Append(" FROM ");
-        AppendDistinctRows(sql, mapping, selectList, query.Criteria);
+        AppendDistinctRows(sql, mapping, root, selectList, query.Criteria);
         AppendOrderBy(sql, mapping, query.Sort);
         sql.Dialect.AppendPaging(sql.Builder, query.Limit, query.Offset, query.Sort.IsSorted);
     }
 
     /// <summary>重複を除いた行の derived table。 Oracle は別名の前の AS を受け付けない。</summary>
-    public static void AppendDistinctRows<T>(SqlText sql, EntityMapping<T> mapping, string selectList, Criteria? criteria)
+    public static void AppendDistinctRows<T>(SqlText sql, EntityMapping<T> mapping, RootSql root, string selectList, Criteria? criteria)
         where T : class
     {
-        sql.Append("(");
-        AppendSelect(sql, mapping, selectList, new AggregateQuery { Criteria = criteria, Distinct = true });
+        sql.Append("(SELECT DISTINCT ").Append(selectList).Append(" FROM ").Append(root.Table);
+        AppendWhere(sql, mapping, criteria);
         sql.Append(") nullco_distinct");
     }
 

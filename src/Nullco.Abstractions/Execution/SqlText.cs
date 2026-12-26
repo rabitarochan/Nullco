@@ -5,11 +5,11 @@ using System.Text;
 
 namespace Nullco.Abstractions;
 
-/// <summary>SQL 文字列と、 出現順の parameter 値。</summary>
+/// <summary>SQL 文字列と、 parameter の値。</summary>
 internal sealed class SqlText(RelationalDialect dialect)
 {
     private readonly StringBuilder _sql = new();
-    private readonly List<(ColumnCodec Codec, object? Value)> _parameters = new();
+    private readonly List<(string Name, ColumnCodec Codec, object? Value)> _parameters = new();
 
     public RelationalDialect Dialect { get; } = dialect;
 
@@ -21,31 +21,29 @@ internal sealed class SqlText(RelationalDialect dialect)
         return this;
     }
 
-    public SqlText AppendColumn(string quotedTable, string column)
-    {
-        _sql.Append(quotedTable).Append('.').Append(Dialect.Quote(column));
-        return this;
-    }
-
     public SqlText AppendParameter(ColumnCodec codec, object? value)
     {
-        _sql.Append(ParameterName(_parameters.Count));
-        _parameters.Add((codec, value));
+        var name = Dialect.ParameterPrefix + "p" + _parameters.Count.ToString(CultureInfo.InvariantCulture);
+        _sql.Append(name);
+        return Bind(name, codec, value);
+    }
+
+    /// <summary>SQL に既に書かれている parameter の値を渡す。</summary>
+    public SqlText Bind(string name, ColumnCodec codec, object? value)
+    {
+        _parameters.Add((name, codec, value));
         return this;
     }
 
     public void ApplyTo(DbCommand command)
     {
         command.CommandText = _sql.ToString();
-        for (var i = 0; i < _parameters.Count; i++)
+        foreach (var (name, codec, value) in _parameters)
         {
             var parameter = command.CreateParameter();
-            parameter.ParameterName = ParameterName(i);
-            _parameters[i].Codec.Bind(parameter, _parameters[i].Value);
+            parameter.ParameterName = name;
+            codec.Bind(parameter, value);
             command.Parameters.Add(parameter);
         }
     }
-
-    private string ParameterName(int index)
-        => Dialect.ParameterPrefix + "p" + index.ToString(CultureInfo.InvariantCulture);
 }

@@ -11,25 +11,15 @@ using Nullco.Parsing;
 namespace Nullco.Aggregates;
 
 /// <summary>
-/// Spring Data と同じ規則でメソッド名を解釈し、 <c>Aggregates</c> への query に変換する。
+/// Spring Data と同じ規則でメソッド名を解釈し、 query の model に変換する。 SQL は DB が決まる emit 段で組み立てる。
 /// 引数は名前ではなく並び順で述語に対応する。 Sort / PageRequest / Limit / CancellationToken は位置を問わない。
 /// </summary>
 internal sealed class DerivedMethodBuilder(Compilation compilation, INamedTypeSymbol aggregate, IReadOnlyList<(string Path, ITypeSymbol Type)> columns)
 {
-    private const string Ns = "global::Nullco.Abstractions.";
-
-    private enum Verb
+    private static readonly (string Text, DerivedVerb Verb)[] Verbs =
     {
-        Find,
-        Count,
-        Exists,
-        Delete,
-    }
-
-    private static readonly (string Text, Verb Verb)[] Verbs =
-    {
-        ("Find", Verb.Find), ("Get", Verb.Find), ("Read", Verb.Find), ("Query", Verb.Find), ("Search", Verb.Find), ("Stream", Verb.Find),
-        ("Count", Verb.Count), ("Exists", Verb.Exists), ("Delete", Verb.Delete), ("Remove", Verb.Delete),
+        ("Find", DerivedVerb.Find), ("Get", DerivedVerb.Find), ("Read", DerivedVerb.Find), ("Query", DerivedVerb.Find), ("Search", DerivedVerb.Find), ("Stream", DerivedVerb.Find),
+        ("Count", DerivedVerb.Count), ("Exists", DerivedVerb.Exists), ("Delete", DerivedVerb.Delete), ("Remove", DerivedVerb.Delete),
     };
 
     // SplitPredicates はプロパティ名の最長一致に entity の列名を使うため、 path から "." を除いた名前を列として渡す
@@ -54,10 +44,9 @@ internal sealed class DerivedMethodBuilder(Compilation compilation, INamedTypeSy
 
     /// <summary>解釈できなかった partial method に CS8795 を出させないための実装。</summary>
     public static DerivedMethodModel BuildStub(IMethodSymbol method, bool isPartial, string reason)
-        => new(Signature(method, isPartial, isAsync: false),
-            "throw new global::System.NotSupportedException(" + AggregateSymbols.Literal("Query derivation failed for '" + method.Name + "': " + reason) + ");", null);
+        => new(method.Name, Signature(method, isPartial, isAsync: false), ParameterNames(method), "Query derivation failed for '" + method.Name + "': " + reason);
 
-    private static (string Text, Verb Verb)? MatchVerb(string name)
+    private static (string Text, DerivedVerb Verb)? MatchVerb(string name)
     {
         foreach (var candidate in Verbs)
         {
@@ -90,12 +79,12 @@ internal sealed class DerivedMethodBuilder(Compilation compilation, INamedTypeSy
         {
             return null;
         }
-        if (verb.Verb is Verb.Count or Verb.Exists && (limit is not null || distinct || orderBy is not null))
+        if (verb.Verb is DerivedVerb.Count or DerivedVerb.Exists && (limit is not null || distinct || orderBy is not null))
         {
             failure = "Count and Exists do not support Distinct, First, Top or OrderBy";
             return null;
         }
-        if (predicate is null && verb.Verb == Verb.Find && subject.Length == 0 && orderBy is null)
+        if (predicate is null && verb.Verb == DerivedVerb.Find && subject.Length == 0 && orderBy is null)
         {
             failure = "expected 'By' or 'All' after the verb";
             return null;
@@ -107,17 +96,16 @@ internal sealed class DerivedMethodBuilder(Compilation compilation, INamedTypeSy
             failure = unsupported;
             return null;
         }
-        if (verb.Verb is Verb.Count or Verb.Exists or Verb.Delete && (special.Sort ?? special.Page ?? special.Limit) is not null)
+        if (verb.Verb is DerivedVerb.Count or DerivedVerb.Exists or DerivedVerb.Delete && (special.Sort ?? special.Page ?? special.Limit) is not null)
         {
             failure = "Sort, PageRequest and Limit are supported only on Find methods";
             return null;
         }
 
-        string? criteria = null;
+        var predicates = new List<DerivedPredicate>();
         if (predicate is not null)
         {
-            criteria = BuildCriteria(predicate, values, out failure);
-            if (criteria is null)
+            if (!ParsePredicates(predicate, values, predicates, out failure))
             {
                 return null;
             }
@@ -128,31 +116,30 @@ internal sealed class DerivedMethodBuilder(Compilation compilation, INamedTypeSy
             return null;
         }
 
-        string? sort = null;
-        if (orderBy is not null)
+        var orders = new List<DerivedOrder>();
+        if (orderBy is not null && !ParseOrders(orderBy, orders, out failure))
         {
-            sort = BuildSort(orderBy, out failure);
-            if (sort is null)
-            {
-                return null;
-            }
+            return null;
         }
 
-        var initializers = new List<string>();
-        if (criteria is not null) initializers.Add("Criteria = " + criteria);
-        if (sort is not null) initializers.Add("Sort = " + sort);
-        if (limit is { } n) initializers.Add("Limit = " + n.ToString(CultureInfo.InvariantCulture));
-        if (distinct) initializers.Add("Distinct = true");
-        if (LockMode(method) is { } lockMode) initializers.Add("Lock = " + Ns + "LockMode." + lockMode);
-        var query = initializers.Count == 0
-            ? Ns + "AggregateQuery.All"
-            : "new " + Ns + "AggregateQuery { " + string.Join(", ", initializers) + " }";
-        if (special.Sort is { } sortParameter) query += ".OrderBy(" + sortParameter + ")";
-        if (special.Limit is { } limitParameter) query += ".Take(" + limitParameter + ".Max)";
-
-        return verb.Verb == Verb.Find
-            ? BuildFind(method, isPartial, query, limit, special, out failure)
-            : BuildScalar(method, isPartial, verb.Verb, query, special, out failure);
+        var model = new DerivedMethodModel(
+            method.Name,
+            string.Empty,
+            ParameterNames(method),
+            null,
+            verb.Verb,
+            IsDistinct: distinct,
+            Limit: limit,
+            Lock: FindLockMode(method),
+            Predicates: new EquatableArray<DerivedPredicate>(predicates.ToArray()),
+            Orders: new EquatableArray<DerivedOrder>(orders.ToArray()),
+            SortParameter: special.Sort,
+            PageParameter: special.Page,
+            LimitParameter: special.Limit,
+            CancellationToken: special.CancellationToken);
+        return verb.Verb == DerivedVerb.Find
+            ? BuildFind(method, isPartial, model, out failure)
+            : BuildScalar(method, isPartial, model, out failure);
     }
 
     // ---------- 名前の分解 ----------
@@ -209,7 +196,7 @@ internal sealed class DerivedMethodBuilder(Compilation compilation, INamedTypeSy
 
     // ---------- 条件 ----------
 
-    private string? BuildCriteria(string text, List<IParameterSymbol> values, out string? failure)
+    private bool ParsePredicates(string text, List<IParameterSymbol> values, List<DerivedPredicate> result, out string? failure)
     {
         var allIgnoreCase = false;
         foreach (var suffix in new[] { "AllIgnoreCase", "AllIgnoringCase" })
@@ -224,17 +211,15 @@ internal sealed class DerivedMethodBuilder(Compilation compilation, INamedTypeSy
         if (predicates is null || predicates.Count == 0)
         {
             failure = "'" + text + "' does not match the properties of '" + aggregate.Name + "'";
-            return null;
+            return false;
         }
         var expected = predicates.Sum(p => MethodNameQueryParser.ArgumentCount(p.Operator));
         if (expected != values.Count)
         {
             failure = "the name needs " + expected + " value parameter(s) but the method has " + values.Count;
-            return null;
+            return false;
         }
 
-        // AND は OR より強く結合する
-        var groups = new List<List<string>>();
         var position = 0;
         foreach (var predicate in predicates)
         {
@@ -242,7 +227,7 @@ internal sealed class DerivedMethodBuilder(Compilation compilation, INamedTypeSy
             if (column is not { } found)
             {
                 failure = "property '" + predicate.PropName + "' not found on '" + aggregate.Name + "'";
-                return null;
+                return false;
             }
             var arguments = values.GetRange(position, MethodNameQueryParser.ArgumentCount(predicate.Operator));
             position += arguments.Count;
@@ -251,50 +236,29 @@ internal sealed class DerivedMethodBuilder(Compilation compilation, INamedTypeSy
                 if (!Accepts(found.Type, argument.Type, predicate.Operator))
                 {
                     failure = "parameter '" + argument.Name + "' of type '" + argument.Type.ToDisplayString() + "' cannot be compared with '" + found.Path + "' of type '" + found.Type.ToDisplayString() + "'";
-                    return null;
+                    return false;
                 }
             }
             var isString = found.Type.SpecialType == SpecialType.System_String;
             if (predicate.IgnoreCase && !isString)
             {
                 failure = "IgnoreCase requires a string property, but '" + found.Path + "' is not a string";
-                return null;
+                return false;
             }
-            var ignoreCase = predicate.IgnoreCase || (allIgnoreCase && isString);
-            var condition = Comparison(found.Path, predicate.Operator, ignoreCase, arguments.Select(a => AggregateSymbols.Identifier(a.Name)).ToArray());
-            if (groups.Count == 0 || predicate.Connector == MethodNameQueryParser.Conn.Or)
-            {
-                groups.Add(new List<string>());
-            }
-            groups[groups.Count - 1].Add(condition);
+            var isList = predicate.Operator is DerivedPredicateOperator.In or DerivedPredicateOperator.NotIn;
+            result.Add(new DerivedPredicate(
+                found.Path,
+                predicate.Operator,
+                predicate.IgnoreCase || (allIgnoreCase && isString),
+                result.Count > 0 && predicate.Connector == MethodNameQueryParser.Conn.Or,
+                new EquatableArray<DerivedArgument>(arguments.Select(a => new DerivedArgument(
+                    a.Name,
+                    // null を渡せないと宣言されている場合だけ、 IS NULL の SQL を省く
+                    AggregateSymbols.IsNullable(a.Type) || (a.Type.IsReferenceType && a.Type.NullableAnnotation != NullableAnnotation.NotAnnotated),
+                    isList ? AggregateSymbols.Display(ElementType(a.Type)!) : null)).ToArray())));
         }
         failure = null;
-        return Combine(groups.Select(g => Combine(g, "And")).ToList(), "Or");
-    }
-
-    private static string Combine(List<string> parts, string method)
-    {
-        var sb = new StringBuilder(parts[0]);
-        for (var i = 1; i < parts.Count; i++)
-        {
-            sb.Append('.').Append(method).Append('(').Append(parts[i]).Append(')');
-        }
-        return sb.ToString();
-    }
-
-    private static string Comparison(string path, DerivedPredicateOperator op, bool ignoreCase, string[] arguments)
-    {
-        var method = op switch
-        {
-            DerivedPredicateOperator.Equal => "Is",
-            DerivedPredicateOperator.NotEqual => "IsNot",
-            _ => op.ToString(),
-        };
-        // 述語側は null を受け付けないため、 null 許容の引数は実行時に ArgumentNullException になる
-        var allowsNull = op is DerivedPredicateOperator.Equal or DerivedPredicateOperator.NotEqual;
-        return Ns + "Criteria.Where(" + AggregateSymbols.Literal(path) + ")"
-            + (ignoreCase ? ".IgnoreCase()" : string.Empty)
-            + "." + method + "(" + string.Join(", ", arguments.Select(a => allowsNull ? a : a + "!")) + ")";
+        return true;
     }
 
     private bool Accepts(ITypeSymbol column, ITypeSymbol argument, DerivedPredicateOperator op)
@@ -305,10 +269,7 @@ internal sealed class DerivedMethodBuilder(Compilation compilation, INamedTypeSy
             {
                 return false;
             }
-            var element = argument is IArrayTypeSymbol array
-                ? array.ElementType
-                : new[] { argument }.Concat(argument.AllInterfaces).OfType<INamedTypeSymbol>()
-                    .FirstOrDefault(i => i.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T)?.TypeArguments[0];
+            var element = ElementType(argument);
             return element is not null && IsComparable(column, element);
         }
         if (op is DerivedPredicateOperator.Like or DerivedPredicateOperator.NotLike or DerivedPredicateOperator.StartsWith
@@ -318,6 +279,12 @@ internal sealed class DerivedMethodBuilder(Compilation compilation, INamedTypeSy
         }
         return IsComparable(column, argument);
     }
+
+    private static ITypeSymbol? ElementType(ITypeSymbol collection)
+        => collection is IArrayTypeSymbol array
+            ? array.ElementType
+            : new[] { collection }.Concat(collection.AllInterfaces).OfType<INamedTypeSymbol>()
+                .FirstOrDefault(i => i.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T)?.TypeArguments[0];
 
     private bool IsComparable(ITypeSymbol column, ITypeSymbol argument)
     {
@@ -338,9 +305,8 @@ internal sealed class DerivedMethodBuilder(Compilation compilation, INamedTypeSy
     // ---------- ソート ----------
 
     /// <summary>"CreatedAtDescNameAsc"、 "CreatedAtDescThenByName" のどちらも受け付ける。</summary>
-    private string? BuildSort(string text, out string? failure)
+    private bool ParseOrders(string text, List<DerivedOrder> orders, out string? failure)
     {
-        var orders = new List<string>();
         var position = 0;
         while (position < text.Length)
         {
@@ -364,16 +330,19 @@ internal sealed class DerivedMethodBuilder(Compilation compilation, INamedTypeSy
             {
                 Consume(text, ref position, "Asc");
             }
-            orders.Add("new " + Ns + "SortOrder(" + AggregateSymbols.Literal(match.Path)
-                + (descending ? ", " + Ns + "SortDirection.Descending)" : ")"));
+            // 同じ列の 2 回目以降は並び順に影響せず、 SQL Server では構文エラーになる
+            if (!orders.Any(o => o.Path == match.Path))
+            {
+                orders.Add(new DerivedOrder(match.Path, descending));
+            }
         }
         if (orders.Count == 0 || position < text.Length)
         {
             failure = "OrderBy '" + text.Substring(position) + "' does not match a property of '" + aggregate.Name + "'";
-            return null;
+            return false;
         }
         failure = null;
-        return Ns + "Sort.By(" + string.Join(", ", orders) + ")";
+        return true;
     }
 
     private static bool Consume(string text, ref int position, string keyword)
@@ -389,7 +358,7 @@ internal sealed class DerivedMethodBuilder(Compilation compilation, INamedTypeSy
 
     // ---------- 戻り値 ----------
 
-    private DerivedMethodModel? BuildFind(IMethodSymbol method, bool isPartial, string query, int? limit, SpecialParameters special, out string? failure)
+    private DerivedMethodModel? BuildFind(IMethodSymbol method, bool isPartial, DerivedMethodModel model, out string? failure)
     {
         var (result, isAsync) = UnwrapTask(method.ReturnType);
         if (result is null || result.SpecialType == SpecialType.System_Void)
@@ -405,7 +374,6 @@ internal sealed class DerivedMethodBuilder(Compilation compilation, INamedTypeSy
         }
 
         ProjectionModel? projection = null;
-        var target = "Aggregates";
         if (!SymbolEqualityComparer.Default.Equals(elementType, aggregate))
         {
             projection = BuildProjection(elementType, out failure);
@@ -413,103 +381,78 @@ internal sealed class DerivedMethodBuilder(Compilation compilation, INamedTypeSy
             {
                 return null;
             }
-            target = ProjectionPlaceholder;
+            if (model.IsDistinct && model.Lock != LockMode.None)
+            {
+                failure = "Distinct cannot be combined with [NullcoLock]";
+                return null;
+            }
+            if (model.IsDistinct && model.Orders.FirstOrDefault(o => !projection.Paths.Contains(o.Path)) is { } hidden)
+            {
+                failure = "a distinct query can be ordered only by the columns it returns, but '" + hidden.Path + "' is not one of them";
+                return null;
+            }
         }
 
         var isPaged = shape is ResultShape.Page or ResultShape.Slice;
-        if (isPaged && special.Page is null)
+        if (isPaged && model.PageParameter is null)
         {
             failure = "a method returning Page<T> or Slice<T> needs a PageRequest parameter";
             return null;
         }
-        if (isPaged && limit is not null)
+        if (isPaged && model.Limit is not null)
         {
             failure = "First and Top cannot be combined with Page<T> or Slice<T>";
             return null;
         }
-        if (!isPaged && special.Page is { } page)
+        if (shape == ResultShape.Single && !AggregateSymbols.IsNullable(result) && result.NullableAnnotation == NullableAnnotation.NotAnnotated)
         {
-            query += ".OrderBy(" + page + ".Sort).Skip(" + page + ".Offset).Take(" + page + ".PageSize)";
+            shape = ResultShape.RequiredSingle;
         }
-
         failure = null;
-        var token = special.CancellationToken;
-        if (shape == ResultShape.Stream)
+        return model with
         {
-            return new DerivedMethodModel(
-                Signature(method, isPartial, isAsync: false),
-                "return " + target + ".StreamAsync(" + Arguments(query, token) + ");",
-                projection);
-        }
-        var (operation, arguments) = shape switch
-        {
-            ResultShape.Page => ("FindPage", query + ", " + special.Page),
-            ResultShape.Slice => ("FindSlice", query + ", " + special.Page),
-            ResultShape.List or ResultShape.Array => ("FindList", query),
-            _ => (limit == 1 ? "FindFirst" : "FindOne", query),
+            Signature = Signature(method, isPartial, isAsync),
+            Shape = shape,
+            IsAsync = isAsync,
+            // 主キーを含む行に重複は無いため、 集約そのものを返す場合の Distinct は意味を持たない
+            IsDistinct = model.IsDistinct && projection is not null,
+            Projection = projection,
         };
-        var call = Call(target, operation, arguments, isAsync, token);
-        var body = shape switch
-        {
-            ResultShape.Array => "return (" + call + ").ToArray();",
-            ResultShape.Single when !AggregateSymbols.IsNullable(result) && result.NullableAnnotation == NullableAnnotation.NotAnnotated =>
-                "return " + call + " ?? throw new " + Ns + "IncorrectResultSizeException("
-                + AggregateSymbols.Literal("'" + method.Name + "' expected one result but found none. Return a nullable type to allow no result.") + ");",
-            ResultShape.Single => "return " + call + "!;",
-            _ => "return " + call + ";",
-        };
-        return new DerivedMethodModel(Signature(method, isPartial, isAsync), body, projection);
     }
 
-    /// <summary>projection の static field 名は repository 内の通し番号になるため、 emit 段で置き換える。</summary>
-    internal const string ProjectionPlaceholder = "__NULLCO_PROJECTION__";
-
-    private static DerivedMethodModel? BuildScalar(IMethodSymbol method, bool isPartial, Verb verb, string query, SpecialParameters special, out string? failure)
+    private static DerivedMethodModel? BuildScalar(IMethodSymbol method, bool isPartial, DerivedMethodModel model, out string? failure)
     {
         var (result, isAsync) = UnwrapTask(method.ReturnType);
         var isVoid = result is null || result.SpecialType == SpecialType.System_Void;
         var type = result?.SpecialType ?? SpecialType.System_Void;
-        var isSupported = verb switch
+        var isSupported = model.Verb switch
         {
-            Verb.Count => type is SpecialType.System_Int32 or SpecialType.System_Int64,
-            Verb.Exists => type is SpecialType.System_Boolean,
+            DerivedVerb.Count => type is SpecialType.System_Int32 or SpecialType.System_Int64,
+            DerivedVerb.Exists => type is SpecialType.System_Boolean,
             _ => isVoid || type is SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Boolean,
         };
         if (!isSupported)
         {
-            failure = verb switch
+            failure = model.Verb switch
             {
-                Verb.Count => "a Count method must return int or long",
-                Verb.Exists => "an Exists method must return bool",
+                DerivedVerb.Count => "a Count method must return int or long",
+                DerivedVerb.Exists => "an Exists method must return bool",
                 _ => "a Delete method must return void, int, long or bool",
             };
             return null;
         }
         failure = null;
-        var call = Call("Aggregates", verb.ToString(), query, isAsync, special.CancellationToken);
-        var body = isVoid ? (isAsync ? call.Substring(1, call.Length - 2) : call) + ";"
-            : verb == Verb.Exists || type == SpecialType.System_Int64 ? "return " + call + ";"
-            : type == SpecialType.System_Boolean ? "return " + call + " > 0;"
-            : "return checked((int)" + call + ");";
-        return new DerivedMethodModel(Signature(method, isPartial, isAsync), body, null);
-    }
-
-    private static string Call(string target, string operation, string arguments, bool isAsync, string? cancellationToken)
-        => isAsync
-            ? "(await " + target + "." + operation + "Async(" + Arguments(arguments, cancellationToken) + ").ConfigureAwait(false))"
-            : target + "." + operation + "(" + arguments + ")";
-
-    private static string Arguments(string arguments, string? cancellationToken)
-        => cancellationToken is null ? arguments : arguments + ", " + cancellationToken;
-
-    private enum ResultShape
-    {
-        Single,
-        List,
-        Array,
-        Page,
-        Slice,
-        Stream,
+        return model with
+        {
+            Signature = Signature(method, isPartial, isAsync),
+            Shape = isVoid ? ResultShape.Void : type switch
+            {
+                SpecialType.System_Boolean => ResultShape.Bool,
+                SpecialType.System_Int32 => ResultShape.Int,
+                _ => ResultShape.Long,
+            },
+            IsAsync = isAsync,
+        };
     }
 
     private static ResultShape Classify(ITypeSymbol type, out ITypeSymbol element)
@@ -604,10 +547,12 @@ internal sealed class DerivedMethodBuilder(Compilation compilation, INamedTypeSy
         return null;
     }
 
-    private static string? LockMode(IMethodSymbol method)
+    private static LockMode FindLockMode(IMethodSymbol method)
         => AggregateSymbols.FindAttribute(method.GetAttributes(), "Lock") is { ConstructorArguments.Length: 1 } attribute
-            ? attribute.ConstructorArguments[0].Value is 1 ? "PessimisticRead" : "PessimisticWrite"
-            : null;
+            ? attribute.ConstructorArguments[0].Value is 1 ? LockMode.PessimisticRead : LockMode.PessimisticWrite
+            : LockMode.None;
+
+    private static EquatableArray<string> ParameterNames(IMethodSymbol method) => new(method.Parameters.Select(static p => p.Name).ToArray());
 
     // ---------- signature ----------
 

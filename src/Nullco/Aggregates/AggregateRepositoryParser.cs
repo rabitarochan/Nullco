@@ -63,7 +63,8 @@ internal static class AggregateRepositoryParser
             root,
             new EquatableArray<ForwardedMethodModel>(forwarded.ToArray()),
             new EquatableArray<DerivedMethodModel>(derived.ToArray()),
-            new EquatableArray<DiagnosticInfo>(diagnostics.ToArray()));
+            new EquatableArray<DiagnosticInfo>(diagnostics.ToArray()),
+            ReservedNamesCollector.Collect(type));
 
         var none = (new List<ForwardedMethodModel>(), new List<DerivedMethodModel>());
         if (!declaration.Modifiers.Any(SyntaxKind.PartialKeyword))

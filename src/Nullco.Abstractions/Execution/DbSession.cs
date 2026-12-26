@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Diagnostics;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -57,6 +58,8 @@ internal sealed class DbSession(DbConnection connection, bool isAsync, Relationa
 
     public SqlText Sql() => new(Dialect);
 
+    public SqlText Sql(string text) => new SqlText(Dialect).Append(text);
+
     public async ValueTask<int> ExecuteAsync(SqlText sql)
     {
         using var command = CreateCommand(sql);
@@ -73,6 +76,9 @@ internal sealed class DbSession(DbConnection connection, bool isAsync, Relationa
             : command.ExecuteScalar();
         return value is DBNull ? null : value;
     }
+
+    public async ValueTask<long> CountAsync(SqlText sql)
+        => Convert.ToInt64(await ScalarAsync(sql).ConfigureAwait(false), CultureInfo.InvariantCulture);
 
     /// <summary>INSERT を実行し、 出力 parameter に入った採番値を返す (Oracle)。</summary>
     public async ValueTask<object?> ExecuteWithOutputAsync(SqlText sql, DbParameterFactory outputParameter)

@@ -99,6 +99,7 @@ internal sealed class EntityModelBuilder(Compilation compilation, INamedTypeSymb
                 AggregateSymbols.NamedString(table, "Schema"),
                 AggregateSymbols.ConstructorString(table),
                 new EquatableArray<int>(parameterIndex),
+                new EquatableArray<string>(parameters.Select(static p => p.Name).ToArray()),
                 new EquatableArray<PropertyModel>(models.ToArray()));
         }
         finally
