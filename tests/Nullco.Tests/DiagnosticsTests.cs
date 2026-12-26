@@ -20,7 +20,7 @@ public class DiagnosticsTests : GeneratorTestBase
             "NULL001", "NULL002", "NULL003", "NULL004", "NULL005", "NULL006",
             "NULL007", "NULL008", "NULL009", "NULL010", "NULL011",
             "NULL013",
-            "NULL016", "NULL017", "NULL018", "NULL019", "NULL020", "NULL021",
+            "NULL016", "NULL017", "NULL018", "NULL019", "NULL020", "NULL021", "NULL022",
         };
         var actual = d.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
             .Where(f => f.FieldType == typeof(DiagnosticDescriptor))

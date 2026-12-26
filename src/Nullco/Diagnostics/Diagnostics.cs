@@ -152,6 +152,15 @@ internal static class Diagnostics
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
 
+    // v4: 要素ごとに 1 本ずつ SQL を発行する (N+1)。 件数が少ない間は気づきにくい。
+    public static readonly DiagnosticDescriptor Null022LookupInLoop = new(
+        id: "NULL022",
+        title: "Aggregates are read one at a time in a loop",
+        messageFormat: "'{0}' runs one query per element; read the aggregates together with FindReferenced or FindAllById before the loop",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
     // v4: 値が DB に保存されないことに気づけるよう、 書き込めない auto-property を知らせる。
     public static readonly DiagnosticDescriptor Null020PropertyNotMapped = new(
         id: "NULL020",

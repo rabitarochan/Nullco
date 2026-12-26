@@ -21,6 +21,9 @@ public interface IAsyncCrudRepository<T, TId>
 
     Task<IReadOnlyList<T>> FindAllByIdAsync(IEnumerable<TId> ids, CancellationToken cancellationToken = default);
 
+    /// <inheritdoc cref="ICrudRepository{T, TId}.FindMapById"/>
+    Task<IReadOnlyDictionary<TId, T>> FindMapByIdAsync(IEnumerable<TId> ids, CancellationToken cancellationToken = default);
+
     Task<long> CountAsync(CancellationToken cancellationToken = default);
 
     Task DeleteByIdAsync(TId id, CancellationToken cancellationToken = default);

@@ -85,6 +85,24 @@ UPDATE では、 子の行をいったん削除して入れ直します。 子�
 
 別の集約は `AggregateReference<Customer, int>` で ID だけを持ちます。 n-n は、 参照を 1 つ持つ子の `HashSet` で表します。
 
+## 参照先をまとめて読む
+
+`AggregateReference` の参照先は自動では読み込みません。 一覧の要素ごとに `FindById` を呼ぶと、 要素の数だけ SQL が実行されます (N+1)。 `FindReferencedAsync` は、 参照先を重複なしでまとめて読みます。
+
+```csharp
+// Order.Customer の型は AggregateReference<Customer, int>
+var orders = await orderRepository.FindAllAsync();
+var customers = await customerRepository.FindReferencedAsync(orders, o => o.Customer);
+foreach (var order in orders)
+{
+    if (customers.TryGetValue(order.Customer, out var customer)) Console.WriteLine(customer.Name);
+}
+```
+
+参照先が存在しない場合、 辞書に含まれません。 ID の一覧から辞書を作るには `FindMapByIdAsync(ids)` を使います。 どちらも 400 件ごとに 1 回の SQL で読みます。 同期版は `FindReferenced` と `FindMapById` です。
+
+`foreach` や `Select` の中で、 要素から取り出した ID を `FindById` に渡すと、 ビルド時に NULL022 で警告します。
+
 ## 複数件の保存と削除
 
 `SaveAll`、 `InsertAll`、 `DeleteAllById` などは、 次の単位で SQL をまとめます。

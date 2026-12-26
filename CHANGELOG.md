@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Page<T>` has `TotalPages`, `HasNext`, `HasPrevious` and `Map`.
 - Diagnostics NULL019 (aggregate cannot be mapped) and NULL020 (property is not persisted).
 - Diagnostic NULL021 warns when a constant passed to `ORDER BY {@name}` is not a known column of the query. With `[NullcoLogger]`, values known only at run time are checked too and logged as warnings.
+- `FindReferenced` / `FindReferencedAsync` read the aggregates behind `AggregateReference` properties together, and `FindMapById` / `FindMapByIdAsync` return aggregates keyed by ID. Both avoid one query per element (N+1).
+- Diagnostic NULL022 warns when `FindById` is called for each element of a loop.
 
 ### Changed
 

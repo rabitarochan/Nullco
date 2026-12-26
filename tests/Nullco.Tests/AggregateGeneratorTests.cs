@@ -118,6 +118,7 @@ public class AggregateGeneratorTests : GeneratorTestBase
                 public bool ExistsById(int id) => false;
                 public IReadOnlyList<Item> FindAll() => Array.Empty<Item>();
                 public IReadOnlyList<Item> FindAllById(IEnumerable<int> ids) => Array.Empty<Item>();
+                public IReadOnlyDictionary<int, Item> FindMapById(IEnumerable<int> ids) => new Dictionary<int, Item>();
                 public long Count() => 0;
                 public void DeleteById(int id) { }
                 public void Delete(Item entity) { }

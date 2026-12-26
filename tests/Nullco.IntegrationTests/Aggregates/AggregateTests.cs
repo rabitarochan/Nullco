@@ -213,6 +213,51 @@ public abstract class AggregateTests : IAsyncLifetime
     }
 
     [SkippableFact]
+    public async Task Referenced_aggregates_are_read_with_one_statement()
+    {
+        SkipIfUnavailable();
+        SeedMembers();
+        var members = _db.Members.FindAll();
+        var orders = members.Take(3).Append(members[0]).Select(m =>
+        {
+            var order = NewOrder(m.Name);
+            order.ApprovedBy = m.Id;
+            return order;
+        }).Append(NewOrder("unapproved")).ToList();
+
+        using var statements = new StatementRecorder();
+        var approvers = await _db.Members.FindReferencedAsync(orders, o => o.ApprovedBy);
+        Assert.Single(statements.Sql);
+        Assert.Equal(3, approvers.Count);
+        Assert.All(orders.Take(4), o => Assert.Equal(o.Customer, approvers[o.ApprovedBy!.Value].Name));
+        Assert.Equal(approvers, _db.Members.FindReferenced(orders, o => o.ApprovedBy));
+
+        // 参照が無ければ SQL を発行せず、 存在しない ID は含めない
+        statements.Sql.Clear();
+        Assert.Empty(await _db.Members.FindReferencedAsync(orders.TakeLast(1), o => o.ApprovedBy));
+        Assert.Empty(statements.Sql);
+        Assert.Equal(new[] { members[0].Id }, _db.Members.FindMapById(new[] { members[0].Id, -1, members[0].Id }).Keys);
+    }
+
+    [SkippableFact]
+    public void Aggregates_with_a_composite_ID_are_mapped_by_the_given_ID()
+    {
+        SkipIfUnavailable();
+        var keys = new[] { new StockKey("east", "A"), new StockKey("west", "A"), new StockKey("west", "B") };
+        _db.Stocks.SaveAll(keys.Select((k, i) => new Stock(k, i, 0, new[] { new StockMove(i), new StockMove(i + 10) })));
+
+        var found = _db.Stocks.FindMapById(keys.Append(new StockKey("north", "A")));
+        Assert.Equal(3, found.Count);
+        Assert.Equal(new[] { 2, 12 }, found[new StockKey("west", "B")].Moves.Select(m => m.Delta));
+
+        using var statements = new StatementRecorder();
+        _db.Stocks.DeleteAllById(keys.Take(2));
+        Assert.Equal(2, statements.Sql.Count);
+        Assert.Equal(keys[2], Assert.Single(_db.Stocks.FindAll()).Key);
+        Assert.Equal(2, _db.Scalar("SELECT COUNT(*) FROM stock_moves"));
+    }
+
+    [SkippableFact]
     public async Task Bulk_writes_share_statements_between_aggregates()
     {
         SkipIfUnavailable();
@@ -249,7 +294,7 @@ public abstract class AggregateTests : IAsyncLifetime
 
         void Check(IReadOnlyList<PurchaseOrder> expected)
         {
-            var loaded = _db.Orders.FindAllById(expected.Select(o => o.Id)).ToDictionary(o => o.Id);
+            var loaded = _db.Orders.FindMapById(expected.Select(o => o.Id));
             Assert.Equal(30, loaded.Count);
             foreach (var order in expected)
             {

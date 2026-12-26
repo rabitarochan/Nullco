@@ -24,6 +24,9 @@ public interface ICrudRepository<T, TId>
 
     IReadOnlyList<T> FindAllById(IEnumerable<TId> ids);
 
+    /// <summary>存在する集約を、 ID を key にした辞書で返す。 参照先をまとめて読むときは <see cref="ReferenceExtensions"/> の <c>FindReferenced</c> を使う。</summary>
+    IReadOnlyDictionary<TId, T> FindMapById(IEnumerable<TId> ids);
+
     long Count();
 
     void DeleteById(TId id);
