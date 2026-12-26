@@ -28,7 +28,7 @@ v3 までの Nullco は「SQL を属性で書く」ことに集中し、 汎用 
 
 | # | 決定 | 理由 |
 |---|---|---|
-| D-1 | 生成するのは mapping と委譲だけ。 SQL の実行は Nullco.Abstractions の `AggregateOperations` に置く | 保存と読み込みの手順は型に依存しない。 生成量を抑え、 手順の修正を再生成なしで配れる |
+| D-1 | SQL はコンパイル時に組み立てて定数として生成し、 実行時もその文字列をそのまま使う。 保存と読み込みの手順は Nullco.Abstractions の `AggregateOperations` に置く | 実行される SQL を生成コードで確認、 レビューできる。 手順は型に依存しないため、 生成量を抑えて共有する |
 | D-2 | mapping は列ごとの getter / setter / codec の delegate と、 1 行を組み立てる関数 | 実行時にリフレクションを使わない |
 | D-3 | 同期と非同期は `isAsync` flag を渡す 1 つの実装を共有する | 同じ手順を 2 回書かない |
 | D-4 | 子は親をまとめて 1 query (400 件ごと) で読む | N+1 を避ける。 400 は SQL Server の parameter 上限 2100 に複合キーでも収まる値 |
@@ -39,6 +39,9 @@ v3 までの Nullco は「SQL を属性で書く」ことに集中し、 汎用 
 | D-9 | `DateOnly` / `TimeOnly` は SQLite 以外で driver の型変換に任せる。 Oracle だけは `DATE` と `INTERVAL DAY TO SECOND` に合わせて `DateTime` / `TimeSpan` で渡す | date 型の列に文字列を渡せない DB がある。 ODP.NET は `DateOnly` / `TimeOnly` を受け付けない |
 | D-10 | `ORDER BY {@name}` の列の不一致は警告にとどめ、 SQL は止めない (NULL021 と logger) | entity に無い列や式での並べ替えも正しい使い方で、 列の一覧だけでは誤りと断定できない |
 | D-11 | Oracle で行 lock と件数制限を併用するときは、 `ROWID IN (…)` の subquery で対象を選ぶ | Oracle は `FOR UPDATE` と `OFFSET` / `FETCH` を同じ SELECT に書けない |
+| D-12 | 実行時に SQL を足すのは、 引数でしか決まらない部分だけにする。 `Sort` / `PageRequest` / `Limit` の並び順と件数、 IN 句の parameter の並び、 `null` を渡せる引数の `IS NULL`、 `Criteria` と Example、 `Aggregates` で lock を指定する読み込み | 形がコンパイル時に決まる SQL を実行時に組み立てない |
+| D-13 | DB ごとの SQL の違いは `RelationalDialect` に書き、 generator と実行時の両方が同じ source を使う | 生成した SQL と実行時に足す部分の書き方がずれない |
+| D-14 | parameter 名はプロパティ名または引数名から付ける。 Oracle では `p_` を前に付ける | 値と列の対応を SQL だけで読める。 Oracle は `:date` のような予約語を parameter 名に使えない |
 
 netstandard2.0 だけを対象とする方針 (ADR 001) は変えていない。 このため、 非同期メソッドでも transaction の開始と commit は同期 API を呼ぶ。
 

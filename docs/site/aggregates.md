@@ -122,6 +122,49 @@ public partial Task<List<Order>> FindRawAsync(string customer);
 - SQLite と dialect 未指定のとき、 行ロックの指定は無視されます
 - `LIKE` 系の大文字と小文字の区別は、 DB の照合順序に従います
 
+## 実行される SQL を確認する
+
+SQL はコンパイル時に決まり、 生成コードに書かれた文字列がそのまま実行されます。 IDE で `{class 名}.Aggregate.g.cs` を開くか、 次の設定でファイルに出力して確認します。
+
+```xml
+<PropertyGroup>
+  <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+  <CompilerGeneratedFilesOutputPath>$(BaseIntermediateOutputPath)Generated</CompilerGeneratedFilesOutputPath>
+</PropertyGroup>
+```
+
+保存・読込・削除の SQL は、 `__NullcoSql` の中にテーブルごとの定数として並びます。
+
+```csharp
+/// <summary>Lines (OrderLine)</summary>
+public static class Child_Lines
+{
+    public const string Insert = """
+        INSERT INTO "order_lines" ("sku", "quantity", "orders", "orders_key")
+        VALUES (@sku, @quantity, @parentId, @key)
+        """;
+```
+
+メソッド名から作る query は、 メソッドの中に SQL の全文があります。
+
+```csharp
+public async Task<List<Order>> FindByCustomerAsync(string customer)
+{
+    const string sql = """
+        SELECT "id", "customer", "version"
+        FROM "orders"
+        WHERE "customer" = @customer
+        """;
+```
+
+実行時に SQL へ足されるのは、 引数で決まる次の部分だけです。
+
+- `Sort` / `PageRequest` / `Limit` の並び順と件数
+- IN 句の parameter の並びと、 `null` を渡せる引数の `IS NULL`
+- `Criteria`、 `Example`、 `LockMode` を `Aggregates` に渡したときの条件と lock
+
+独自の命名規則 (`Custom:`) では、 列名の部分だけを起動後に 1 度変換します。
+
 ### `ORDER BY {@orderBy}` の列チェック
 
 `[NullcoQuery]` の `{@orderBy}` は文字列をそのまま SQL に埋め込みます。 対応する列が無いときは、 次の 2 か所で警告します。
