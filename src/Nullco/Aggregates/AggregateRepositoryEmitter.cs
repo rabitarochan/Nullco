@@ -458,7 +458,9 @@ internal sealed class AggregateRepositoryEmitter
             }
             if (IsDriverNativeDate(value))
             {
-                return generic;
+                return _dialect is not OracleDialect ? generic
+                    : value.TypeFullName == "System.DateOnly" ? "global::System.DateOnly.FromDateTime(" + reader + ".GetDateTime(" + ordinal + "))"
+                    : "global::System.TimeOnly.FromTimeSpan(" + reader + ".GetFieldValue<global::System.TimeSpan>(" + ordinal + "))";
             }
         }
         var typed = ReaderMappingEmitter.BuildTypedReadExpression(column, ordinal, reader, _dialect, _options);
@@ -481,6 +483,11 @@ internal sealed class AggregateRepositoryEmitter
         {
             // timestamptz は UTC の瞬間だけを保存し、 Npgsql は offset が 0 でない値を拒否する
             return "p.Value = " + typed + ".ToUniversalTime()";
+        }
+        if (IsDriverNativeDate(value) && _dialect is OracleDialect)
+        {
+            // ODP.NET は DateOnly / TimeOnly を受け付けない。 DATE と INTERVAL DAY TO SECOND に対応する型で渡す
+            return "p.Value = " + typed + (value.TypeFullName == "System.DateOnly" ? ".ToDateTime(default(global::System.TimeOnly))" : ".ToTimeSpan()");
         }
         var mapping = _dialect.ResolveTypeMapping(value.TypeFullName);
         if (!IsDriverNativeDate(value) && mapping.NativeTypeName.Length > 0

@@ -46,7 +46,7 @@ public abstract class AggregateDatabase : IAsyncLifetime
         if (Connection is not null) await Connection.DisposeAsync();
     }
 
-    public long Scalar(string sql)
+    public virtual long Scalar(string sql)
     {
         using var command = Connection.CreateCommand();
         command.CommandText = sql;

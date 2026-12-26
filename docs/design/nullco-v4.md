@@ -36,8 +36,9 @@ v3 までの Nullco は「SQL を属性で書く」ことに集中し、 汎用 
 | D-6 | 派生メソッドの引数は名前ではなく並び順で対応させる (集約 repository のみ) | Spring と同じ。 既存 repository は名前一致を優先したまま |
 | D-7 | 1 集約の書き込みは、 外側の transaction が無ければ自前で開始する | 子の書き込みに失敗しても集約が壊れない |
 | D-8 | `DateTimeOffset` は PostgreSQL では UTC に変換して保存する | `timestamptz` は offset を持たず、 Npgsql が UTC 以外を拒否する |
-| D-9 | `DateOnly` / `TimeOnly` は SQLite 以外で driver の型変換に任せる | date 型の列に文字列を渡せない DB がある |
+| D-9 | `DateOnly` / `TimeOnly` は SQLite 以外で driver の型変換に任せる。 Oracle だけは `DATE` と `INTERVAL DAY TO SECOND` に合わせて `DateTime` / `TimeSpan` で渡す | date 型の列に文字列を渡せない DB がある。 ODP.NET は `DateOnly` / `TimeOnly` を受け付けない |
 | D-10 | `ORDER BY {@name}` の列の不一致は警告にとどめ、 SQL は止めない (NULL021 と logger) | entity に無い列や式での並べ替えも正しい使い方で、 列の一覧だけでは誤りと断定できない |
+| D-11 | Oracle で行 lock と件数制限を併用するときは、 `ROWID IN (…)` の subquery で対象を選ぶ | Oracle は `FOR UPDATE` と `OFFSET` / `FETCH` を同じ SELECT に書けない |
 
 netstandard2.0 だけを対象とする方針 (ADR 001) は変えていない。 このため、 非同期メソッドでも transaction の開始と commit は同期 API を呼ぶ。
 
@@ -48,8 +49,7 @@ netstandard2.0 だけを対象とする方針 (ADR 001) は変えていない。
 | DB | 実行方法 |
 |---|---|
 | SQLite | 常に実行 |
-| PostgreSQL、 SQL Server | Docker、 または `NULLCO_TEST_POSTGRES` / `NULLCO_TEST_SQLSERVER` の接続文字列 |
+| PostgreSQL、 SQL Server、 Oracle | Docker、 または `NULLCO_TEST_POSTGRES` / `NULLCO_TEST_SQLSERVER` / `NULLCO_TEST_ORACLE` の接続文字列 |
 | MySQL | `NULLCO_TEST_MYSQL` の接続文字列 |
-| Oracle | 集約のテストは未整備。 生成コードのコンパイルだけを確認している |
 
 接続先の DB のテーブルは、 テストごとに作り直される。 テスト専用の DB を指定すること。

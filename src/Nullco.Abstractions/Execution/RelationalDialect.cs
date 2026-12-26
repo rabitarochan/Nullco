@@ -70,6 +70,9 @@ public abstract class RelationalDialect
     /// <summary>SELECT 文の末尾に置く lock 句。</summary>
     internal virtual string LockSuffix(LockMode mode) => string.Empty;
 
+    /// <summary>件数制限と行 lock を同じ SELECT に書けるか。 書けない場合は、 対象の行を subquery で選んでから lock する。</summary>
+    internal virtual bool SupportsLockWithPaging => true;
+
     internal virtual string NextSequenceValue(string quotedSequence)
         => throw new NotSupportedException($"Sequences are not supported on '{SystemName}'.");
 
@@ -227,6 +230,8 @@ public abstract class RelationalDialect
 
         // Oracle に行単位の共有ロックは無いため、 どちらも FOR UPDATE にする
         internal override string LockSuffix(LockMode mode) => mode == LockMode.None ? string.Empty : " FOR UPDATE";
+
+        internal override bool SupportsLockWithPaging => false;
 
         internal override string NextSequenceValue(string quotedSequence) => "SELECT " + quotedSequence + ".NEXTVAL FROM DUAL";
     }

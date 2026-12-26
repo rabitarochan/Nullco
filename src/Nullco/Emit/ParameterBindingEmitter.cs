@@ -192,7 +192,7 @@ internal static class ParameterBindingEmitter
                         return null;
                 }
             case TypeStorageKind.BlobStored:
-                return null;
+                return typeFullName is "System.Guid" ? static v => v + ".ToByteArray()" : null;
             default:
                 return null;
         }

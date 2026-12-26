@@ -157,14 +157,14 @@ public class OracleDialectTests
     // ---------- ResolveTypeMapping: GUID / binary ----------
 
     [Fact]
-    public void Oracle_ResolveTypeMapping_for_Guid_returns_RAW16_Native()
+    public void Oracle_ResolveTypeMapping_for_Guid_returns_RAW16_BlobStored()
     {
-        // Oracle は Guid を RAW(16) として Native 持ちできる (ロードマップ推奨)。
+        // ODP.NET は Guid 型の parameter 値を拒否するため、 byte[] にして渡す。
         var mapping = OracleDialect.Instance.ResolveTypeMapping("System.Guid");
 
-        Assert.Equal(DbType.Guid, mapping.DbType);
+        Assert.Equal(DbType.Binary, mapping.DbType);
         Assert.Equal("RAW(16)", mapping.NativeTypeName);
-        Assert.Equal(TypeStorageKind.Native, mapping.StorageKind);
+        Assert.Equal(TypeStorageKind.BlobStored, mapping.StorageKind);
     }
 
     [Fact]
