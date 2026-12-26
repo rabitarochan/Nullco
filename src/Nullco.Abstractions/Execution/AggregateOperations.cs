@@ -19,6 +19,7 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
 {
     private const int IdBatchSize = 400;
 
+    private string? _columnNames;
     private readonly AggregateMapping<T, TId> _mapping;
     private readonly EntityMapping<T> _root;
     private readonly RootPlan<T> _plan;
@@ -32,6 +33,9 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
         _plan = mapping.RootPlan;
         _selectList = _plan.Rows.SelectList();
     }
+
+    /// <summary>生成コード用。 ルートのテーブルの列名を改行区切りで返す。</summary>
+    public string ColumnNames => _columnNames ??= string.Join("\n", _root.Columns.Select(static c => c.Name));
 
     /// <summary>集約の列の一部を DTO に読む query。</summary>
     public ProjectionOperations<T, TDto> Project<TDto>(ProjectionMapping<TDto> projection)

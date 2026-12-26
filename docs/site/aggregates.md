@@ -122,6 +122,26 @@ public partial Task<List<Order>> FindRawAsync(string customer);
 - SQLite と dialect 未指定のとき、 行ロックの指定は無視されます
 - `LIKE` 系の大文字と小文字の区別は、 DB の照合順序に従います
 
+### `ORDER BY {@orderBy}` の列チェック
+
+`[NullcoQuery]` の `{@orderBy}` は文字列をそのまま SQL に埋め込みます。 対応する列が無いときは、 次の 2 か所で警告します。
+
+| いつ | 対象 | 警告 |
+|---|---|---|
+| ビルド時 | 引数が定数の呼び出し (条件演算子、 `??`、 switch 式の分岐も含む) | NULL021 |
+| 実行時 | `[NullcoLogger]` を付けた class のすべての呼び出し | logger に Warning。 列名以外の式も対象 |
+
+戻り値の型の列と、 SQL に書かれている名前 (別名や JOIN 先の列) を対応する列とみなします。 型に無い列をテーブルの列として並べ替えに使う場合も警告になるため、 不要なら NULL021 を抑制してください。
+
+次の場合は警告しません。
+
+- `*` と JOIN を併用した SQL
+- 戻り値が entity でないメソッド
+- 独自の命名規則 (ビルド時は常に、 実行時は集約以外の戻り値)
+- 実装が別のプロジェクトにある interface 経由の呼び出し (ビルド時のみ)
+
+警告が出ても SQL は変更されず、 そのまま実行されます。 外部の入力で並べ替える場合は、 `Sort` を使ってください。 一致しないプロパティ名は例外になります。
+
 ## Transaction
 
 集約 1 つの保存は、 それ自体が 1 つの transaction です。 複数の操作をまとめるには `NullcoTransaction` を使います。 同じ connection を使う repository と `[NullcoQuery]` メソッドは、 自動で参加します。

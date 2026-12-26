@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `[NullcoQuery]` methods that modify rows can return `bool` (whether any row changed).
 - `Page<T>` has `TotalPages`, `HasNext`, `HasPrevious` and `Map`.
 - Diagnostics NULL019 (aggregate cannot be mapped) and NULL020 (property is not persisted).
+- Diagnostic NULL021 warns when a constant passed to `ORDER BY {@name}` is not a known column of the query. With `[NullcoLogger]`, values known only at run time are checked too and logged as warnings.
 
 ### Changed
 
@@ -27,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `Top` / `First` derived queries no longer emit `LIMIT` on SQL Server and Oracle.
+- Classes with a `[NullcoLogger]` member no longer fail to compile with CS8795.
 - Implementations of partial methods no longer repeat default parameter values, which raised CS1066.
 
 ## [0.1.0-preview.1] - 2026-05-19

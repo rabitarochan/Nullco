@@ -1,3 +1,4 @@
+using Nullco.Abstractions;
 using Nullco.Dialects;
 using Nullco.Models;
 using Nullco.Parsing;
@@ -205,14 +206,14 @@ internal static class MethodEmitter
             {
                 writer.WriteLine("global::Nullco.Abstractions.NullcoMetrics.QueryDuration.Record(__nullcoElapsed, __nullcoMetricTags);");
                 writer.WriteLine("global::Nullco.Abstractions.NullcoMetrics.QueriesTotal.Add(1, __nullcoMetricTags);");
-                // ILogger emit (opt-in / 段階 3): partial method 名は method ごとに <c>__NullcoLog_&lt;MethodName&gt;</c>。
-                // RepositoryEmitter 側で per-method partial method 宣言を吐き、 ここでは call site だけ emit する。
+                // ILogger emit (opt-in / 段階 3): delegate 名は method ごとに <c>__NullcoLog_&lt;MethodName&gt;</c>。
+                // RepositoryEmitter 側で delegate を宣言し、 ここでは call site だけ emit する。
                 if (obs.LoggerFieldName is { } loggerField)
                 {
-                    writer.Write("__NullcoLog_").Write(EscapeIdent(method.MethodName)).Write("(").Write(loggerField)
+                    writer.Write("__NullcoLog_").Write(RepositoryEmitter.SanitizeIdent(method.MethodName)).Write("(").Write(loggerField)
                           .Write(", ").Write(EscapeStringLiteral(obs.ContainingClassName ?? string.Empty))
                           .Write(", ").Write(EscapeStringLiteral(method.MethodName))
-                          .WriteLine(", __nullcoElapsed);");
+                          .WriteLine(", __nullcoElapsed, null);");
                 }
             }
             if (!emitCatch)
@@ -534,6 +535,7 @@ internal static class MethodEmitter
             WrapWithObservability(writer, method, obs, options, allowCatch: true, () =>
             {
                 EmitFactoryPreamble(writer, factoryMemberName, isAsync);
+                EmitOrderByWarnings(writer, method, options, obs);
                 EmitDerivedWrapPreamble(writer, method);
                 EmitCommandSetup(writer, method, dialect, connection, isAsync, options);
                 EmitDbStatementTagIfEnabled(writer, options, "cmd");
@@ -585,6 +587,7 @@ internal static class MethodEmitter
             WrapWithObservability(writer, method, obs, options, allowCatch: true, () =>
             {
                 EmitFactoryPreamble(writer, factoryMemberName, isAsync);
+                EmitOrderByWarnings(writer, method, options, obs);
                 EmitDerivedWrapPreamble(writer, method);
                 EmitCommandSetup(writer, method, dialect, connection, isAsync, options);
                 EmitDbStatementTagIfEnabled(writer, options, "cmd");
@@ -644,6 +647,7 @@ internal static class MethodEmitter
             WrapWithObservability(writer, method, obs, options, allowCatch: true, () =>
             {
             EmitFactoryPreamble(writer, factoryMemberName, isAsync);
+            EmitOrderByWarnings(writer, method, options, obs);
             EmitDerivedWrapPreamble(writer, method);
             EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
 
@@ -867,6 +871,7 @@ internal static class MethodEmitter
             WrapWithObservability(writer, method, obs, options, allowCatch: false, () =>
             {
                 EmitFactoryPreamble(writer, factoryMemberName, isAsync: true);
+                EmitOrderByWarnings(writer, method, options, obs);
                 EmitDerivedWrapPreamble(writer, method);
                 EmitCommandSetup(writer, method, dialect, connection, isAsync: true, options);
                 EmitDbStatementTagIfEnabled(writer, options, "cmd");
@@ -1097,6 +1102,31 @@ internal static class MethodEmitter
             if (p.IsStructuralFragment) continue;
             if (p.IsPageMagicArg) continue;
             yield return p;
+        }
+    }
+
+    /// <summary>v4: ORDER BY {@name} に実行時の文字列が渡されたとき、 対応する列が無ければ logger に警告する。</summary>
+    private static void EmitOrderByWarnings(IndentedWriter writer, QueryMethodModel method, NullcoBuildOptions options, ObservabilityContext obs)
+    {
+        if (obs.LoggerFieldName is not { } logger || method.Entity is not { } entity || OrderByText.HasUnknownColumns(method.Sql)
+            || (options.IsCustomNamingConvention && !method.ReturnsAggregate))
+        {
+            return;
+        }
+        var warned = new HashSet<string>();
+        foreach (var placeholder in SqlRewriter.Analyze(method.Sql, GetCachedTokens(method), method.Parameters).StructuralFragments)
+        {
+            if (!OrderByText.IsColumnPosition(method.Sql, placeholder.Position) || !warned.Add(placeholder.ParamName))
+            {
+                continue;
+            }
+            var known = new SortedSet<string>(OrderByText.NamesIn(method.Sql), System.StringComparer.OrdinalIgnoreCase);
+            if (!method.ReturnsAggregate)
+            {
+                foreach (var column in entity.Columns) known.Add(column.ColumnName);
+            }
+            writer.WriteLine("global::Nullco.Abstractions.OrderByFragment.WarnIfUnknown(" + logger + ", " + EscapeStringLiteral(method.MethodName) + ", "
+                + placeholder.ParamName + ", " + EscapeStringLiteral(string.Join("\n", known)) + (method.ReturnsAggregate ? ", Aggregates.ColumnNames" : string.Empty) + ");");
         }
     }
 

@@ -117,7 +117,7 @@ internal static class AttributeSource
             }
 
             // v3.3 PR#17 H-11: opt-in で Repository クラスの ILogger field/property に貼る marker。
-            // attribute 付きメンバーが見つかった場合のみ、 各 method の emit に LoggerMessage 経路の partial method 宣言と
+            // attribute 付きメンバーが見つかった場合のみ、 各 method の emit に LoggerMessage.Define の delegate 宣言と
             // 呼び出しを emit する (CTO 確定: 自動検出はしない、 誤検出防止)。
             // 対象型は Microsoft.Extensions.Logging.ILogger / ILogger<T>。 同一 Repository 内 1 件のみ有効。
             [global::System.AttributeUsage(global::System.AttributeTargets.Field | global::System.AttributeTargets.Property, AllowMultiple = false, Inherited = false)]

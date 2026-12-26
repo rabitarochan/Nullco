@@ -37,6 +37,7 @@ v3 までの Nullco は「SQL を属性で書く」ことに集中し、 汎用 
 | D-7 | 1 集約の書き込みは、 外側の transaction が無ければ自前で開始する | 子の書き込みに失敗しても集約が壊れない |
 | D-8 | `DateTimeOffset` は PostgreSQL では UTC に変換して保存する | `timestamptz` は offset を持たず、 Npgsql が UTC 以外を拒否する |
 | D-9 | `DateOnly` / `TimeOnly` は SQLite 以外で driver の型変換に任せる | date 型の列に文字列を渡せない DB がある |
+| D-10 | `ORDER BY {@name}` の列の不一致は警告にとどめ、 SQL は止めない (NULL021 と logger) | entity に無い列や式での並べ替えも正しい使い方で、 列の一覧だけでは誤りと断定できない |
 
 netstandard2.0 だけを対象とする方針 (ADR 001) は変えていない。 このため、 非同期メソッドでも transaction の開始と commit は同期 API を呼ぶ。
 

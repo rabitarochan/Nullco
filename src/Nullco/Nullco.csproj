@@ -50,6 +50,11 @@
     </ItemGroup>
 
     <ItemGroup>
+        <!-- generator は Abstractions を実行時に参照できないため、 検査規則は source を共有する -->
+        <Compile Include="..\Nullco.Abstractions\Execution\OrderByText.cs" Link="Analyzers\OrderByText.cs" />
+    </ItemGroup>
+
+    <ItemGroup>
         <InternalsVisibleTo Include="Nullco.Tests" />
     </ItemGroup>
 
