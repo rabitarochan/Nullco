@@ -114,146 +114,61 @@ public class ObservabilityEmitTests
         return writer.ToString();
     }
 
-    // ---------- Activity preamble ----------
+    // ---------- 計測の開始 ----------
 
     [Fact]
-    public void Default_options_emit_NullcoActivity_StartActivity_with_method_name()
+    public void Default_options_start_a_scope_with_method_dialect_and_operation()
     {
+        // 記録する内容は NullcoQueryScopeTests で確かめる
+        Assert.Contains("using var scope = global::Nullco.Abstractions.NullcoQueryScope.Start(\"\", \"Count\", \"other\", \"SELECT\");", EmitWithOptions(SyncScalarMethod(), NullcoBuildOptions.Empty));
+        Assert.Contains("\"DELETE\");", EmitWithOptions(SyncNonQueryMethod(), NullcoBuildOptions.Empty));
+        Assert.Contains("NullcoQueryScope.Start(\"\", \"FindById\", ", EmitWithOptions(SyncSingleEntityMethod(), NullcoBuildOptions.Empty));
+    }
+
+    [Fact]
+    public void Default_options_record_the_executed_sql()
+    {
+        // 動的 SQL でも実際に発行される文字列が残るよう、 CommandText を確定した後に記録する
         var output = EmitWithOptions(SyncScalarMethod(), NullcoBuildOptions.Empty);
 
-        Assert.Contains("global::Nullco.Abstractions.NullcoActivity.Source.StartActivity(\"Count\")", output);
+        Assert.Contains("scope.SetStatement(cmd.CommandText);", output);
+        Assert.True(output.IndexOf("cmd.CommandText = ", System.StringComparison.Ordinal) < output.IndexOf("scope.SetStatement(", System.StringComparison.Ordinal));
     }
 
     [Fact]
-    public void Default_options_emit_db_system_tag_from_dialect()
+    public void Default_options_record_the_exception_and_rethrow()
     {
-        var output = EmitWithOptions(SyncScalarMethod(), NullcoBuildOptions.Empty);
+        var output = GeneratedText.SingleLine(EmitWithOptions(SyncSingleEntityMethod(), NullcoBuildOptions.Empty));
 
-        Assert.Contains(".SetTag(\"db.system\",", output);
+        Assert.Contains("catch (global::System.Exception ex) { scope.Fail(ex); throw; }", output);
     }
 
-    [Fact]
-    public void Default_options_emit_db_statement_tag_from_cmd_CommandText()
-    {
-        // v3.3 PR#17 H-11: db.statement は cmd.CommandText 確定後に値を読んで SetTag するため、
-        // 動的 SQL (structural fragment 等) でも実際に発行される文字列が tracer に渡る。
-        var output = EmitWithOptions(SyncScalarMethod(), NullcoBuildOptions.Empty);
-
-        Assert.Contains(".SetTag(\"db.statement\", cmd.CommandText)", output);
-    }
+    // ---------- AsyncEnumerable ----------
 
     [Fact]
-    public void Default_options_emit_db_operation_tag_with_SELECT_for_scalar_select()
-    {
-        var output = EmitWithOptions(SyncScalarMethod(), NullcoBuildOptions.Empty);
-
-        Assert.Contains(".SetTag(\"db.operation\", \"SELECT\")", output);
-    }
-
-    [Fact]
-    public void Default_options_emit_db_operation_tag_with_DELETE_for_delete()
-    {
-        var output = EmitWithOptions(SyncNonQueryMethod(), NullcoBuildOptions.Empty);
-
-        Assert.Contains(".SetTag(\"db.operation\", \"DELETE\")", output);
-    }
-
-    [Fact]
-    public void Default_options_emit_nullco_method_tag()
-    {
-        var output = EmitWithOptions(SyncSingleEntityMethod(), NullcoBuildOptions.Empty);
-
-        Assert.Contains(".SetTag(\"nullco.method\", \"FindById\")", output);
-    }
-
-    [Fact]
-    public void Default_options_emit_Stopwatch_and_metric_tags()
-    {
-        var output = EmitWithOptions(SyncSingleEntityMethod(), NullcoBuildOptions.Empty);
-
-        Assert.Contains("global::System.Diagnostics.Stopwatch.StartNew()", output);
-        // metric tags 配列 (dialect, method 名等のタグ)
-        Assert.Contains("global::System.Collections.Generic.KeyValuePair<string, object?>", output);
-    }
-
-    [Fact]
-    public void Default_options_emit_try_catch_finally_for_sync_single_entity()
-    {
-        var output = EmitWithOptions(SyncSingleEntityMethod(), NullcoBuildOptions.Empty);
-
-        Assert.Contains("try", output);
-        Assert.Contains("catch", output);
-        Assert.Contains("finally", output);
-        Assert.Contains("throw;", output);
-    }
-
-    [Fact]
-    public void Default_options_emit_QueriesErrors_Add_in_catch_block()
-    {
-        var output = EmitWithOptions(SyncSingleEntityMethod(), NullcoBuildOptions.Empty);
-
-        Assert.Contains("global::Nullco.Abstractions.NullcoMetrics.QueriesErrors.Add(1,", output);
-    }
-
-    [Fact]
-    public void Default_options_emit_QueryDuration_Record_in_finally_block()
-    {
-        var output = EmitWithOptions(SyncSingleEntityMethod(), NullcoBuildOptions.Empty);
-
-        Assert.Contains("global::Nullco.Abstractions.NullcoMetrics.QueryDuration.Record(", output);
-        Assert.Contains("global::Nullco.Abstractions.NullcoMetrics.QueriesTotal.Add(1,", output);
-    }
-
-    [Fact]
-    public void Default_options_emit_SetStatus_Error_in_catch_block()
-    {
-        var output = EmitWithOptions(SyncSingleEntityMethod(), NullcoBuildOptions.Empty);
-
-        Assert.Contains("SetStatus(global::System.Diagnostics.ActivityStatusCode.Error", output);
-        Assert.Contains(".SetTag(\"error\", true)", output);
-    }
-
-    // ---------- AsyncEnumerable (try/finally only) ----------
-
-    [Fact]
-    public void AsyncEnumerable_emits_try_finally_without_catch_because_yield_return_disallows_catch()
+    public void AsyncEnumerable_has_no_catch_because_yield_return_disallows_it()
     {
         var output = EmitWithOptions(AsyncEnumerableMethod(), NullcoBuildOptions.Empty);
 
-        Assert.Contains("try", output);
-        Assert.Contains("finally", output);
-        // yield return がある場合 try/catch は使えない仕様 → catch を emit しない
-        // (catch 内の throw; / QueriesErrors.Add も emit 不要)
-        Assert.DoesNotContain("catch (global::System.Exception", output);
-    }
-
-    [Fact]
-    public void AsyncEnumerable_emits_yield_return_inside_try_block()
-    {
-        var output = EmitWithOptions(AsyncEnumerableMethod(), NullcoBuildOptions.Empty);
-
+        Assert.Contains("using var scope = ", output);
+        Assert.Contains("\"StreamAll\"", output);
         Assert.Contains("yield return", output);
-        // try ブロック内に Activity StartActivity がある
-        Assert.Contains("StartActivity(\"StreamAll\")", output);
+        Assert.Contains("scope.SetRowCount(rowCount);", output);
+        Assert.DoesNotContain("catch", output);
     }
 
-    // ---------- 集計タグ ----------
+    // ---------- 件数 ----------
 
     [Fact]
-    public void Collection_method_emits_nullco_row_count_tag_before_return()
+    public void Collection_method_records_row_count_before_return()
     {
-        var output = EmitWithOptions(SyncCollectionMethod(), NullcoBuildOptions.Empty);
-
-        Assert.Contains(".SetTag(\"nullco.row.count\", __result.Count)", output);
+        Assert.Contains("scope.SetRowCount(result.Count);", EmitWithOptions(SyncCollectionMethod(), NullcoBuildOptions.Empty));
     }
 
     [Fact]
-    public void NonQuery_with_return_emits_nullco_rows_affected_tag()
+    public void NonQuery_with_return_records_rows_affected()
     {
-        var output = EmitWithOptions(SyncNonQueryMethod(), NullcoBuildOptions.Empty);
-
-        // ExecuteNonQuery の戻り値 (affected rows) を tag に詰める
-        Assert.Contains(".SetTag(\"nullco.rows.affected\"", output);
+        Assert.Contains("scope.SetRowsAffected(result);", EmitWithOptions(SyncNonQueryMethod(), NullcoBuildOptions.Empty));
     }
 
     // ---------- MSBuild プロパティ ----------
@@ -264,10 +179,8 @@ public class ObservabilityEmitTests
         var options = NullcoBuildOptions.Empty with { EmitSqlInActivity = false };
         var output = EmitWithOptions(SyncScalarMethod(), options);
 
-        Assert.DoesNotContain(".SetTag(\"db.statement\"", output);
-        Assert.Contains(".SetTag(\"db.system\"", output);
-        Assert.Contains(".SetTag(\"db.operation\"", output);
-        Assert.Contains(".SetTag(\"nullco.method\"", output);
+        Assert.DoesNotContain("SetStatement", output);
+        Assert.Contains("NullcoQueryScope.Start(", output);
     }
 
     [Fact]
@@ -276,10 +189,8 @@ public class ObservabilityEmitTests
         var options = NullcoBuildOptions.Empty with { EmitObservability = false };
         var output = EmitWithOptions(SyncScalarMethod(), options);
 
-        Assert.DoesNotContain("NullcoActivity", output);
-        Assert.DoesNotContain("NullcoMetrics", output);
-        Assert.DoesNotContain("Stopwatch", output);
-        Assert.DoesNotContain("StartActivity", output);
+        Assert.DoesNotContain("NullcoQueryScope", output);
+        Assert.DoesNotContain("scope", output);
     }
 
     [Fact]
@@ -289,7 +200,7 @@ public class ObservabilityEmitTests
         var output = EmitWithOptions(SyncSingleEntityMethod(), options);
 
         // observability off の場合は wrapping 自体しない (regression 防止用 escape hatch)
-        Assert.DoesNotContain("__nullcoActivity", output);
-        Assert.DoesNotContain("__nullcoSw", output);
+        Assert.DoesNotContain("try", output);
+        Assert.DoesNotContain("catch", output);
     }
 }

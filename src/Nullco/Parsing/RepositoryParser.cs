@@ -13,7 +13,8 @@ internal static class RepositoryParser
         EquatableArray<QueryMethodModel> methods,
         EquatableArray<DiagnosticInfo> extraDiagnostics = default,
         string? dialectName = null,
-        string? loggerFieldName = null)
+        string? loggerFieldName = null,
+        ReservedNames? reservedNames = null)
     {
         var diags = new List<DiagnosticInfo>();
         if (connection.Diagnostic is { } d)
@@ -43,6 +44,7 @@ internal static class RepositoryParser
             NamedConnections: connection.Named.Length == 0 ? EquatableArray<ConnectionMember>.Empty : connection.Named,
             IsConnectionFactory: connection.IsFactory,
             // v3.3 PR#17 H-11: [NullcoLogger] field/property 名 (resolver で検出済、 null なら opt-out)。
-            LoggerFieldName: loggerFieldName);
+            LoggerFieldName: loggerFieldName,
+            ReservedNames: reservedNames);
     }
 }

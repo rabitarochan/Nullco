@@ -59,8 +59,8 @@ public class DynamicWhereEmitTests
         MethodEmitter.Emit(writer, SearchUsersMethod(), DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("var __sb = new global::System.Text.StringBuilder();", output);
-        Assert.Contains("cmd.CommandText = __sb.ToString();", output);
+        Assert.Contains("var sql = new global::System.Text.StringBuilder();", output);
+        Assert.Contains("cmd.CommandText = sql.ToString();", output);
     }
 
     [Fact]
@@ -71,7 +71,7 @@ public class DynamicWhereEmitTests
         MethodEmitter.Emit(writer, SearchUsersMethod(), DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("__sb.Append(\"SELECT id, name, status FROM users WHERE 1=1 \");", output);
+        Assert.Contains("sql.Append(\"SELECT id, name, status FROM users WHERE 1=1 \");", output);
     }
 
     [Fact]
@@ -83,9 +83,9 @@ public class DynamicWhereEmitTests
 
         var output = writer.ToString();
         Assert.Contains("if (name != null)", output);
-        Assert.Contains("__sb.Append(\" AND name = @name \");", output);
+        Assert.Contains("sql.Append(\" AND name = @name \");", output);
         Assert.Contains("if (status != null)", output);
-        Assert.Contains("__sb.Append(\" AND status = @status \");", output);
+        Assert.Contains("sql.Append(\" AND status = @status \");", output);
     }
 
     [Fact]
@@ -99,9 +99,9 @@ public class DynamicWhereEmitTests
         // The "name" parameter binding should be inside an if (name != null) block
         // because @name only appears inside the if-block, not in static SQL
         Assert.Contains("if (name != null)", output);
-        Assert.Contains("pName.ParameterName = \"@name\";", output);
+        Assert.Contains("NullcoDbParameter.Add(cmd, \"@name\", ", output);
         Assert.Contains("if (status != null)", output);
-        Assert.Contains("pStatus.ParameterName = \"@status\";", output);
+        Assert.Contains("NullcoDbParameter.Add(cmd, \"@status\", ", output);
     }
 
     [Fact]
@@ -138,10 +138,10 @@ public class DynamicWhereEmitTests
         var output = writer.ToString();
         // The bind for "id" should NOT be inside if (...)
         // Find the line with pId.ParameterName and verify it is not preceded by an if-block header that is currently open
-        Assert.Contains("pId.ParameterName = \"@id\";", output);
+        Assert.Contains("NullcoDbParameter.Add(cmd, \"@id\", ", output);
         // The bind for "name" must be inside if (name != null)
         Assert.Contains("if (name != null)", output);
-        Assert.Contains("pName.ParameterName = \"@name\";", output);
+        Assert.Contains("NullcoDbParameter.Add(cmd, \"@name\", ", output);
     }
 
     [Fact]
@@ -171,7 +171,7 @@ public class DynamicWhereEmitTests
         MethodEmitter.Emit(writer, method, DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.DoesNotContain("__sb", output);
+        Assert.DoesNotContain("sql", output);
         Assert.Contains("cmd.CommandText = \"SELECT id, name, status FROM users WHERE id = @id\";", output);
     }
 }

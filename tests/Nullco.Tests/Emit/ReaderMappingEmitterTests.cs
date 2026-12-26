@@ -24,8 +24,8 @@ public class ReaderMappingEmitterTests
 
         var output = writer.ToString();
         Assert.Contains("new global::Sample.User(", output);
-        Assert.Contains("reader.GetInt32(o0)", output);
-        Assert.Contains("reader.GetString(o1)", output);
+        Assert.Contains("reader.GetInt32(idColumn)", output);
+        Assert.Contains("reader.GetString(nameColumn)", output);
     }
 
     [Fact]
@@ -39,7 +39,7 @@ public class ReaderMappingEmitterTests
         ReaderMappingEmitter.Emit(writer, entity, "reader");
 
         var output = writer.ToString();
-        Assert.Contains("reader.IsDBNull(o1) ? null : reader.GetString(o1)", output);
+        Assert.Contains("reader.IsDBNull(emailColumn) ? null : reader.GetString(emailColumn)", output);
     }
 
     [Fact]
@@ -55,8 +55,8 @@ public class ReaderMappingEmitterTests
         var output = writer.ToString();
         Assert.Contains("new global::Sample.User", output);
         Assert.Contains("{", output);
-        Assert.Contains("Id = reader.GetInt32(o0)", output);
-        Assert.Contains("Name = reader.GetString(o1)", output);
+        Assert.Contains("Id = reader.GetInt32(idColumn)", output);
+        Assert.Contains("Name = reader.GetString(nameColumn)", output);
         Assert.Contains("}", output);
     }
 
@@ -73,8 +73,8 @@ public class ReaderMappingEmitterTests
             ctorArgCount: 2);
 
         var output = writer.ToString();
-        Assert.Contains("new global::Sample.User(reader.GetInt32(o0), reader.GetString(o1))", output);
-        Assert.Contains("Email = reader.IsDBNull(o2) ? null : reader.GetString(o2)", output);
+        Assert.Contains("new global::Sample.User(reader.GetInt32(idColumn), reader.GetString(nameColumn))", GeneratedText.SingleLine(output));
+        Assert.Contains("Email = reader.IsDBNull(emailColumn) ? null : reader.GetString(emailColumn)", output);
     }
 
     [Fact]
@@ -89,7 +89,7 @@ public class ReaderMappingEmitterTests
 
         var output = writer.ToString();
         Assert.Contains("while (reader.Read())", output);
-        Assert.Contains("__result.Add(new global::Sample.User(reader.GetInt32(o0), reader.GetString(o1)))", output);
+        Assert.Contains("__result.Add(new global::Sample.User(reader.GetInt32(idColumn), reader.GetString(nameColumn)))", GeneratedText.SingleLine(output));
     }
 
     [Fact]
@@ -103,7 +103,7 @@ public class ReaderMappingEmitterTests
 
         var output = writer.ToString();
         Assert.Contains("while (await reader.ReadAsync(ct).ConfigureAwait(false))", output);
-        Assert.Contains("__result.Add(new global::Sample.User(reader.GetInt32(o0)))", output);
+        Assert.Contains("__result.Add(new global::Sample.User(reader.GetInt32(idColumn)))", GeneratedText.SingleLine(output));
     }
 
     [Theory]
@@ -126,7 +126,7 @@ public class ReaderMappingEmitterTests
 
         ReaderMappingEmitter.Emit(writer, entity, "reader");
 
-        Assert.Contains(expectedMethod + "(o0)", writer.ToString());
+        Assert.Contains(expectedMethod + "(vColumn)", writer.ToString());
     }
 
     [Fact]
@@ -138,7 +138,7 @@ public class ReaderMappingEmitterTests
 
         ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance);
 
-        Assert.Contains("(global::Sample.Status)reader.GetInt32(o0)", writer.ToString());
+        Assert.Contains("(global::Sample.Status)reader.GetInt32(statusColumn)", writer.ToString());
     }
 
     [Fact]
@@ -150,7 +150,7 @@ public class ReaderMappingEmitterTests
 
         ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance);
 
-        Assert.Contains("global::System.Guid.Parse(reader.GetString(o0))", writer.ToString());
+        Assert.Contains("global::System.Guid.Parse(reader.GetString(gColumn))", writer.ToString());
     }
 
     [Fact]
@@ -163,7 +163,7 @@ public class ReaderMappingEmitterTests
         ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance);
 
         var output = writer.ToString();
-        Assert.Contains("global::System.DateOnly.ParseExact(reader.GetString(o0), \"yyyy-MM-dd\", global::System.Globalization.CultureInfo.InvariantCulture)", output);
+        Assert.Contains("global::System.DateOnly.ParseExact(reader.GetString(dColumn), \"yyyy-MM-dd\", global::System.Globalization.CultureInfo.InvariantCulture)", output);
     }
 
     [Fact]
@@ -176,7 +176,7 @@ public class ReaderMappingEmitterTests
         ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance);
 
         var output = writer.ToString();
-        Assert.Contains("global::System.TimeOnly.ParseExact(reader.GetString(o0), \"HH:mm:ss.fffffff\", global::System.Globalization.CultureInfo.InvariantCulture)", output);
+        Assert.Contains("global::System.TimeOnly.ParseExact(reader.GetString(tColumn), \"HH:mm:ss.fffffff\", global::System.Globalization.CultureInfo.InvariantCulture)", output);
     }
 
     [Fact]
@@ -189,7 +189,7 @@ public class ReaderMappingEmitterTests
         ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance);
 
         var output = writer.ToString();
-        Assert.Contains("global::System.DateTimeOffset.Parse(reader.GetString(o0), global::System.Globalization.CultureInfo.InvariantCulture, global::System.Globalization.DateTimeStyles.RoundtripKind)", output);
+        Assert.Contains("global::System.DateTimeOffset.Parse(reader.GetString(cColumn), global::System.Globalization.CultureInfo.InvariantCulture, global::System.Globalization.DateTimeStyles.RoundtripKind)", output);
     }
 
     [Fact]
@@ -201,7 +201,7 @@ public class ReaderMappingEmitterTests
 
         ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance);
 
-        Assert.Contains("reader.GetInt32(o0) != 0", writer.ToString());
+        Assert.Contains("reader.GetInt32(fColumn) != 0", writer.ToString());
     }
 
     [Fact]
@@ -213,7 +213,7 @@ public class ReaderMappingEmitterTests
 
         ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance);
 
-        Assert.Contains("global::System.DateTime.Parse(reader.GetString(o0), global::System.Globalization.CultureInfo.InvariantCulture, global::System.Globalization.DateTimeStyles.RoundtripKind)", writer.ToString());
+        Assert.Contains("global::System.DateTime.Parse(reader.GetString(cColumn), global::System.Globalization.CultureInfo.InvariantCulture, global::System.Globalization.DateTimeStyles.RoundtripKind)", writer.ToString());
     }
 
     [Fact]
@@ -225,7 +225,7 @@ public class ReaderMappingEmitterTests
 
         ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance);
 
-        Assert.Contains("decimal.Parse(reader.GetString(o0), global::System.Globalization.CultureInfo.InvariantCulture)", writer.ToString());
+        Assert.Contains("decimal.Parse(reader.GetString(pColumn), global::System.Globalization.CultureInfo.InvariantCulture)", writer.ToString());
     }
 
     [Fact]
@@ -238,8 +238,8 @@ public class ReaderMappingEmitterTests
         ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance);
 
         var output = writer.ToString();
-        Assert.Contains("reader.IsDBNull(o0)", output);
-        Assert.Contains("global::System.Guid.Parse(reader.GetString(o0))", output);
+        Assert.Contains("reader.IsDBNull(gColumn)", output);
+        Assert.Contains("global::System.Guid.Parse(reader.GetString(gColumn))", output);
     }
 
     [Fact]
@@ -254,7 +254,7 @@ public class ReaderMappingEmitterTests
 
         ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: DefaultDialect.Instance);
 
-        Assert.Contains("reader.GetGuid(o0)", writer.ToString());
+        Assert.Contains("reader.GetGuid(gColumn)", writer.ToString());
     }
 
     [Fact]
@@ -266,7 +266,7 @@ public class ReaderMappingEmitterTests
 
         ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: DefaultDialect.Instance);
 
-        Assert.Contains("reader.GetBoolean(o0)", writer.ToString());
+        Assert.Contains("reader.GetBoolean(fColumn)", writer.ToString());
     }
 
     [Fact]
@@ -279,7 +279,7 @@ public class ReaderMappingEmitterTests
 
         ReaderMappingEmitter.Emit(writer, entity, "reader");
 
-        Assert.Contains("reader.GetInt32(o0)", writer.ToString());
+        Assert.Contains("reader.GetInt32(idColumn)", writer.ToString());
     }
 
     // ---------- v3.4 PR#23 Bug 1 (N-9): char TextStored は __NullcoCharFromText 経由で空文字 safe にする ----------
@@ -296,8 +296,8 @@ public class ReaderMappingEmitterTests
         ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance);
 
         var output = writer.ToString();
-        Assert.Contains("__NullcoCharFromText(reader.GetString(o0))", output);
-        Assert.DoesNotContain("reader.GetString(o0)[0]", output);
+        Assert.Contains("__NullcoCharFromText(reader.GetString(cColumn))", output);
+        Assert.DoesNotContain("reader.GetString(cColumn)[0]", output);
     }
 
     [Fact]
@@ -310,8 +310,8 @@ public class ReaderMappingEmitterTests
         ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance);
 
         var output = writer.ToString();
-        Assert.Contains("reader.IsDBNull(o0)", output);
-        Assert.Contains("__NullcoCharFromText(reader.GetString(o0))", output);
-        Assert.DoesNotContain("reader.GetString(o0)[0]", output);
+        Assert.Contains("reader.IsDBNull(cColumn)", output);
+        Assert.Contains("__NullcoCharFromText(reader.GetString(cColumn))", output);
+        Assert.DoesNotContain("reader.GetString(cColumn)[0]", output);
     }
 }

@@ -95,6 +95,6 @@ public class SignaturePreservationTests : GeneratorTestBase
 
         var tree = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
         var text = tree.GetText().ToString();
-        Assert.Contains("FindAsync(int id, global::System.Data.Common.DbTransaction? tx, global::System.Threading.CancellationToken ct)", text);
+        Assert.Contains("FindAsync(int id, DbTransaction? tx, CancellationToken ct)", text);
     }
 }

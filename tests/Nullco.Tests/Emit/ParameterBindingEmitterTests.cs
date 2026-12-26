@@ -18,10 +18,7 @@ public class ParameterBindingEmitterTests
         ParameterBindingEmitter.Emit(writer, parameters, DefaultDialect.Instance, "cmd");
 
         var output = writer.ToString();
-        Assert.Contains("var pId = cmd.CreateParameter();", output);
-        Assert.Contains("pId.ParameterName = \"@id\";", output);
-        Assert.Contains("pId.Value = id;", output);
-        Assert.Contains("cmd.Parameters.Add(pId);", output);
+        Assert.Contains("NullcoDbParameter.Add(cmd, \"@id\", id);", output);
     }
 
     [Fact]
@@ -36,7 +33,7 @@ public class ParameterBindingEmitterTests
         ParameterBindingEmitter.Emit(writer, parameters, DefaultDialect.Instance, "cmd");
 
         var output = writer.ToString();
-        Assert.Contains("pEmail.Value = (object?)email ?? global::System.DBNull.Value;", output);
+        Assert.Contains(", email);", output);
     }
 
     [Fact]
@@ -61,13 +58,9 @@ public class ParameterBindingEmitterTests
         ParameterBindingEmitter.Emit(writer, parameters, DefaultDialect.Instance, "cmd");
 
         var output = writer.ToString();
-        Assert.Contains("pUser_Id.ParameterName = \"@id\";", output);
-        Assert.Contains("pUser_Id.Value = user.Id;", output);
-        Assert.Contains("pUser_Name.ParameterName = \"@name\";", output);
-        Assert.Contains("pUser_Name.Value = user.Name;", output);
-        Assert.Contains("pUser_Email.ParameterName = \"@email\";", output);
-        Assert.Contains("pUser_Email.Value = (object?)user.Email ?? global::System.DBNull.Value;", output);
-        Assert.Contains("cmd.Parameters.Add(pUser_Id);", output);
+        Assert.Contains("NullcoDbParameter.Add(cmd, \"@id\", user.Id);", output);
+        Assert.Contains("NullcoDbParameter.Add(cmd, \"@name\", user.Name);", output);
+        Assert.Contains("NullcoDbParameter.Add(cmd, \"@email\", user.Email);", output);
     }
 
     [Fact]
@@ -83,7 +76,7 @@ public class ParameterBindingEmitterTests
         ParameterBindingEmitter.Emit(writer, parameters, SqliteDialect.Instance, "cmd");
 
         var output = writer.ToString();
-        Assert.Contains("pStatus.Value = (int)status;", output);
+        Assert.Contains(", (int)status);", output);
     }
 
     [Fact]
@@ -97,7 +90,7 @@ public class ParameterBindingEmitterTests
 
         ParameterBindingEmitter.Emit(writer, parameters, SqliteDialect.Instance, "cmd");
 
-        Assert.Contains("pId.Value = id.ToString(\"D\");", writer.ToString());
+        Assert.Contains(", id.ToString(\"D\"));", writer.ToString());
     }
 
     [Fact]
@@ -111,7 +104,7 @@ public class ParameterBindingEmitterTests
 
         ParameterBindingEmitter.Emit(writer, parameters, SqliteDialect.Instance, "cmd");
 
-        Assert.Contains("pD.Value = d.ToString(\"yyyy-MM-dd\", global::System.Globalization.CultureInfo.InvariantCulture);", writer.ToString());
+        Assert.Contains(", d.ToString(\"yyyy-MM-dd\", global::System.Globalization.CultureInfo.InvariantCulture));", writer.ToString());
     }
 
     [Fact]
@@ -125,7 +118,7 @@ public class ParameterBindingEmitterTests
 
         ParameterBindingEmitter.Emit(writer, parameters, SqliteDialect.Instance, "cmd");
 
-        Assert.Contains("pT.Value = t.ToString(\"HH:mm:ss.fffffff\", global::System.Globalization.CultureInfo.InvariantCulture);", writer.ToString());
+        Assert.Contains(", t.ToString(\"HH:mm:ss.fffffff\", global::System.Globalization.CultureInfo.InvariantCulture));", writer.ToString());
     }
 
     [Fact]
@@ -139,7 +132,7 @@ public class ParameterBindingEmitterTests
 
         ParameterBindingEmitter.Emit(writer, parameters, SqliteDialect.Instance, "cmd");
 
-        Assert.Contains("pC.Value = c.ToString(\"O\", global::System.Globalization.CultureInfo.InvariantCulture);", writer.ToString());
+        Assert.Contains(", c.ToString(\"O\", global::System.Globalization.CultureInfo.InvariantCulture));", writer.ToString());
     }
 
     [Fact]
@@ -153,7 +146,7 @@ public class ParameterBindingEmitterTests
 
         ParameterBindingEmitter.Emit(writer, parameters, SqliteDialect.Instance, "cmd");
 
-        Assert.Contains("pFlag.Value = flag ? 1 : 0;", writer.ToString());
+        Assert.Contains(", flag ? 1 : 0);", writer.ToString());
     }
 
     [Fact]
@@ -168,7 +161,7 @@ public class ParameterBindingEmitterTests
         ParameterBindingEmitter.Emit(writer, parameters, SqliteDialect.Instance, "cmd");
 
         var output = writer.ToString();
-        Assert.Contains("pId.Value = id.HasValue ? (object)id.Value.ToString(\"D\") : global::System.DBNull.Value;", output);
+        Assert.Contains(", id.HasValue ? (object)(id.Value.ToString(\"D\")) : null);", output);
     }
 
     [Fact]
@@ -184,7 +177,7 @@ public class ParameterBindingEmitterTests
         ParameterBindingEmitter.Emit(writer, parameters, SqliteDialect.Instance, "cmd");
 
         var output = writer.ToString();
-        Assert.Contains("pStatus.Value = status.HasValue ? (object)(int)status.Value : global::System.DBNull.Value;", output);
+        Assert.Contains(", status.HasValue ? (object)((int)status.Value) : null);", output);
     }
 
     [Fact]
@@ -199,7 +192,7 @@ public class ParameterBindingEmitterTests
 
         ParameterBindingEmitter.Emit(writer, parameters, SqliteDialect.Instance, "cmd");
 
-        Assert.Contains("pName.Value = (object?)name ?? global::System.DBNull.Value;", writer.ToString());
+        Assert.Contains(", name);", writer.ToString());
     }
 
     [Fact]
@@ -224,8 +217,8 @@ public class ParameterBindingEmitterTests
         ParameterBindingEmitter.Emit(writer, parameters, SqliteDialect.Instance, "cmd");
 
         var output = writer.ToString();
-        Assert.Contains("pUser_Id.Value = user.Id;", output);
-        Assert.Contains("pUser_Status.Value = (int)user.Status;", output);
+        Assert.Contains(", user.Id);", output);
+        Assert.Contains(", (int)user.Status);", output);
     }
 
     [Fact]
@@ -240,7 +233,7 @@ public class ParameterBindingEmitterTests
 
         ParameterBindingEmitter.Emit(writer, parameters, DefaultDialect.Instance, "cmd");
 
-        Assert.Contains("pId.Value = id;", writer.ToString());
+        Assert.Contains(", id);", writer.ToString());
     }
 
     [Fact]
@@ -256,8 +249,8 @@ public class ParameterBindingEmitterTests
         ParameterBindingEmitter.Emit(writer, parameters, DefaultDialect.Instance, "cmd");
 
         var output = writer.ToString();
-        var idx1 = output.IndexOf("pId.ParameterName", System.StringComparison.Ordinal);
-        var idx2 = output.IndexOf("pName.ParameterName", System.StringComparison.Ordinal);
+        var idx1 = output.IndexOf("\"@id\"", System.StringComparison.Ordinal);
+        var idx2 = output.IndexOf("\"@name\"", System.StringComparison.Ordinal);
         Assert.True(idx1 >= 0 && idx2 >= 0);
         Assert.True(idx1 < idx2);
     }

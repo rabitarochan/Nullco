@@ -18,8 +18,8 @@ internal sealed class SqlServerDialect : IDialect
 
     public string QuoteIdentifier(string identifier) => "[" + identifier + "]";
 
-    public string FormatLimitClause(string limitExpression, string offsetExpression) =>
-        "\"OFFSET \" + " + offsetExpression + " + \" ROWS FETCH NEXT \" + " + limitExpression + " + \" ROWS ONLY\"";
+    public string FormatLimitClause(string limit, string offset) =>
+        "OFFSET " + offset + " ROWS FETCH NEXT " + limit + " ROWS ONLY";
 
     // v3.4 hotfix-A: SqlServer は derived table alias の前に AS を許容するため既存挙動を維持。
     public bool SubqueryAliasUsesAs => true;

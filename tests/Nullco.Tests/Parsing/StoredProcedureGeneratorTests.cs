@@ -41,7 +41,7 @@ public class StoredProcedureGeneratorTests : GeneratorTestBase
         var text = tree.GetText().ToString();
 
         Assert.Contains("cmd.CommandText = \"sp_get_user\";", text);
-        Assert.Contains("cmd.CommandType = global::System.Data.CommandType.StoredProcedure;", text);
+        Assert.Contains("cmd.CommandType = CommandType.StoredProcedure;", text);
         Assert.Contains("GetUserAsync", text);
     }
 
@@ -70,10 +70,10 @@ public class StoredProcedureGeneratorTests : GeneratorTestBase
         var text = tree.GetText().ToString();
 
         Assert.Contains("cmd.CommandText = \"sp_insert_user\";", text);
-        Assert.Contains("cmd.CommandType = global::System.Data.CommandType.StoredProcedure;", text);
+        Assert.Contains("cmd.CommandType = CommandType.StoredProcedure;", text);
         // v3.3 PR#17 H-11: rows.affected tag emit のため 2 段化
-        Assert.Contains("var __result = cmd.ExecuteNonQuery();", text);
-        Assert.Contains("return __result;", text);
+        Assert.Contains("var result = cmd.ExecuteNonQuery();", text);
+        Assert.Contains("return result;", text);
     }
 
     [Fact]
@@ -104,7 +104,7 @@ public class StoredProcedureGeneratorTests : GeneratorTestBase
         var text = tree.GetText().ToString();
 
         // v3.4 hotfix: SafeAdd 経由 emit
-        Assert.Contains("global::Nullco.Abstractions.NullcoDbParameter.SafeAdd(cmd, totalOut);", text);
+        Assert.Contains("SafeAdd(cmd, totalOut);", text);
         // raw な cmd.Parameters.Add(totalOut) は emit されない
         Assert.DoesNotContain("cmd.Parameters.Add(totalOut);", text);
         // ParameterName / Value は emit されない (caller 責務)
@@ -137,11 +137,11 @@ public class StoredProcedureGeneratorTests : GeneratorTestBase
         var text = tree.GetText().ToString();
 
         // IN scalar は通常の binding
-        Assert.Contains("pId.ParameterName = \"@id\";", text);
+        Assert.Contains("NullcoDbParameter.Add(cmd, \"@id\", ", text);
         // v3.4 hotfix: OUT は SafeAdd 経由
-        Assert.Contains("global::Nullco.Abstractions.NullcoDbParameter.SafeAdd(cmd, totalOut);", text);
+        Assert.Contains("SafeAdd(cmd, totalOut);", text);
         // signature
-        Assert.Contains("global::System.Data.Common.DbParameter totalOut", text);
+        Assert.Contains("DbParameter totalOut", text);
     }
 
     [Fact]
@@ -172,11 +172,11 @@ public class StoredProcedureGeneratorTests : GeneratorTestBase
         var text = tree.GetText().ToString();
 
         Assert.Contains("cmd.CommandText = \"sp_get_user_and_orders\";", text);
-        Assert.Contains("cmd.CommandType = global::System.Data.CommandType.StoredProcedure;", text);
-        Assert.Contains("var __r0 = new global::System.Collections.Generic.List<global::Sample.User>", text);
-        Assert.Contains("var __r1 = new global::System.Collections.Generic.List<global::Sample.Order>", text);
+        Assert.Contains("cmd.CommandType = CommandType.StoredProcedure;", text);
+        Assert.Contains("var result0 = new List<User>", text);
+        Assert.Contains("var result1 = new List<Order>", text);
         Assert.Contains("reader.NextResult();", text);
-        Assert.Contains("return (__r0, __r1);", text);
+        Assert.Contains("return (result0, result1);", text);
     }
 
     [Fact]
@@ -207,9 +207,9 @@ public class StoredProcedureGeneratorTests : GeneratorTestBase
         var tree = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
         var text = tree.GetText().ToString();
 
-        Assert.Contains("cmd.CommandType = global::System.Data.CommandType.StoredProcedure;", text);
+        Assert.Contains("cmd.CommandType = CommandType.StoredProcedure;", text);
         Assert.Contains("await reader.NextResultAsync(ct).ConfigureAwait(false);", text);
-        Assert.Contains("return (__r0, __r1);", text);
+        Assert.Contains("return (result0, result1);", text);
     }
 
     [Fact]
@@ -240,10 +240,10 @@ public class StoredProcedureGeneratorTests : GeneratorTestBase
         var tree = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
         var text = tree.GetText().ToString();
 
-        Assert.Contains("var __r0 = new global::System.Collections.Generic.List<global::Sample.User>", text);
-        Assert.Contains("var __r1 = new global::System.Collections.Generic.List<global::Sample.Order>", text);
-        Assert.Contains("var __r2 = new global::System.Collections.Generic.List<global::Sample.Tag>", text);
-        Assert.Contains("return (__r0, __r1, __r2);", text);
+        Assert.Contains("var result0 = new List<User>", text);
+        Assert.Contains("var result1 = new List<Order>", text);
+        Assert.Contains("var result2 = new List<Tag>", text);
+        Assert.Contains("return (result0, result1, result2);", text);
 
         // NextResult は 2 回 (tuple 要素数 - 1)
         var first = text.IndexOf("reader.NextResult();", System.StringComparison.Ordinal);
@@ -282,7 +282,7 @@ public class StoredProcedureGeneratorTests : GeneratorTestBase
         // SP 名はそのまま CommandText に渡る (placeholder 解釈なし)
         Assert.Contains("cmd.CommandText = \"sp_with_at_signs (@whatever)\";", text);
         // 動的 SQL の StringBuilder 経路に流れていない
-        Assert.DoesNotContain("var __sb = new global::System.Text.StringBuilder();", text);
+        Assert.DoesNotContain("var sql = new global::System.Text.StringBuilder();", text);
     }
 
     [Fact]

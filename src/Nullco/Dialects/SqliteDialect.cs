@@ -14,8 +14,8 @@ internal sealed class SqliteDialect : IDialect
 
     public string QuoteIdentifier(string identifier) => "[" + identifier + "]";
 
-    public string FormatLimitClause(string limitExpression, string offsetExpression) =>
-        "\"LIMIT \" + " + limitExpression + " + \" OFFSET \" + " + offsetExpression;
+    public string FormatLimitClause(string limit, string offset) =>
+        "LIMIT " + limit + " OFFSET " + offset;
 
     // v3.4 hotfix-A: Sqlite は derived table alias の前に AS を許容するため既存挙動を維持。
     public bool SubqueryAliasUsesAs => true;

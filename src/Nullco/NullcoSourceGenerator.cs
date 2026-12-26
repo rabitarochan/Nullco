@@ -56,7 +56,9 @@ public class NullcoSourceGenerator : IIncrementalGenerator
         // options に scanner 結果を合流させる: Custom NamingConvention の型解決状況 + TypeHandler 一覧を持ち回す。
         var optionsProvider = optionsRaw
             .Combine(scanResult)
-            .Select(static (pair, _) => MergeScanIntoOptions(pair.Left, pair.Right));
+            .Select(static (pair, _) => MergeScanIntoOptions(pair.Left, pair.Right))
+            .Combine(context.ParseOptionsProvider)
+            .Select(static (pair, _) => pair.Left with { UseRawStrings = pair.Right is not CSharpParseOptions { LanguageVersion: < LanguageVersion.CSharp11 } });
 
         var namingKindProvider = optionsProvider
             .Select(static (options, _) => options.NamingConventionKind);
@@ -214,7 +216,7 @@ public class NullcoSourceGenerator : IIncrementalGenerator
                 return;
             }
 
-            var source = RepositoryEmitter.Emit(repo, dialect, options);
+            var source = TypeNameShortener.Shorten(RepositoryEmitter.Emit(repo, dialect, options), repo.Namespace, repo.ReservedNames);
 
             var hintName = string.IsNullOrEmpty(repo.Namespace)
                 ? $"{repo.ClassName}.g.cs"
@@ -507,7 +509,7 @@ public class NullcoSourceGenerator : IIncrementalGenerator
         var ns = type.ContainingNamespace is { IsGlobalNamespace: false } nsSym
             ? nsSym.ToDisplayString()
             : string.Empty;
-        return new RepositoryConnection(ns, type.Name, type.Arity, resolution, LoggerFieldName: loggerField);
+        return new RepositoryConnection(ns, type.Name, type.Arity, resolution, LoggerFieldName: loggerField, ReservedNames: ReservedNamesCollector.Collect(type));
     }
 
     private static IEnumerable<RepositoryModel> GroupIntoRepositories(
@@ -569,6 +571,7 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             // connection pipeline で解決済の Resolution を引く。
             // 不一致時 (predicate が partial を要求しているため partial 抜けクラスなど) はフォールバックで欠落扱い
             string? loggerFieldName = null;
+            ReservedNames? reservedNames = null;
             ConnectionResolution connection;
             if (!connectionMap.TryGetValue(key, out var rc))
             {
@@ -578,6 +581,7 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             {
                 connection = rc.Resolution;
                 loggerFieldName = rc.LoggerFieldName;
+                reservedNames = rc.ReservedNames;
             }
 
             // v3.3 PR#16 H-10: 各 method の [NullcoUseConnection("name")] を解決する。
@@ -649,7 +653,8 @@ public class NullcoSourceGenerator : IIncrementalGenerator
                     : new EquatableArray<QueryMethodModel>(methods.ToArray()),
                 extraDiagnostics: extraDiags.Count == 0 ? EquatableArray<DiagnosticInfo>.Empty : new EquatableArray<DiagnosticInfo>(extraDiags.ToArray()),
                 dialectName: first.ContainingDialectName,
-                loggerFieldName: loggerFieldName);
+                loggerFieldName: loggerFieldName,
+                reservedNames: reservedNames);
         }
     }
 }

@@ -15,7 +15,7 @@ internal static class ParameterBindingEmitter
         {
             if (p.Kind == ParameterKind.Scalar)
             {
-                EmitScalar(writer, dialect, cmdVarName, p.Name, p.Name, p.TypeFullName, p.IsNullable, p.IsEnum, localSuffix: Capitalize(p.Name), options, p.EnumUnderlyingTypeFullName);
+                EmitScalar(writer, dialect, cmdVarName, p.Name, p.Name, p.TypeFullName, p.IsNullable, p.IsEnum, options, p.EnumUnderlyingTypeFullName);
                 continue;
             }
 
@@ -24,8 +24,7 @@ internal static class ParameterBindingEmitter
                 for (var i = 0; i < p.ExpandedProperties.Length; i++)
                 {
                     var prop = p.ExpandedProperties[i];
-                    var localSuffix = Capitalize(p.Name) + "_" + Capitalize(prop.SqlName);
-                    EmitScalar(writer, dialect, cmdVarName, prop.SqlName, prop.AccessExpression, prop.TypeFullName, prop.IsNullable, prop.IsEnum, localSuffix, options, enumUnderlyingTypeFullName: null);
+                    EmitScalar(writer, dialect, cmdVarName, prop.SqlName, prop.AccessExpression, prop.TypeFullName, prop.IsNullable, prop.IsEnum, options, enumUnderlyingTypeFullName: null);
                 }
                 continue;
             }
@@ -57,45 +56,20 @@ internal static class ParameterBindingEmitter
         string typeFullName,
         bool isNullable,
         bool isEnum,
-        string localSuffix,
         NullcoBuildOptions? options,
         string? enumUnderlyingTypeFullName = null)
     {
-        var local = "p" + localSuffix;
-        var placeholder = dialect.ParameterPrefix + sqlName;
-
-        writer.Write("var ").Write(local).Write(" = ").Write(cmdVarName).WriteLine(".CreateParameter();");
-        writer.Write(local).Write(".ParameterName = \"").Write(placeholder).WriteLine("\";");
-
-        // v3.0 H-7: TypeHandler が登録されていれば handler.Set(parameter, value) に切替
+        writer.Write("global::Nullco.Abstractions.NullcoDbParameter.Add(").Write(cmdVarName).Write(", ")
+              .Write(SqlLiteralWriter.Escape(dialect.ParameterPrefix + sqlName)).Write(", ");
         if (options is { } o && TryFindHandler(o.TypeHandlers, typeFullName) is { } handlerTargetType)
         {
-            var fieldName = "__nullcoHandler_" + RepositoryEmitter.SanitizeIdent(handlerTargetType);
-            // 事前に DbType も handler.TargetDbType から設定 (binding 経路の互換性のため)
-            writer.Write(local).Write(".DbType = ").Write(fieldName).WriteLine(".TargetDbType;");
-            if (isNullable)
-            {
-                writer.Write("if (").Write(valueExpression).WriteLine(".HasValue)");
-                using (writer.BeginBlock())
-                {
-                    writer.Write(fieldName).Write(".Set(").Write(local).Write(", ").Write(valueExpression).WriteLine(".Value);");
-                }
-                writer.WriteLine("else");
-                using (writer.BeginBlock())
-                {
-                    writer.Write(local).WriteLine(".Value = global::System.DBNull.Value;");
-                }
-            }
-            else
-            {
-                writer.Write(fieldName).Write(".Set(").Write(local).Write(", ").Write(valueExpression).WriteLine(");");
-            }
-            writer.Write(cmdVarName).Write(".Parameters.Add(").Write(local).WriteLine(");");
-            return;
+            writer.Write(valueExpression).Write(", __nullcoHandler_").Write(RepositoryEmitter.SanitizeIdent(handlerTargetType));
         }
-
-        EmitValueAssignment(writer, dialect, local, valueExpression, typeFullName, isNullable, isEnum, enumUnderlyingTypeFullName);
-        writer.Write(cmdVarName).Write(".Parameters.Add(").Write(local).WriteLine(");");
+        else
+        {
+            writer.Write(BuildValue(dialect, valueExpression, typeFullName, isNullable, isEnum, enumUnderlyingTypeFullName));
+        }
+        writer.WriteLine(");");
     }
 
     private static string? TryFindHandler(EquatableArray<Parsing.TypeHandlerInfo> handlers, string typeFullName)
@@ -110,44 +84,19 @@ internal static class ParameterBindingEmitter
         return null;
     }
 
-    private static void EmitValueAssignment(
-        IndentedWriter writer,
-        IDialect dialect,
-        string local,
-        string valueExpression,
-        string typeFullName,
-        bool isNullable,
-        bool isEnum,
-        string? enumUnderlyingTypeFullName = null)
+    /// <summary>parameter に渡す値の式。 null は実行時に DBNull へ変わる。</summary>
+    private static string BuildValue(IDialect dialect, string valueExpression, string typeFullName, bool isNullable, bool isEnum, string? enumUnderlyingTypeFullName)
     {
         var mapping = dialect.ResolveTypeMapping(typeFullName, isEnum);
         var conversion = TryBuildValueConversion(mapping.StorageKind, typeFullName, isEnum, enumUnderlyingTypeFullName);
-
         if (conversion is null || string.IsNullOrEmpty(mapping.NativeTypeName))
         {
-            // 既存挙動: そのまま渡す
-            if (isNullable)
-            {
-                writer.Write(local).Write(".Value = (object?)").Write(valueExpression).WriteLine(" ?? global::System.DBNull.Value;");
-            }
-            else
-            {
-                writer.Write(local).Write(".Value = ").Write(valueExpression).WriteLine(";");
-            }
-            return;
+            return valueExpression;
         }
-
-        if (isNullable)
-        {
-            // 値型: nullable は HasValue / .Value で分岐 (参照型 string は Native パスなので来ない)
-            var converted = conversion(valueExpression + ".Value");
-            writer.Write(local).Write(".Value = ").Write(valueExpression).Write(".HasValue ? (object)")
-                  .Write(converted).Write(" : global::System.DBNull.Value;").WriteLine();
-        }
-        else
-        {
-            writer.Write(local).Write(".Value = ").Write(conversion(valueExpression)).WriteLine(";");
-        }
+        // 変換が要るのは値型だけなので、 null は HasValue で分ける
+        return isNullable
+            ? valueExpression + ".HasValue ? (object)(" + conversion(valueExpression + ".Value") + ") : null"
+            : conversion(valueExpression);
     }
 
     internal static System.Func<string, string>? TryBuildValueConversion(TypeStorageKind kind, string typeFullName, bool isEnum, string? enumUnderlyingTypeFullName = null)
@@ -198,16 +147,4 @@ internal static class ParameterBindingEmitter
         }
     }
 
-    private static string Capitalize(string s)
-    {
-        if (string.IsNullOrEmpty(s))
-        {
-            return s;
-        }
-        if (char.IsUpper(s[0]))
-        {
-            return s;
-        }
-        return char.ToUpperInvariant(s[0]) + s.Substring(1);
-    }
 }

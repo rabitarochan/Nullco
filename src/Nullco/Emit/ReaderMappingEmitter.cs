@@ -1,3 +1,4 @@
+using Nullco.Aggregates;
 using Nullco.Dialects;
 using Nullco.Models;
 using System.Collections.Generic;
@@ -7,21 +8,83 @@ namespace Nullco.Emit;
 
 internal static class ReaderMappingEmitter
 {
-    public static void Emit(IndentedWriter writer, EntityShapeModel entity, string readerVarName, int? ctorArgCount = null, IDialect? dialect = null, NullcoBuildOptions? options = null)
+    public static void Emit(IndentedWriter writer, EntityShapeModel entity, string readerVarName, int? ctorArgCount = null, IDialect? dialect = null, NullcoBuildOptions? options = null, IReadOnlyList<string>? ordinalNames = null)
     {
-        switch (entity.ConstructionMode)
+        var columns = entity.Columns;
+        var ordinals = ordinalNames ?? OrdinalNames(entity, []);
+        var argumentCount = entity.ConstructionMode switch
         {
-            case EntityConstructionMode.PositionalRecord:
-                EmitCtorOnly(writer, entity, readerVarName, entity.Columns.Length, dialect, options);
-                break;
-            case EntityConstructionMode.CtorAndProps:
-                EmitCtorAndProps(writer, entity, readerVarName, ctorArgCount ?? entity.Columns.Length, dialect, options);
-                break;
-            case EntityConstructionMode.InitProperties:
-            default:
-                EmitInitProperties(writer, entity, readerVarName, dialect, options);
-                break;
+            EntityConstructionMode.PositionalRecord => columns.Length,
+            EntityConstructionMode.CtorAndProps => ctorArgCount ?? CountConstructorArguments(entity),
+            _ => 0,
+        };
+
+        // 1 行に 1 列ずつ書き、 SQL の列と見比べられるようにする
+        writer.Write("new global::").Write(entity.TypeFullName);
+        if (argumentCount > 0 || columns.Length == 0)
+        {
+            writer.Write("(");
         }
+        using (writer.BeginScope())
+        {
+            for (var i = 0; i < argumentCount; i++)
+            {
+                writer.WriteLine(i == 0 ? string.Empty : ",");
+                if (columns[i].ConstructorParameterName is { } parameter)
+                {
+                    writer.Write(AggregateSymbols.Identifier(parameter)).Write(": ");
+                }
+                writer.Write(BuildReadExpression(columns[i], ordinals[i], readerVarName, dialect, options));
+            }
+        }
+        if (argumentCount > 0 || columns.Length == 0)
+        {
+            writer.Write(")");
+        }
+        if (argumentCount == columns.Length)
+        {
+            return;
+        }
+        writer.WriteLine();
+        writer.WriteLine("{");
+        using (writer.BeginScope())
+        {
+            for (var i = argumentCount; i < columns.Length; i++)
+            {
+                writer.Write(AggregateSymbols.Identifier(columns[i].MemberName)).Write(" = ")
+                      .Write(BuildReadExpression(columns[i], ordinals[i], readerVarName, dialect, options)).WriteLine(",");
+            }
+        }
+        writer.Write("}");
+    }
+
+    /// <summary>列番号を入れる local 変数の名前 (<c>UserName</c> なら <c>userNameColumn</c>)。 <paramref name="reserved"/> とは重ならない。</summary>
+    public static IReadOnlyList<string> OrdinalNames(EntityShapeModel entity, IEnumerable<string> reserved)
+    {
+        var used = new HashSet<string>(reserved, System.StringComparer.Ordinal);
+        var names = new List<string>(entity.Columns.Length);
+        foreach (var column in entity.Columns)
+        {
+            var stem = char.ToLowerInvariant(column.MemberName[0]) + column.MemberName.Substring(1) + "Column";
+            var name = stem;
+            for (var i = 2; !used.Add(name); i++)
+            {
+                name = stem + i.ToString(CultureInfo.InvariantCulture);
+            }
+            names.Add(name);
+        }
+        return names;
+    }
+
+    /// <summary>constructor に渡す列は先頭に並んでいる。 残りは object initializer で設定する。</summary>
+    private static int CountConstructorArguments(EntityShapeModel entity)
+    {
+        var count = 0;
+        while (count < entity.Columns.Length && entity.Columns[count].ConstructorParameterName is not null)
+        {
+            count++;
+        }
+        return count == 0 ? entity.Columns.Length : count;
     }
 
     public static void EmitCollectionLoop(
@@ -33,7 +96,8 @@ internal static class ReaderMappingEmitter
         string? ctVar,
         IDialect? dialect = null,
         string awaitSuffix = ".ConfigureAwait(false)",
-        NullcoBuildOptions? options = null)
+        NullcoBuildOptions? options = null,
+        IReadOnlyList<string>? ordinalNames = null)
     {
         var condition = isAsync
             ? "await " + readerVar + ".ReadAsync(" + (ctVar ?? "default(global::System.Threading.CancellationToken)") + ")" + awaitSuffix
@@ -43,78 +107,15 @@ internal static class ReaderMappingEmitter
         using (writer.BeginBlock())
         {
             writer.Write(resultListVar).Write(".Add(");
-            Emit(writer, entity, readerVar, ctorArgCount: null, dialect, options);
+            Emit(writer, entity, readerVar, ctorArgCount: null, dialect, options, ordinalNames);
             writer.WriteLine(");");
         }
     }
 
-    private static void EmitCtorOnly(IndentedWriter writer, EntityShapeModel entity, string reader, int argCount, IDialect? dialect, NullcoBuildOptions? options)
+    private static string BuildReadExpression(EntityColumnBinding col, string oVar, string reader, IDialect? dialect, NullcoBuildOptions? options)
     {
-        writer.Write("new global::").Write(entity.TypeFullName).Write("(");
-        for (var i = 0; i < argCount; i++)
-        {
-            if (i > 0)
-            {
-                writer.Write(", ");
-            }
-            writer.Write(BuildReadExpression(entity.Columns[i], i, reader, dialect, options));
-        }
-        writer.Write(")");
-    }
-
-    private static void EmitInitProperties(IndentedWriter writer, EntityShapeModel entity, string reader, IDialect? dialect, NullcoBuildOptions? options)
-    {
-        writer.Write("new global::").Write(entity.TypeFullName).Write(" { ");
-        for (var i = 0; i < entity.Columns.Length; i++)
-        {
-            if (i > 0)
-            {
-                writer.Write(", ");
-            }
-            var col = entity.Columns[i];
-            writer.Write(col.MemberName).Write(" = ").Write(BuildReadExpression(col, i, reader, dialect, options));
-        }
-        writer.Write(" }");
-    }
-
-    private static void EmitCtorAndProps(IndentedWriter writer, EntityShapeModel entity, string reader, int ctorArgCount, IDialect? dialect, NullcoBuildOptions? options)
-    {
-        writer.Write("new global::").Write(entity.TypeFullName).Write("(");
-        for (var i = 0; i < ctorArgCount; i++)
-        {
-            if (i > 0)
-            {
-                writer.Write(", ");
-            }
-            writer.Write(BuildReadExpression(entity.Columns[i], i, reader, dialect, options));
-        }
-        writer.Write(")");
-
-        if (ctorArgCount < entity.Columns.Length)
-        {
-            writer.Write(" { ");
-            for (var i = ctorArgCount; i < entity.Columns.Length; i++)
-            {
-                if (i > ctorArgCount)
-                {
-                    writer.Write(", ");
-                }
-                var col = entity.Columns[i];
-                writer.Write(col.MemberName).Write(" = ").Write(BuildReadExpression(col, i, reader, dialect, options));
-            }
-            writer.Write(" }");
-        }
-    }
-
-    private static string BuildReadExpression(EntityColumnBinding col, int ordinal, string reader, IDialect? dialect, NullcoBuildOptions? options)
-    {
-        var oVar = "o" + ordinal.ToString(CultureInfo.InvariantCulture);
         var readExpr = BuildTypedReadExpression(col, oVar, reader, dialect, options);
-        if (col.IsNullable)
-        {
-            return reader + ".IsDBNull(" + oVar + ") ? null : " + readExpr;
-        }
-        return readExpr;
+        return col.IsNullable ? reader + ".IsDBNull(" + oVar + ") ? null : " + readExpr : readExpr;
     }
 
     internal static string BuildTypedReadExpression(EntityColumnBinding col, string oVar, string reader, IDialect? dialect, NullcoBuildOptions? options)

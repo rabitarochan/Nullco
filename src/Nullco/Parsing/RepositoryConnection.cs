@@ -8,4 +8,5 @@ internal readonly record struct RepositoryConnection(
     int ContainingArity,
     ConnectionResolution Resolution,
     // v3.3 PR#17 H-11: [NullcoLogger] が付いた field/property 名 (型は ILogger / ILogger<T>)。 null なら logging emit しない。
-    string? LoggerFieldName = null);
+    string? LoggerFieldName = null,
+    ReservedNames? ReservedNames = null);

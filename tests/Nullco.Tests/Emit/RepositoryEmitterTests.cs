@@ -129,7 +129,7 @@ public class RepositoryEmitterTests
         // 期待される変換: 空文字 → '\0'、 非空 → s[0]
         Assert.Contains("s.Length > 0 ? s[0] : default", source);
         // ReaderMapping は helper を呼び出す
-        Assert.Contains("__NullcoCharFromText(reader.GetString(o1))", source);
+        Assert.Contains("__NullcoCharFromText(reader.GetString(flagColumn))", source);
     }
 
     [Fact]

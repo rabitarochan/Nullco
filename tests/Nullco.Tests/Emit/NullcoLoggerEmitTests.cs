@@ -72,13 +72,12 @@ public class NullcoLoggerEmitTests : GeneratorTestBase
             .First(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"))
             .ToString();
 
-        Assert.DoesNotContain("LoggerMessage", text);
-        Assert.DoesNotContain("__NullcoLog_", text);
+        Assert.DoesNotContain("eventId", text);
         Assert.DoesNotContain("Microsoft.Extensions.Logging", text);
     }
 
     [Fact]
-    public void With_NullcoLogger_field_delegate_declared_per_method()
+    public void With_NullcoLogger_field_logger_and_event_id_are_passed_per_method()
     {
         var (driver, _) = RunGeneratorWithDiagnostics(RepoWithLoggerField);
 
@@ -86,22 +85,8 @@ public class NullcoLoggerEmitTests : GeneratorTestBase
             .First(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"))
             .ToString();
 
-        Assert.Contains("__NullcoLog_Count = global::Microsoft.Extensions.Logging.LoggerMessage.Define<", text);
-        Assert.Contains("EventId(1, \"__NullcoLog_Count\")", text);
-        Assert.Contains("__NullcoLog_Delete = global::Microsoft.Extensions.Logging.LoggerMessage.Define<", text);
-        Assert.Contains("EventId(2, \"__NullcoLog_Delete\")", text);
-    }
-
-    [Fact]
-    public void With_NullcoLogger_field_call_site_emitted_in_finally()
-    {
-        var (driver, _) = RunGeneratorWithDiagnostics(RepoWithLoggerField);
-
-        var text = driver.GeneratedTrees
-            .First(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"))
-            .ToString();
-
-        Assert.Contains("__NullcoLog_Count(_logger, \"UserRepository\", \"Count\", __nullcoElapsed, null);", text);
+        Assert.Contains("NullcoQueryScope.Start(\"UserRepository\", \"Count\", \"other\", \"SELECT\", _logger, eventId: 1);", text);
+        Assert.Contains("NullcoQueryScope.Start(\"UserRepository\", \"Delete\", \"other\", \"DELETE\", _logger, eventId: 2);", text);
     }
 
     [Fact]
@@ -113,7 +98,7 @@ public class NullcoLoggerEmitTests : GeneratorTestBase
             .First(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"))
             .ToString();
 
-        Assert.Contains("__NullcoLog_Count(Logger,", text);
+        Assert.Contains(", Logger, eventId: 1);", text);
     }
 
     [Fact]
