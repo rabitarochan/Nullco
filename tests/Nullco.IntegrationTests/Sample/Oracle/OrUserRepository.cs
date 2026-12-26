@@ -14,10 +14,6 @@ namespace Nullco.IntegrationTests.Sample.Oracle;
 /// <c>:</c> prefix で記述して一致させる (Postgres は Npgsql が <c>@</c>/<c>:</c> 両対応のため
 /// <c>@</c> 記述で動くが、 Oracle.ManagedDataAccess は <c>:</c> が標準)。
 /// </para>
-/// <para>
-/// Oracle ADO.NET は CommandType.Text の場合、 既定 (BindByName=false) では positional binding。
-/// 本 sample では method 引数順 = SQL placeholder 出現順を一致させて記述している。
-/// </para>
 /// </summary>
 [NullcoDialect("Oracle")]
 public partial class OrUserRepository
@@ -40,10 +36,6 @@ public partial class OrUserRepository
     [NullcoQuery("INSERT INTO users (id, name, email) VALUES (:id, :name, :email)")]
     public partial int Insert(OrUser user);
 
-    // 注: Oracle.ManagedDataAccess の OracleCommand は CommandType.Text 既定で
-    // positional binding (BindByName=false)。 Nullco の生成 code は method 引数順で
-    // OracleParameter を Add するため、 SQL placeholder 出現順 (:name, :id) と method 引数順
-    // (name, id) を一致させる必要がある (CTO 軽微判断、 PR hotfix の SP 制約と同根)。
     [NullcoQuery("UPDATE users SET name = :name WHERE id = :id")]
     public partial Task<int> UpdateNameAsync(string name, int id, CancellationToken ct);
 

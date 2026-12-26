@@ -20,11 +20,8 @@ public partial class OracleOrderRepository(DbConnection connection, AggregateCon
     [NullcoQuery("SELECT * FROM \"purchase_orders\" WHERE \"id\" = :id")]
     public partial PurchaseOrder? FindRaw(long id);
 
-    // ODP.NET は parameter を並び順で対応させるため、 引数を SQL の出現順にする
     [NullcoQuery("UPDATE \"purchase_orders\" SET \"customer\" = :customer WHERE \"id\" = :id")]
-    public partial Task<bool> RenameInSqlOrderAsync(string customer, long id);
-
-    public Task<bool> RenameAsync(long id, string customer) => RenameInSqlOrderAsync(customer, id);
+    public partial Task<bool> RenameAsync(long id, string customer);
 
     public PurchaseOrder? FindLocked(long id) => Aggregates.FindById(id, LockMode.PessimisticWrite);
 }
