@@ -215,7 +215,8 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
     private protected override SqlText BuildQuery(DbSession session, AggregateQuery query)
     {
         var sql = session.Sql();
-        QueryRenderer.AppendSelect(sql, _root, _selectList, query);
+        // 主キーを含む行に重複は無いため DISTINCT は不要。 付けると ORDER BY の式を拒否する DB がある
+        QueryRenderer.AppendSelect(sql, _root, _selectList, query with { Distinct = false });
         return sql;
     }
 
@@ -228,8 +229,8 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
         return await MaterializeCore(session, reader).ConfigureAwait(false);
     }
 
-    private protected override ValueTask<long> CountAsync(DbSession session, Criteria? criteria)
-        => AggregateSql.CountAsync(session, _root, criteria);
+    private protected override ValueTask<long> CountAsync(DbSession session, AggregateQuery query)
+        => AggregateSql.CountAsync(session, _root, query.Criteria);
 
     private async ValueTask<List<T>> MaterializeCore(DbSession session, DbDataReader reader)
     {
@@ -305,12 +306,12 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
         if (_root.VersionColumn is { } version)
         {
             // null 許容なら 0、 そうでなければ 0 が「新規」を表すため 1 から始める
-            entity = version.With(entity, version.IsNullable ? 0 : 1);
+            entity = session.Assign(version, entity, version.IsNullable ? 0 : 1);
         }
         entity = BeforeSave(entity, isNew: true);
         entity = await _plan.Rows.InsertAsync(session, entity, Array.Empty<KeyPart>(), Array.Empty<object?>()).ConfigureAwait(false);
         entity = await InsertChildrenAsync(session, entity).ConfigureAwait(false);
-        return AfterSave(entity, isNew: true);
+        return AfterSave(session, entity, isNew: true);
     }
 
     private async ValueTask<T> UpdateCore(DbSession session, T entity)
@@ -327,7 +328,7 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
             await child.DeleteAsync(session, id).ConfigureAwait(false);
         }
         entity = await InsertChildrenAsync(session, entity).ConfigureAwait(false);
-        return AfterSave(entity, isNew: false);
+        return AfterSave(session, entity, isNew: false);
     }
 
     private async ValueTask<T> UpdateRootAsync(DbSession session, T entity, object?[] id)
@@ -354,7 +355,13 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
         }
         if (!hasAssignment)
         {
-            // 列が ID だけの集約。 子だけを入れ直す
+            // 更新する列が無い集約。 UPDATE の件数で確かめられないので、 存在だけを確認する
+            var exists = session.Sql().Append("SELECT COUNT(*) FROM ").Append(_plan.QuotedTable).Append(" WHERE ");
+            AppendIdEquals(exists, id);
+            if (Convert.ToInt64(await session.ScalarAsync(exists).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture) == 0)
+            {
+                throw new EntityNotFoundException($"{Describe(id)} does not exist, so it could not be updated.");
+            }
             return entity;
         }
 
@@ -368,7 +375,7 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
                 ? new EntityNotFoundException($"{Describe(id)} does not exist, so it could not be updated.")
                 : new OptimisticLockingException($"{Describe(id)} was updated or deleted since version {currentVersion ?? "null"} was read.");
         }
-        return version is null ? entity : version.With(entity, nextVersion);
+        return version is null ? entity : session.Assign(version, entity, nextVersion);
     }
 
     private void AppendAssignment(SqlText sql, ref bool hasAssignment, ColumnMapping<T> column, object? value)
@@ -439,7 +446,7 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
     }
 
     private ValueTask<long> CountCore(AggregateQuery query, bool isAsync, CancellationToken ct)
-        => RunAsync(nameof(Count), isAsync, transactional: false, ct, s => CountAsync(s, query.Criteria));
+        => RunAsync(nameof(Count), isAsync, transactional: false, ct, s => CountAsync(s, query));
 
     private ValueTask<bool> ExistsCore(string operation, AggregateQuery query, bool isAsync, CancellationToken ct)
         => RunAsync(operation, isAsync, transactional: false, ct, async s =>
@@ -491,7 +498,8 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
                     if (callback is IAfterDeleteCallback<T> after) entity = after.OnAfterDelete(entity);
                 }
                 if (Context.HasEventListeners) Context.Publish(new AfterDeleteEvent<T>(entity, PublicId(id)));
-                Context.PublishDomainEvents(entity);
+                var deleted = entity;
+                s.AfterCommit(() => Context.PublishDomainEvents(deleted));
             }
             return true;
         });
@@ -519,7 +527,7 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
             }
             var ids = new List<object?[]>();
             var select = s.Sql();
-            QueryRenderer.AppendSelect(select, _root, string.Join(", ", _plan.Rows.IdParts.Select(p => Dialect.Quote(p.Name))), query);
+            QueryRenderer.AppendSelect(select, _root, string.Join(", ", _plan.Rows.IdParts.Select(p => Dialect.Quote(p.Name))), query with { Distinct = false });
             await s.QueryAsync(select, reader =>
             {
                 var id = new object?[_plan.Rows.IdParts.Length];
@@ -629,14 +637,15 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
         return entity;
     }
 
-    private T AfterSave(T entity, bool isNew)
+    private T AfterSave(DbSession session, T entity, bool isNew)
     {
         foreach (var callback in Context.Callbacks)
         {
             if (callback is IAfterSaveCallback<T> typed) entity = typed.OnAfterSave(entity);
         }
         if (Context.HasEventListeners) Context.Publish(new AfterSaveEvent<T>(entity, PublicId(_root.GetId(entity)), isNew));
-        Context.PublishDomainEvents(entity);
+        // 取り消された変更の event を流さないよう、 書き込みが確定してから発行する
+        session.AfterCommit(() => Context.PublishDomainEvents(entity));
         return entity;
     }
 

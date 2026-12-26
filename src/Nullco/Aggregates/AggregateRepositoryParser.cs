@@ -35,6 +35,11 @@ internal static class AggregateRepositoryParser
             return null;
         }
 
+        if (IsImplementedByHand(type) || InheritsGeneratedRepository(type))
+        {
+            return null;
+        }
+
         var compilation = context.SemanticModel.Compilation;
         var diagnostics = new List<DiagnosticInfo>();
         var location = LocationInfo.CreateFrom(declaration.Identifier.GetLocation());
@@ -121,6 +126,25 @@ internal static class AggregateRepositoryParser
             .Select(r => r.GetSyntax(cancellationToken))
             .OfType<TypeDeclarationSyntax>()
             .FirstOrDefault(d => d.BaseList is not null) == declaration;
+
+    /// <summary>テスト用の fake や decorator のように、 契約の全メンバーを自分で実装している class。</summary>
+    private static bool IsImplementedByHand(INamedTypeSymbol type)
+        => type.AllInterfaces.Where(AggregateSymbols.IsNullcoContract)
+            .SelectMany(static i => i.GetMembers())
+            .All(m => type.FindImplementationForInterfaceMember(m) is not null);
+
+    /// <summary>基底 class の側に生成される実装は、 ここからはまだ見えない。</summary>
+    private static bool InheritsGeneratedRepository(INamedTypeSymbol type)
+    {
+        for (var current = type.BaseType; current is not null; current = current.BaseType)
+        {
+            if (!current.IsAbstract && AggregateSymbols.TryGetAggregate(current) is not null)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     private static List<ForwardedMethodModel> ForwardContractMembers(INamedTypeSymbol type)
     {

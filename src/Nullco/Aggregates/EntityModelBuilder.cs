@@ -297,6 +297,13 @@ internal sealed class EntityModelBuilder(Compilation compilation, INamedTypeSymb
                 Error($"'{type.Name}.{model.Name}' is marked [NullcoSequence], which is supported only on the ID", type);
             }
         }
+        // 同じテーブルの同じ参照列を使う関連が 2 つあると、 読み込み時に互いの行が混ざる
+        foreach (var group in models.Where(static m => m.Kind == PropertyKind.Child)
+            .GroupBy(static m => (m.Nested!.Schema, m.Nested.ExplicitTableName ?? m.Nested.ClassName, m.IdColumn))
+            .Where(static g => g.Count() > 1))
+        {
+            Error($"'{type.Name}' has relations {string.Join(" and ", group.Select(static m => "'" + m.Name + "'"))} that share the same table and parent column. Give each its own [NullcoMappedCollection(IdColumn = ...)]", type);
+        }
         foreach (var model in models)
         {
             // 自前の ID も key も無い行は孫から参照できない

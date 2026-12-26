@@ -20,6 +20,38 @@ internal static class QueryRenderer
         sql.Append(dialect.LockSuffix(query.Lock));
     }
 
+    /// <summary>
+    /// 重複を除いた一部の列を読む。 SELECT DISTINCT は ORDER BY に書ける式を制限するため、 並べ替えと件数制限は外側で行う。
+    /// </summary>
+    public static void AppendDistinctSelect<T>(SqlText sql, EntityMapping<T> mapping, string selectList, IReadOnlyList<string> paths, AggregateQuery query)
+        where T : class
+    {
+        if (query.Lock != LockMode.None)
+        {
+            throw new NullcoDataException("Distinct cannot be combined with a row lock.");
+        }
+        foreach (var order in query.Sort.Orders)
+        {
+            if (!paths.Contains(order.Property))
+            {
+                throw new NullcoDataException($"A distinct query can sort only by the columns it returns, but '{order.Property}' is not one of them.");
+            }
+        }
+        sql.Append("SELECT ").Append(selectList).Append(" FROM ");
+        AppendDistinctRows(sql, mapping, selectList, query.Criteria);
+        AppendOrderBy(sql, mapping, query.Sort);
+        sql.Dialect.AppendPaging(sql.Builder, query.Limit, query.Offset, query.Sort.IsSorted);
+    }
+
+    /// <summary>重複を除いた行の derived table。 Oracle は別名の前の AS を受け付けない。</summary>
+    public static void AppendDistinctRows<T>(SqlText sql, EntityMapping<T> mapping, string selectList, Criteria? criteria)
+        where T : class
+    {
+        sql.Append("(");
+        AppendSelect(sql, mapping, selectList, new AggregateQuery { Criteria = criteria, Distinct = true });
+        sql.Append(") nullco_distinct");
+    }
+
     public static void AppendWhere<T>(SqlText sql, EntityMapping<T> mapping, Criteria? criteria)
         where T : class
     {
@@ -34,19 +66,24 @@ internal static class QueryRenderer
     private static void AppendOrderBy<T>(SqlText sql, EntityMapping<T> mapping, Sort sort)
         where T : class
     {
-        for (var i = 0; i < sort.Orders.Count; i++)
+        // 同じ式の 2 回目以降は並び順に影響せず、 SQL Server では構文エラーになる
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var order in sort.Orders)
         {
-            var order = sort.Orders[i];
             var column = sql.Dialect.Quote(mapping.Resolve(order.Property).Name);
-            sql.Append(i == 0 ? " ORDER BY " : ", ");
+            var value = order.IgnoreCase ? "UPPER(" + column + ")" : column;
+            if (!seen.Add(value))
+            {
+                continue;
+            }
+            sql.Append(seen.Count == 1 ? " ORDER BY " : ", ");
             if (order.NullHandling != NullHandling.Native)
             {
                 // NULLS FIRST / LAST は MySQL と SQL Server に無いため、 全 dialect で通る式にする
                 sql.Append("CASE WHEN ").Append(column)
                     .Append(order.NullHandling == NullHandling.NullsFirst ? " IS NULL THEN 0 ELSE 1 END, " : " IS NULL THEN 1 ELSE 0 END, ");
             }
-            sql.Append(order.IgnoreCase ? "UPPER(" + column + ")" : column)
-                .Append(order.Direction == SortDirection.Descending ? " DESC" : " ASC");
+            sql.Append(value).Append(order.Direction == SortDirection.Descending ? " DESC" : " ASC");
         }
     }
 

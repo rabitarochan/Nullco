@@ -115,6 +115,13 @@ public Task<List<Order>> SearchAsync(string? customer, string city)
 public partial Task<List<Order>> FindRawAsync(string customer);
 ```
 
+`Sort` と `Criteria` のプロパティ名は mapping と照合され、 一致しなければ例外になります。 SQL に文字列として埋め込まれることはなく、 値はすべて parameter で渡します。
+
+- `Distinct` は DTO を返すときに意味を持ちます。 並べ替えに使えるのは DTO に含まれる列だけで、 行ロックとは併用できません
+- `In` の要素は 1 つずつ parameter になります。 SQL Server の上限は 1 文あたり 2100 個です。 ID での取得には、 自動で分割する `FindAllById` を使ってください
+- SQLite と dialect 未指定のとき、 行ロックの指定は無視されます
+- `LIKE` 系の大文字と小文字の区別は、 DB の照合順序に従います
+
 ## Transaction
 
 集約 1 つの保存は、 それ自体が 1 つの transaction です。 複数の操作をまとめるには `NullcoTransaction` を使います。 同じ connection を使う repository と `[NullcoQuery]` メソッドは、 自動で参加します。
@@ -126,7 +133,7 @@ await stocks.SaveAsync(stock);
 transaction.Commit(); // 呼ばずに抜けると rollback
 ```
 
-既存の `DbTransaction` は `NullcoTransaction.Use(transaction)` で渡します。 `Func<DbConnection>` を使う repository は操作ごとに別の connection を開くため、 参加しません。
+既存の `DbTransaction` は `NullcoTransaction.Use(transaction)` で渡します。 この場合、 保存に失敗したら必ず自分で rollback してください。 例外を無視して commit すると、 途中まで書き込まれた集約が残ります。 `Func<DbConnection>` を使う repository は操作ごとに別の connection を開くため、 参加しません。
 
 ## 監査、 callback、 event
 
@@ -139,11 +146,14 @@ context.EventPublished += e => log.Add(e);              // BeforeSaveEvent<T>、
 context.DomainEventPublished += e => bus.Publish(e);    // IHasDomainEvents を実装した集約の event
 ```
 
+domain event は、 保存の書き込みが確定してから発行します。 `NullcoTransaction` の中では、 各操作の直後です。
+
 ## Spring Data JDBC との違い
 
 | Spring Data JDBC | Nullco |
 |---|---|
 | interface だけで proxy が作られる | interface を実装する `partial class` を 1 つ書く |
+| enum は文字列で保存 | 整数で保存 |
 | `@Modifying` | 不要。 SQL の種類から判断 |
 | `@Transactional` | `NullcoTransaction` |
 | `@Column` を constructor なしの private field に適用 | setter、 init、 または constructor 引数が必要 (無ければ NULL020) |

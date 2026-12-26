@@ -477,6 +477,33 @@ public abstract class AggregateTests : IAsyncLifetime
         Assert.ThrowsAny<Exception>(() => _db.Orders.Save(order));
         Assert.Equal(0, _db.Orders.Count());
         Assert.Equal(0, _db.Scalar("SELECT COUNT(*) FROM order_lines"));
+
+        // 直してもう一度保存できる
+        Assert.Equal((0L, null, 0), (order.Id, order.Version, order.Receipt!.Id));
+        order.Lines.RemoveAt(2);
+        _db.Orders.Save(order);
+        order.Lines.Add(new OrderLine { Sku = null! });
+        Assert.ThrowsAny<Exception>(() => _db.Orders.Save(order));
+        Assert.Equal(0, order.Version);
+        order.Lines.RemoveAt(2);
+        Assert.Equal(1, _db.Orders.Save(order).Version);
+    }
+
+    [SkippableFact]
+    public void Domain_events_of_a_rolled_back_save_are_kept()
+    {
+        SkipIfUnavailable();
+        var published = new List<object>();
+        _db.Context.DomainEventPublished += published.Add;
+        var good = NewOrder("good");
+        good.Ship();
+        var bad = NewOrder("bad");
+        bad.Lines.Add(new OrderLine { Sku = null! });
+
+        Assert.ThrowsAny<Exception>(() => _db.Orders.SaveAll(new[] { good, bad }));
+        Assert.Empty(published);
+        _db.Orders.Save(good);
+        Assert.Single(published);
     }
 
     // ---------- event ----------

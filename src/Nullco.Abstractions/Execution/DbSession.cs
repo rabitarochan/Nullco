@@ -15,6 +15,8 @@ namespace Nullco.Abstractions;
 internal sealed class DbSession(DbConnection connection, bool isAsync, RelationalDialect dialect, Activity? activity, CancellationToken cancellationToken)
 {
     private int _statementCount;
+    private readonly Stack<Action> _undo = new();
+    private readonly List<Action> _afterCommit = new();
 
     public DbConnection Connection { get; } = connection;
 
@@ -23,6 +25,35 @@ internal sealed class DbSession(DbConnection connection, bool isAsync, Relationa
     public RelationalDialect Dialect { get; } = dialect;
 
     public CancellationToken CancellationToken { get; } = cancellationToken;
+
+    /// <summary>採番値や version を設定する。 mutable な entity では、 失敗したときに元の値へ戻せるよう記録する。</summary>
+    public TEntity Assign<TEntity>(ColumnMapping<TEntity> column, TEntity entity, object? value)
+        where TEntity : class
+    {
+        var previous = column.Get(entity);
+        var assigned = column.With(entity, value);
+        if (ReferenceEquals(assigned, entity))
+        {
+            OnFailure(() => column.With(entity, previous));
+        }
+        return assigned;
+    }
+
+    public void OnFailure(Action undo) => _undo.Push(undo);
+
+    public void AfterCommit(Action action) => _afterCommit.Add(action);
+
+    /// <summary>rollback された操作が entity に残した変更を、 新しい順に取り消す。</summary>
+    public void Undo()
+    {
+        while (_undo.Count > 0) _undo.Pop()();
+    }
+
+    public void Complete()
+    {
+        _undo.Clear();
+        foreach (var action in _afterCommit) action();
+    }
 
     public SqlText Sql() => new(Dialect);
 

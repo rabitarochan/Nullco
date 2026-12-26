@@ -35,7 +35,14 @@ public sealed class ProjectionOperations<T, TDto> : QueryOperations<TDto>
     private protected override SqlText BuildQuery(DbSession session, AggregateQuery query)
     {
         var sql = session.Sql();
-        QueryRenderer.AppendSelect(sql, _mapping, _selectList, query);
+        if (query.Distinct)
+        {
+            QueryRenderer.AppendDistinctSelect(sql, _mapping, _selectList, _projection.Paths, query);
+        }
+        else
+        {
+            QueryRenderer.AppendSelect(sql, _mapping, _selectList, query);
+        }
         return sql;
     }
 
@@ -46,6 +53,8 @@ public sealed class ProjectionOperations<T, TDto> : QueryOperations<TDto>
         return items;
     }
 
-    private protected override ValueTask<long> CountAsync(DbSession session, Criteria? criteria)
-        => AggregateSql.CountAsync(session, _mapping, criteria);
+    private protected override ValueTask<long> CountAsync(DbSession session, AggregateQuery query)
+        => query.Distinct
+            ? AggregateSql.CountDistinctAsync(session, _mapping, _selectList, query.Criteria)
+            : AggregateSql.CountAsync(session, _mapping, query.Criteria);
 }
