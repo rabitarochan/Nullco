@@ -21,7 +21,7 @@ public class Awkward
     [NullcoColumn("a b'c")]
     public string? Quoted { get; set; }
 
-    [NullcoColumn("x\"y`z]w")]
+    [NullcoColumn("xy`z]w")]
     public string? Closing { get; set; }
 
     public short Small { get; set; }
@@ -68,6 +68,15 @@ public class AwkwardGrandchild
 
 [NullcoTable("table")]
 public sealed record AwkwardLeaf([NullcoColumn("in")] int? Value);
+
+[NullcoTable("a\"b")]
+public class DoubleQuoted
+{
+    public int Id { get; set; }
+
+    [NullcoColumn("c\"d")]
+    public string Value { get; set; } = "";
+}
 
 /// <summary>ID 以外の列が無い集約。</summary>
 [NullcoTable("bare")]
@@ -186,4 +195,20 @@ public partial class SqlServerBareRepository(DbConnection connection) : ICrudRep
     private readonly DbConnection _connection = connection;
 
     public AggregateOperations<Bare, int> Operations => Aggregates;
+}
+
+[NullcoDialect("Sqlite")]
+public partial class SqliteDoubleQuotedRepository(DbConnection connection) : ICrudRepository<DoubleQuoted, int>
+{
+    private readonly DbConnection _connection = connection;
+
+    public AggregateOperations<DoubleQuoted, int> Operations => Aggregates;
+}
+
+[NullcoDialect("PostgreSql")]
+public partial class PostgreSqlDoubleQuotedRepository(DbConnection connection) : ICrudRepository<DoubleQuoted, int>
+{
+    private readonly DbConnection _connection = connection;
+
+    public AggregateOperations<DoubleQuoted, int> Operations => Aggregates;
 }

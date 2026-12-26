@@ -673,7 +673,7 @@ internal static class MethodEmitter
                 }
                 if (rewrite.HasInClauseExpansion)
                 {
-                    EmitInClauseParameterLoop(writer, rewrite, dialect);
+                    EmitInClauseParameterLoop(writer, method, rewrite, dialect);
                 }
 
                 if (isAsync)
@@ -719,7 +719,7 @@ internal static class MethodEmitter
                 }
                 if (rewrite.HasInClauseExpansion)
                 {
-                    EmitInClauseParameterLoop(writer, rewrite, dialect);
+                    EmitInClauseParameterLoop(writer, method, rewrite, dialect);
                 }
 
                 if (method.ReturnsAggregate)
@@ -987,7 +987,7 @@ internal static class MethodEmitter
         // IN 句展開のパラメータループ
         if (rewrite.HasInClauseExpansion)
         {
-            EmitInClauseParameterLoop(writer, rewrite, dialect);
+            EmitInClauseParameterLoop(writer, method, rewrite, dialect);
         }
     }
 
@@ -1579,7 +1579,7 @@ internal static class MethodEmitter
         return list.ToArray();
     }
 
-    private static void EmitInClauseParameterLoop(IndentedWriter writer, SqlRewriteResult rewrite, IDialect dialect)
+    private static void EmitInClauseParameterLoop(IndentedWriter writer, QueryMethodModel method, SqlRewriteResult rewrite, IDialect dialect)
     {
         foreach (var exp in rewrite.Expansions)
         {
@@ -1588,7 +1588,15 @@ internal static class MethodEmitter
             {
                 writer.WriteLine("var p = cmd.CreateParameter();");
                 writer.Write("p.ParameterName = \"").Write(dialect.ParameterPrefix).Write(exp.ParamName).WriteLine("_\" + i;");
-                writer.Write("p.Value = (object?)__").Write(exp.ParamName).WriteLine("[i] ?? global::System.DBNull.Value;");
+                if (dialect.ResolveTypeMapping("System.Guid").StorageKind == TypeStorageKind.BlobStored
+                    && FindParameter(method, exp.ParamName) is { } list && list.TypeFullName.Contains("System.Guid"))
+                {
+                    writer.Write("p.Value = __").Write(exp.ParamName).WriteLine("[i] is global::System.Guid guid ? guid.ToByteArray() : (object)global::System.DBNull.Value;");
+                }
+                else
+                {
+                    writer.Write("p.Value = (object?)__").Write(exp.ParamName).WriteLine("[i] ?? global::System.DBNull.Value;");
+                }
                 writer.WriteLine("cmd.Parameters.Add(p);");
             }
         }

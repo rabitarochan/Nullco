@@ -78,6 +78,10 @@ public sealed class ColumnCodec(
             {
                 return Guid.Parse(text);
             }
+            if (ClrType == typeof(Guid) && value is byte[] { Length: 16 } bytes)
+            {
+                return new Guid(bytes);
+            }
             return Convert.ChangeType(value, ClrType, CultureInfo.InvariantCulture);
         }
         catch (Exception ex) when (ex is InvalidCastException or FormatException or OverflowException or ArgumentException)

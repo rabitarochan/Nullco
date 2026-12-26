@@ -34,8 +34,18 @@ public sealed class OracleContainerFixture : IAsyncLifetime
     /// <summary>container への接続文字列 (skip 時は null)。</summary>
     public string? ConnectionString => _connectionString;
 
+    /// <summary>指定時は container を起動せず、 この DB を使う (table は作り直される)。</summary>
+    private static string? ExternalConnectionString => Environment.GetEnvironmentVariable("NULLCO_TEST_ORACLE");
+
     public async Task InitializeAsync()
     {
+        if (ExternalConnectionString is { Length: > 0 } external)
+        {
+            _connectionString = external;
+            await InitializeSchemaAsync();
+            return;
+        }
+
         var explicitSkip = DockerAvailability.ExplicitSkipReason();
         if (explicitSkip != null)
         {
@@ -128,6 +138,8 @@ public sealed class OracleContainerFixture : IAsyncLifetime
         // Oracle: quote なし識別子は大文字に正規化される。 Nullco 既定の小文字 SnakeCase
         // (users / id / name) は quote なしで書き、 内部で USERS / ID / NAME に正規化される
         // → quote 無し identifier 参照と一致するので問題なし。
+        await ExecuteAsync(conn, "DROP TABLE IF EXISTS users");
+        await ExecuteAsync(conn, "DROP TABLE IF EXISTS articles");
         await ExecuteAsync(conn, @"
 CREATE TABLE users (
     id NUMBER(10) PRIMARY KEY,

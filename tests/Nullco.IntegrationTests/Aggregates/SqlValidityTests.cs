@@ -27,6 +27,9 @@ public abstract class SqlValidityTests : IAsyncLifetime
 
     protected abstract string AwkwardSchema { get; }
 
+    /// <summary>文字列を保存して読み戻した値。 Oracle は空文字を NULL として保存する。</summary>
+    protected virtual string? Stored(string value) => value;
+
     private AggregateOperations<Member, int> Members => Operations.Members(_db.Connection);
 
     public async Task InitializeAsync()
@@ -120,9 +123,9 @@ public abstract class SqlValidityTests : IAsyncLifetime
 
         foreach (var value in HostileValues)
         {
-            Assert.Equal(value, Members.FindOne(AggregateQuery.Where(Criteria.Where("Name").Is("<" + value + ">")))!.Email);
+            Assert.Equal(Stored(value), Members.FindOne(AggregateQuery.Where(Criteria.Where("Name").Is("<" + value + ">")))!.Email);
             var expected = HostileValues.Where(v => ("<" + v + ">").Contains(value, StringComparison.Ordinal)).Order().ToArray();
-            var found = Members.FindList(AggregateQuery.Where(Criteria.Where("Name").Contains(value))).Select(m => m.Email!).Order().ToArray();
+            var found = Members.FindList(AggregateQuery.Where(Criteria.Where("Name").Contains(value))).Select(m => m.Email ?? "").Order().ToArray();
             Assert.Equal(expected, found);
         }
         Assert.Equal(HostileValues.Length, Members.Count());
@@ -171,6 +174,22 @@ public abstract class SqlValidityTests : IAsyncLifetime
         repository.Delete(AggregateQuery.Where(Criteria.Where("Order").Is("o")));
         Assert.Equal(1, repository.Count());
         repository.DeleteAll();
+    }
+
+    /// <summary>識別子の中の <c>"</c>。 Oracle では使えない文字のため、 <c>"</c> で quote する他の DB だけで確認する。</summary>
+    protected void AssertDoubleQuotesInIdentifiers(Func<DbConnection, AggregateOperations<DoubleQuoted, int>> operations)
+    {
+        SkipIfUnavailable();
+        using (var command = _db.Connection.CreateCommand())
+        {
+            command.CommandText = "DROP TABLE IF EXISTS \"a\"\"b\"";
+            command.ExecuteNonQuery();
+            command.CommandText = "CREATE TABLE \"a\"\"b\" (\"id\" INTEGER PRIMARY KEY, \"c\"\"d\" VARCHAR(20) NOT NULL)";
+            command.ExecuteNonQuery();
+        }
+        var repository = operations(_db.Connection);
+        repository.Insert(new DoubleQuoted { Id = 1, Value = "v" });
+        Assert.Equal("v", repository.FindOne(AggregateQuery.Where(Criteria.Where("Value").Is("v")).OrderBy(Sort.By("Value")))!.Value);
     }
 
     [SkippableFact]
@@ -260,9 +279,12 @@ public sealed class SqliteSqlValidityTests : SqlValidityTests
 
     protected override IPlainMemberQueries Plain(DbConnection connection) => new SqlitePlainMemberRepository(connection);
 
+    [SkippableFact]
+    public void Double_quotes_in_identifiers() => AssertDoubleQuotesInIdentifiers(c => new SqliteDoubleQuotedRepository(c).Operations);
+
     protected override string AwkwardSchema => """"
         CREATE TABLE "select" (
-            "id" INTEGER PRIMARY KEY AUTOINCREMENT, "order" TEXT NOT NULL, "a b'c" TEXT NULL, "x""y`z]w" TEXT NULL,
+            "id" INTEGER PRIMARY KEY AUTOINCREMENT, "order" TEXT NOT NULL, "a b'c" TEXT NULL, "xy`z]w" TEXT NULL,
             "small" SMALLINT NOT NULL, "tiny" INTEGER NOT NULL, "real" REAL NOT NULL, "single" REAL NOT NULL,
             "letter" TEXT NOT NULL, "at" TEXT NOT NULL, "clock" TEXT NOT NULL, "moment" TEXT NULL,
             "token" TEXT NULL, "amount" DECIMAL(10, 2) NULL, "data" BLOB NULL);
@@ -286,6 +308,9 @@ public sealed class PostgreSqlSqlValidityTests(PostgresContainerFixture fixture)
 
     protected override IPlainMemberQueries Plain(DbConnection connection) => new PostgreSqlPlainMemberRepository(connection);
 
+    [SkippableFact]
+    public void Double_quotes_in_identifiers() => AssertDoubleQuotesInIdentifiers(c => new PostgreSqlDoubleQuotedRepository(c).Operations);
+
     protected override string AwkwardSchema => """"
         DROP TABLE IF EXISTS "table";
         DROP TABLE IF EXISTS "where";
@@ -293,7 +318,7 @@ public sealed class PostgreSqlSqlValidityTests(PostgresContainerFixture fixture)
         DROP TABLE IF EXISTS "select";
         DROP TABLE IF EXISTS "bare";
         CREATE TABLE "select" (
-            "id" SERIAL PRIMARY KEY, "order" TEXT NOT NULL, "a b'c" TEXT NULL, "x""y`z]w" TEXT NULL,
+            "id" SERIAL PRIMARY KEY, "order" TEXT NOT NULL, "a b'c" TEXT NULL, "xy`z]w" TEXT NULL,
             "small" SMALLINT NOT NULL, "tiny" SMALLINT NOT NULL, "real" DOUBLE PRECISION NOT NULL, "single" REAL NOT NULL,
             "letter" TEXT NOT NULL, "at" TIMESTAMP NOT NULL, "clock" TIME NOT NULL, "moment" TIMESTAMPTZ NULL,
             "token" UUID NULL, "amount" DECIMAL(10, 2) NULL, "data" BYTEA NULL);
@@ -324,7 +349,7 @@ public sealed class MySqlSqlValidityTests : SqlValidityTests
         DROP TABLE IF EXISTS `select`;
         DROP TABLE IF EXISTS `bare`;
         CREATE TABLE `select` (
-            `id` INTEGER AUTO_INCREMENT PRIMARY KEY, `order` VARCHAR(200) COLLATE utf8mb4_bin NOT NULL, `a b'c` VARCHAR(200) COLLATE utf8mb4_bin NULL, `x"y``z]w` VARCHAR(200) COLLATE utf8mb4_bin NULL,
+            `id` INTEGER AUTO_INCREMENT PRIMARY KEY, `order` VARCHAR(200) COLLATE utf8mb4_bin NOT NULL, `a b'c` VARCHAR(200) COLLATE utf8mb4_bin NULL, `xy``z]w` VARCHAR(200) COLLATE utf8mb4_bin NULL,
             `small` SMALLINT NOT NULL, `tiny` TINYINT UNSIGNED NOT NULL, `real` DOUBLE NOT NULL, `single` FLOAT NOT NULL,
             `letter` VARCHAR(200) COLLATE utf8mb4_bin NOT NULL, `at` DATETIME NOT NULL, `clock` TIME NOT NULL, `moment` DATETIME(6) NULL,
             `token` CHAR(36) NULL, `amount` DECIMAL(10, 2) NULL, `data` BLOB NULL);
@@ -355,7 +380,7 @@ public sealed class SqlServerSqlValidityTests(SqlServerContainerFixture fixture)
         DROP TABLE IF EXISTS [select];
         DROP TABLE IF EXISTS [bare];
         CREATE TABLE [select] (
-            [id] INTEGER IDENTITY PRIMARY KEY, [order] NVARCHAR(200) NOT NULL, [a b'c] NVARCHAR(200) NULL, [x"y`z]]w] NVARCHAR(200) NULL,
+            [id] INTEGER IDENTITY PRIMARY KEY, [order] NVARCHAR(200) NOT NULL, [a b'c] NVARCHAR(200) NULL, [xy`z]]w] NVARCHAR(200) NULL,
             [small] SMALLINT NOT NULL, [tiny] TINYINT NOT NULL, [real] FLOAT NOT NULL, [single] REAL NOT NULL,
             [letter] NVARCHAR(200) NOT NULL, [at] DATETIME2 NOT NULL, [clock] TIME NOT NULL, [moment] DATETIMEOFFSET NULL,
             [token] UNIQUEIDENTIFIER NULL, [amount] DECIMAL(10, 2) NULL, [data] VARBINARY(MAX) NULL);

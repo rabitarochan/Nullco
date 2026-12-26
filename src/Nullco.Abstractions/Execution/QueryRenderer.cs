@@ -14,6 +14,15 @@ internal static class QueryRenderer
         sql.Append("SELECT ").Append(query.Distinct ? "DISTINCT " : string.Empty).Append(selectList)
             .Append(" FROM ").Append(dialect.QuoteTable(mapping.Schema, mapping.Table))
             .Append(dialect.LockTableHint(query.Lock));
+        if (query.Lock != LockMode.None && (query.Limit is not null || query.Offset > 0) && !dialect.SupportsLockWithPaging)
+        {
+            sql.Append(" WHERE ROWID IN (");
+            AppendSelect(sql, mapping, "ROWID", query with { Lock = LockMode.None });
+            sql.Append(")");
+            AppendOrderBy(sql, mapping, query.Sort);
+            sql.Append(dialect.LockSuffix(query.Lock));
+            return;
+        }
         AppendWhere(sql, mapping, query.Criteria);
         AppendOrderBy(sql, mapping, query.Sort);
         dialect.AppendPaging(sql.Builder, query.Limit, query.Offset, query.Sort.IsSorted);

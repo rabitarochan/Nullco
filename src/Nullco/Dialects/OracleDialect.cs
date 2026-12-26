@@ -69,8 +69,8 @@ internal sealed class OracleDialect : IDialect
             "System.DateOnly" => new TypeMapping(DbType.Date, "DATE", TypeStorageKind.TextStored),
             // Oracle に純粋な TIME 型なし、 INTERVAL DAY TO SECOND で代替し TextStored を維持。
             "System.TimeOnly" => new TypeMapping(DbType.Time, "INTERVAL DAY TO SECOND", TypeStorageKind.TextStored),
-            // Oracle は Guid を RAW(16) として Native 持ちできる (ロードマップ推奨)。
-            "System.Guid" => new TypeMapping(DbType.Guid, "RAW(16)", TypeStorageKind.Native),
+            // Guid は RAW(16) に保存する。 ODP.NET は Guid 型の parameter 値を拒否するため、 byte[] にして渡す。
+            "System.Guid" => new TypeMapping(DbType.Binary, "RAW(16)", TypeStorageKind.BlobStored),
             "byte[]" or "System.Byte[]" => new TypeMapping(DbType.Binary, "BLOB", TypeStorageKind.BlobStored),
             _ => new TypeMapping(DbType.Object, string.Empty, TypeStorageKind.Native),
         };

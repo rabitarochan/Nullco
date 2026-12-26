@@ -168,6 +168,13 @@ context.DomainEventPublished += e => bus.Publish(e);    // IHasDomainEvents を�
 
 domain event は、 保存の書き込みが確定してから発行します。 `NullcoTransaction` の中では、 各操作の直後です。
 
+## Oracle での注意
+
+- テーブル名と列名は `"` で囲んで出力するため、 大文字と小文字が区別されます。 `"` なしで作ったテーブルは大文字になるので、 `NullcoNamingConvention` を `UpperSnakeCase` にするか、 `[NullcoTable("ORDERS")]` のように指定してください
+- 型は `Guid` が `RAW(16)`、 `bool` が `NUMBER(1)`、 `DateOnly` が `DATE`、 `TimeOnly` が `INTERVAL DAY TO SECOND` に対応します
+- 空文字は NULL として保存されます (Oracle の仕様)
+- `[NullcoQuery]` の parameter は `:name` と書き、 メソッドの引数を SQL に現れる順に並べてください。 ODP.NET は名前ではなく並び順で値を対応させるため、 順序が違うと別の列に値が入ります
+
 ## Spring Data JDBC との違い
 
 | Spring Data JDBC | Nullco |

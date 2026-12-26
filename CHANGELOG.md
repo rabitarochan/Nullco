@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `Top` / `First` derived queries no longer emit `LIMIT` on SQL Server and Oracle.
+- `Guid` parameters work on Oracle. They are sent as `byte[]` for `RAW(16)` columns, because ODP.NET rejects `Guid` values.
 - Classes with a `[NullcoLogger]` member no longer fail to compile with CS8795.
 - Implementations of partial methods no longer repeat default parameter values, which raised CS1066.
 
