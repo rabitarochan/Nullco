@@ -24,8 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Generated code is written to be read and reviewed.** SQL appears as raw string literals with one clause per line (verbatim strings below C# 11), type names are short, and parameters, columns and constructor arguments are on separate lines. Tracing, metrics and logging moved into `NullcoQueryScope`.
-- Aggregate repositories contain all their fixed SQL as constants, and those constants are what is executed. Only sorting, paging, `IN` lists, `IS NULL` for nullable arguments, `Criteria` and `Example` are added at run time.
+- Aggregate repositories contain all their fixed SQL as constants, and those constants are what is executed. Only sorting, paging, the repeated rows of a multi-row `INSERT`, `IN` lists, `IS NULL` for nullable arguments, `Criteria` and `Example` are added at run time.
 - `[NullcoQuery]` methods with a `bool` return type that run `INSERT`, `UPDATE`, `DELETE` or `MERGE` now execute as a modification. Previously the result was read as a scalar.
+- Saving and deleting aggregates sends far fewer statements: child rows are inserted several per statement, and deletes cover up to 400 aggregates at once. In `SaveAll` and `DeleteAll`, the after-save and after-delete callbacks and events run once the batch has been written.
 
 ### Fixed
 

@@ -104,10 +104,17 @@ internal sealed class AggregateSqlEmitter(IndentedWriter writer, SqlNames names,
         if (table.NextId is { } nextId) yield return ("NextId", null, nextId);
         if (table.InsertGeneratingId is { } generating) yield return ("InsertGeneratingId", null, generating);
         yield return ("Insert", null, table.Insert);
+        if (table.CanInsertRows)
+        {
+            yield return ("InsertRows", "string rows", table.InsertRows("rows"));
+            yield return ("InsertRow", "int i", table.InsertRow("i"));
+        }
 
         if (!isRoot)
         {
             yield return ("Delete", null, table.DeleteByRoot);
+            yield return ("DeleteByRoots", "string roots", table.DeleteByRoots("roots"));
+            if (table.HasCompositeRoot) yield return ("RootCondition", "int i", table.RootCondition("i"));
             yield return ("DeleteAll", null, table.DeleteAll);
             yield break;
         }
@@ -118,6 +125,7 @@ internal sealed class AggregateSqlEmitter(IndentedWriter writer, SqlNames names,
             if (isVersionNullable) yield return ("UpdateUnversioned", null, table.Update(isUnversioned: true)!);
         }
         yield return ("Delete", null, table.DeleteById);
+        yield return ("DeleteByIds", "string ids", table.DeleteByIds("ids"));
         if (table.Version is not null)
         {
             yield return ("DeleteVersion", null, table.DeleteVersion(isUnversioned: false));
@@ -134,6 +142,10 @@ internal sealed class AggregateSqlEmitter(IndentedWriter writer, SqlNames names,
             foreach (var (name, _, _) in Statements(table))
             {
                 writer.WriteLine(name + " = " + SqlNames.SqlClass + "." + _classNames[table] + "." + name + ",");
+            }
+            if (table is { CanInsertRows: true, IsReadOnly: false })
+            {
+                writer.WriteLine("InsertRowSeparator = " + AggregateSymbols.Literal(table.InsertRowSeparator) + ",");
             }
             if (table.Path.Length == 0)
             {

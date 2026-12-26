@@ -24,6 +24,15 @@ internal enum GeneratedKeyStrategy
     ReturningIntoParameter,
 }
 
+internal enum MultiRowInsert
+{
+    /// <summary><c>INSERT INTO t (…) VALUES (…), (…)</c>。</summary>
+    Values,
+
+    /// <summary><c>INSERT ALL INTO t (…) VALUES (…) INTO t (…) VALUES (…) SELECT 1 FROM DUAL</c> (Oracle)。</summary>
+    InsertAll,
+}
+
 /// <summary>集約操作の SQL を組み立てるための、 DB ごとの差分。 生成コードがコンパイル時に 1 つを選ぶ。</summary>
 #if NULLCO_GENERATOR
 internal
@@ -62,6 +71,9 @@ abstract class RelationalDialect
     internal virtual GeneratedKeyStrategy KeyStrategy => GeneratedKeyStrategy.ReturningClause;
 
     internal virtual string InsertDefaultValues => " DEFAULT VALUES";
+
+    /// <summary>複数行の INSERT を 1 文に書く形。</summary>
+    internal virtual MultiRowInsert MultiRowInsert => MultiRowInsert.Values;
 
     internal abstract string Quote(string identifier);
 
@@ -233,6 +245,9 @@ abstract class RelationalDialect
         internal override string ParameterPrefix => ":";
 
         internal override GeneratedKeyStrategy KeyStrategy => GeneratedKeyStrategy.ReturningIntoParameter;
+
+        // 23ai より前は VALUES に複数行を書けない
+        internal override MultiRowInsert MultiRowInsert => MultiRowInsert.InsertAll;
 
         internal override string Quote(string identifier) => QuoteWith(identifier, '"', '"');
 

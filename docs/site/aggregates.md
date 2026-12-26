@@ -85,6 +85,20 @@ UPDATE では、 子の行をいったん削除して入れ直します。 子�
 
 別の集約は `AggregateReference<Customer, int>` で ID だけを持ちます。 n-n は、 参照を 1 つ持つ子の `HashSet` で表します。
 
+## 複数件の保存と削除
+
+`SaveAll`、 `InsertAll`、 `DeleteAllById` などは、 次の単位で SQL をまとめます。
+
+| 対象 | まとめ方 |
+|---|---|
+| 子の INSERT | 1 文に複数行 (parameter 400 個まで) |
+| 子の DELETE、 version の無いルートの DELETE | 400 件ごとに 1 文 |
+| ID を DB が採番する行の INSERT、 ルートの UPDATE、 version のあるルートの DELETE | 1 件ずつ |
+
+`Save` で 1 件だけを保存するときも、 子はまとめて INSERT します。
+
+保存前の callback と event は書き込みの前に、 保存後の callback と event はまとめた書き込みがすべて終わってから、 渡した順に呼びます。 削除も同じです。
+
 ## メソッド名クエリ
 
 契約 interface を拡張した自分の interface か、 class の `partial` メソッドに宣言します。
@@ -160,6 +174,7 @@ public async Task<List<Order>> FindByCustomerAsync(string customer)
 実行時に SQL へ足されるのは、 引数で決まる次の部分だけです。
 
 - `Sort` / `PageRequest` / `Limit` の並び順と件数
+- 複数行の INSERT の行の繰り返し
 - IN 句の parameter の並びと、 `null` を渡せる引数の `IS NULL`
 - `Criteria`、 `Example`、 `LockMode` を `Aggregates` に渡したときの条件と lock
 
