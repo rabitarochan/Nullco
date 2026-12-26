@@ -110,7 +110,6 @@ public class OracleEndToEndTests
         var inserted = repo.Insert(new OrUser(99, "zoe", "z@e.com"));
         Assert.Equal(1, inserted);
 
-        // positional binding に合わせ method の引数順は (name, id) (SQL :name, :id 出現順と一致)。
         var updated = await repo.UpdateNameAsync("zoey", 99, CancellationToken.None);
         Assert.Equal(1, updated);
         Assert.Equal("zoey", repo.FindById(99)!.Name);
@@ -188,7 +187,6 @@ public class OracleEndToEndTests
         await using var conn = await OpenSeededAsync();
         var repo = new OrArticleRepository(conn);
 
-        // method 引数順 (status, id) は SQL placeholder 出現順 (:status, :id) と一致
         var changed = repo.UpdateStatusById("Published", 2);
 
         Assert.Equal(1, changed);
@@ -198,8 +196,6 @@ public class OracleEndToEndTests
     // ----- 2-b. Query Derivation (v3.4 対称化、 SqlServer / Postgres と同 method 名で揃え 3 DB 対称化) -----
     //
     // Oracle 固有事情:
-    // - OracleCommand 既定 BindByName=false (positional binding) なので、 derivation 経路の Update では
-    //   method 引数順を SQL placeholder 出現順 (:status, :id) に揃えて宣言している。
     // - quoted identifier の case 問題は entity 側を <c>[NullcoTable("ARTICLES")]</c> 等で大文字化して回避。
     // - Page<T> 経路 (AS keyword) と StartsWith wrap (underscore 始まり) は既知の別 PR 預け debt のため
     //   <c>[SkippableFact(Skip = ...)]</c> で skip マーク。
@@ -298,8 +294,6 @@ public class OracleEndToEndTests
         await using var conn = await OpenSeededAsync();
         var repo = new OrArticleDerivedRepository(conn);
 
-        // Oracle positional binding 対応のため method 引数順は (status, id)
-        // (SQL placeholder 順 ":status, :id" と一致)。
         var changed = repo.UpdateStatusById("Published", 2);
 
         Assert.Equal(1, changed);
@@ -325,8 +319,7 @@ public class OracleEndToEndTests
     // ----- 2-c. v3.4 追加: derived async (Task<T> + CancellationToken) カバレッジ -----
     //
     // Parser の "Async" suffix 不対応は SqlServer / Postgres 側コメント参照。
-    // Oracle ":" prefix dialect での async emit + positional binding 整合を実機検証する。
-    // Update verb は (status, id) 引数順 = SQL placeholder 順 (:status, :id) と一致させる。
+    // Oracle ":" prefix dialect での async emit を実機検証する。
 
     [SkippableFact]
     public async Task Derived_FindById_async_returns_single_row_on_oracle()
@@ -362,7 +355,6 @@ public class OracleEndToEndTests
         await using var conn = await OpenSeededAsync();
         var repo = new OrArticleDerivedRepository(conn);
 
-        // Oracle positional binding 対応のため (status, id, ct) 順。
         var changed = await repo.UpdateStatusById("Published", 2, CancellationToken.None);
 
         Assert.Equal(1, changed);

@@ -305,7 +305,7 @@ INSERT INTO articles (id, title, status, category) VALUES
     public async Task Activity_db_system_tag_is_mssql_for_NullcoDialect()
     {
         RequireDocker();
-        var activities = new System.Collections.Generic.List<Activity>();
+        var activities = new System.Collections.Concurrent.ConcurrentBag<Activity>();
         using var listener = new ActivityListener
         {
             ShouldListenTo = src => src.Name == "Nullco",

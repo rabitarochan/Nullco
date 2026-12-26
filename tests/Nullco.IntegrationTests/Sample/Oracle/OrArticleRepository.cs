@@ -46,7 +46,7 @@ public partial class OrArticleRepository
     [NullcoQuery("SELECT id, title, status, category FROM articles WHERE status = :status ORDER BY category ASC, id DESC")]
     public partial List<OrArticle> FindByStatusOrderedTwoKeys(string status);
 
-    // Update 動詞 (inline、 positional binding に合わせ method 引数順を SQL placeholder 順に揃える)
+    // Update 動詞 (inline)
     [NullcoQuery("UPDATE articles SET status = :status WHERE id = :id")]
     public partial int UpdateStatusById(string status, int id);
 

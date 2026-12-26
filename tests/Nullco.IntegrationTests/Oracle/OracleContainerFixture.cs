@@ -53,14 +53,6 @@ public sealed class OracleContainerFixture : IAsyncLifetime
             return;
         }
 
-        // 注: OracleConfiguration.BindByName = true を process global で有効化する案も検討したが、
-        // CommandType.StoredProcedure 経路で既存 OrStoredProcRepository.CountByName が ORA-01008
-        // (バインド変数のプレースホルダの値が指定されません) で破綻するため取り下げ (CTO 軽微判断、
-        // SP の OracleParameter 名と SP DDL formal parameter 名の match 要件が厳しくなるため)。
-        // 既存の "method 引数順 = SQL placeholder 出現順に揃える" 慣習を維持し、 derivation 経路の
-        // Update verb sample は method 引数を (status, id) 順で記述することで対応する
-        // (詳細は OrArticleDerivedRepository コメント参照)。
-
         try
         {
             // gvenzl/oracle-free は Oracle Free Edition (旧 XE) ベースで、 軽量・起動高速、

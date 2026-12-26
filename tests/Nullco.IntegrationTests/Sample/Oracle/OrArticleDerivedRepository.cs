@@ -15,12 +15,7 @@ namespace Nullco.IntegrationTests.Sample.Oracle;
 /// </para>
 /// <para>
 /// Oracle 固有事情 (本 sample で考慮済):
-/// 1. <c>OracleCommand</c> は CommandType.Text 既定で <c>BindByName=false</c> (positional binding)。
-///    derivation が emit する <c>UPDATE "ARTICLES" SET "STATUS" = :status WHERE "ID" = :id</c>
-///    の placeholder 出現順 (<c>:status, :id</c>) と method 引数順を揃えるため、
-///    Update verb は <c>(string status, int id)</c> 順で記述する。
-///    OracleConfiguration.BindByName=true で named bind に切替える案は既存 SP テスト
-///    (CommandType.StoredProcedure 経路) に regression するため取らない。
+/// 1. parameter は名前で対応する (生成コードが <c>BindByName</c> を有効にする)。
 /// 2. table / column 名は dialect が <c>"identifier"</c> と double-quote で emit する。
 ///    Oracle は quoted identifier を case-sensitive 扱いするため、 fixture の unquoted CREATE
 ///    (= 大文字正規化) と一致させるべく entity 側で <c>[NullcoTable("ARTICLES")]</c> と
@@ -62,8 +57,6 @@ public partial class OrArticleDerivedRepository
     public partial List<OrArticle> FindByTitleStartsWith(string title);
 
     // Update verb (PR#11、 SET <prop> By <PredicateProp>)
-    // Oracle positional binding 対応のため、 method 引数順を SQL placeholder 順 (:status, :id) に
-    // 合わせて (string status, int id) で記述する (CTO 軽微判断、 既存 inline 慣習と同じ)。
     public partial int UpdateStatusById(string status, int id);
 
     // Page<T> × Derivation: 既知の Oracle AS keyword 問題 (ORA-03048) のため emit はするが
@@ -74,9 +67,6 @@ public partial class OrArticleDerivedRepository
     //
     // "~Async" suffix は parser を壊すため (報告参照) signature のみ async 化。 sync 版と同名の
     // overload + CancellationToken で区別。
-    //
-    // Oracle 固有: derived UpdateStatusById は SQL placeholder 出現順 (:status, :id) と
-    // method 引数順を揃える (sync 版と同じ慣習)。 BindByName=false なる positional binding を保つため。
 
     public partial Task<OrArticle?> FindById(int id, CancellationToken ct);
     public partial Task<List<OrArticle>> FindByStatusOrderById(string status, CancellationToken ct);

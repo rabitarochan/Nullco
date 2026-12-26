@@ -3,6 +3,7 @@ using Nullco.Dialects;
 using Nullco.Models;
 using Nullco.Parsing;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 
 namespace Nullco.Emit;
@@ -675,6 +676,7 @@ internal static class MethodEmitter
                 {
                     EmitInClauseParameterLoop(writer, method, rewrite, dialect);
                 }
+                EmitBindByName(writer, method, dialect);
 
                 if (isAsync)
                 {
@@ -721,6 +723,7 @@ internal static class MethodEmitter
                 {
                     EmitInClauseParameterLoop(writer, method, rewrite, dialect);
                 }
+                EmitBindByName(writer, method, dialect);
 
                 if (method.ReturnsAggregate)
                 {
@@ -988,6 +991,16 @@ internal static class MethodEmitter
         if (rewrite.HasInClauseExpansion)
         {
             EmitInClauseParameterLoop(writer, method, rewrite, dialect);
+        }
+        EmitBindByName(writer, method, dialect);
+    }
+
+    /// <summary>ODP.NET は既定で parameter を追加順に対応させるため、 名前で対応させる。 引数の順序や、 同じ名前を 2 回使う SQL に影響されなくなる。</summary>
+    private static void EmitBindByName(IndentedWriter writer, QueryMethodModel method, IDialect dialect)
+    {
+        if (dialect is OracleDialect && FilterBindableParameters(method.Parameters).Any(static p => p.Kind is ParameterKind.Scalar or ParameterKind.Poco or ParameterKind.InClauseCollection))
+        {
+            writer.WriteLine("global::Nullco.Abstractions.NullcoDbCommand.BindByName(cmd);");
         }
     }
 

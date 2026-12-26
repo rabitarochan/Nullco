@@ -173,7 +173,9 @@ domain event は、 保存の書き込みが確定してから発行します。
 - テーブル名と列名は `"` で囲んで出力するため、 大文字と小文字が区別されます。 `"` なしで作ったテーブルは大文字になるので、 `NullcoNamingConvention` を `UPPER_SNAKE_CASE` にするか、 `[NullcoTable("ORDERS")]` のように指定してください
 - 型は `Guid` が `RAW(16)`、 `bool` が `NUMBER(1)`、 `DateOnly` が `DATE`、 `TimeOnly` が `INTERVAL DAY TO SECOND` に対応します
 - 空文字は NULL として保存されます (Oracle の仕様)
-- `[NullcoQuery]` の parameter は `:name` と書き、 メソッドの引数を SQL に現れる順に並べてください。 ODP.NET は名前ではなく並び順で値を対応させるため、 順序が違うと別の列に値が入ります
+- `[NullcoQuery]` の parameter は `:name` と書きます。 値は名前で対応するため、 引数の順序は SQL と違っていても構いません
+- `[NullcoStoredProcedure]` の引数は、 procedure の定義と同じ順に並べてください。 ODP.NET が並び順で対応させます
+- `DbCommand` を包む接続 (計測用の wrapper など) が ODP.NET の `BindByName` を公開していない場合は、 `[NullcoQuery]` も並び順での対応になります
 
 ## Spring Data JDBC との違い
 
