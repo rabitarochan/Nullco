@@ -23,10 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Generated code is written to be read and reviewed.** SQL appears as raw string literals with one clause per line (verbatim strings below C# 11), type names are short, and parameters, columns and constructor arguments are on separate lines. Tracing, metrics and logging moved into `NullcoQueryScope`.
+- Aggregate repositories contain all their fixed SQL as constants, and those constants are what is executed. Only sorting, paging, `IN` lists, `IS NULL` for nullable arguments, `Criteria` and `Example` are added at run time.
 - `[NullcoQuery]` methods with a `bool` return type that run `INSERT`, `UPDATE`, `DELETE` or `MERGE` now execute as a modification. Previously the result was read as a scalar.
 
 ### Fixed
 
+- Methods with a `bool?` parameter compile on dialects that store booleans as numbers.
 - `Top` / `First` derived queries no longer emit `LIMIT` on SQL Server and Oracle.
 - `[NullcoQuery]` parameters are bound by name on Oracle. ODP.NET binds them by position by default, so a method whose arguments were in a different order than the SQL silently used the wrong values.
 - `Guid` parameters work on Oracle. They are sent as `byte[]` for `RAW(16)` columns, because ODP.NET rejects `Guid` values.
