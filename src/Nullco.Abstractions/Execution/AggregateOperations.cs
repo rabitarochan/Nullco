@@ -111,6 +111,12 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
     public Task<IReadOnlyList<T>> FindAllByIdAsync(IEnumerable<TId> ids, CancellationToken cancellationToken = default)
         => FindAllByIdCore(ids, true, cancellationToken).AsTask();
 
+    /// <summary>存在する集約を、 ID を key にした辞書で返す。</summary>
+    public IReadOnlyDictionary<TId, T> FindMapById(IEnumerable<TId> ids) => Sync(FindMapByIdCore(ids, false, default));
+
+    public Task<IReadOnlyDictionary<TId, T>> FindMapByIdAsync(IEnumerable<TId> ids, CancellationToken cancellationToken = default)
+        => FindMapByIdCore(ids, true, cancellationToken).AsTask();
+
     public long Count() => Count(AggregateQuery.All);
 
     public Task<long> CountAsync(CancellationToken cancellationToken = default) => CountAsync(AggregateQuery.All, cancellationToken);
@@ -481,6 +487,30 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
         if (ids is null) throw new ArgumentNullException(nameof(ids));
         var distinct = ids.Select(_mapping.SplitId).Distinct(IdentityComparer.Instance).ToList();
         return RunAsync<IReadOnlyList<T>>(nameof(FindAllById), isAsync, transactional: false, ct, async s => await LoadByIdsAsync(s, distinct).ConfigureAwait(false));
+    }
+
+    private ValueTask<IReadOnlyDictionary<TId, T>> FindMapByIdCore(IEnumerable<TId> ids, bool isAsync, CancellationToken ct)
+    {
+        if (ids is null) throw new ArgumentNullException(nameof(ids));
+        // 複合キーは列の値から ID の型を組み立て直せないため、 渡された ID を key に使う
+        var byIdentity = new Dictionary<object?[], TId>(IdentityComparer.Instance);
+        foreach (var id in ids)
+        {
+            byIdentity[_mapping.SplitId(id)] = id;
+        }
+        return RunAsync<IReadOnlyDictionary<TId, T>>(nameof(FindMapById), isAsync, transactional: false, ct, async s =>
+        {
+            var result = new Dictionary<TId, T>(byIdentity.Count);
+            foreach (var item in await LoadByIdsAsync(s, byIdentity.Keys.ToList()).ConfigureAwait(false))
+            {
+                // 文字列の ID を大文字小文字の区別なく照合する DB では、 渡した値と違う表記の行が返ることがある
+                if (byIdentity.TryGetValue(_root.GetId(item), out var id))
+                {
+                    result[id] = item;
+                }
+            }
+            return result;
+        });
     }
 
     private async ValueTask<List<T>> LoadByIdsAsync(DbSession session, List<object?[]> ids)
