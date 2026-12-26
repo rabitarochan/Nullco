@@ -13,16 +13,12 @@ public sealed class EntityMapping<TEntity>
     private readonly Dictionary<string, ColumnMapping<TEntity>> _byPath;
 
     public EntityMapping(
-        string? schema,
         string table,
-        string keyColumnSuffix,
         ColumnMapping<TEntity>[] columns,
         Func<DbDataReader, int[], TEntity> materialize,
         ChildMapping<TEntity>[] children)
     {
-        Schema = schema;
         Table = table;
-        KeyColumnSuffix = keyColumnSuffix;
         Columns = columns;
         Children = children;
         _materialize = materialize;
@@ -35,11 +31,7 @@ public sealed class EntityMapping<TEntity>
         VersionColumn = Array.Find(columns, static c => c.Is(ColumnRole.Version));
     }
 
-    public string? Schema { get; }
-
     public string Table { get; }
-
-    internal string KeyColumnSuffix { get; }
 
     internal ColumnMapping<TEntity>[] Columns { get; }
 
@@ -118,12 +110,12 @@ public sealed class AggregateMapping<T, TId>
 {
     private readonly Func<TId, object?[]> _splitId;
 
-    public AggregateMapping(RelationalDialect dialect, EntityMapping<T> root, Func<TId, object?[]> splitId)
+    public AggregateMapping(RelationalDialect dialect, EntityMapping<T> root, RootSql sql, Func<TId, object?[]> splitId)
     {
         Dialect = dialect;
         Root = root;
         _splitId = splitId;
-        RootPlan = new RootPlan<T>(root, dialect);
+        RootPlan = new RootPlan<T>(root, sql, dialect);
     }
 
     public RelationalDialect Dialect { get; }

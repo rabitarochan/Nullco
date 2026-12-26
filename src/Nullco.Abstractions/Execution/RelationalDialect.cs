@@ -2,7 +2,12 @@ using System;
 using System.Globalization;
 using System.Text;
 
+// generator は Abstractions を実行時に参照できないため、 SQL の方言は source を共有する
+#if NULLCO_GENERATOR
+namespace Nullco.Aggregates;
+#else
 namespace Nullco.Abstractions;
+#endif
 
 internal enum GeneratedKeyStrategy
 {
@@ -20,7 +25,12 @@ internal enum GeneratedKeyStrategy
 }
 
 /// <summary>集約操作の SQL を組み立てるための、 DB ごとの差分。 生成コードがコンパイル時に 1 つを選ぶ。</summary>
-public abstract class RelationalDialect
+#if NULLCO_GENERATOR
+internal
+#else
+public
+#endif
+abstract class RelationalDialect
 {
     /// <summary>dialect 未指定時。 識別子を quote せず、 <c>LIMIT/OFFSET</c> と <c>RETURNING</c> を使う。</summary>
     public static RelationalDialect Default { get; } = new DefaultRelationalDialect();
@@ -35,9 +45,15 @@ public abstract class RelationalDialect
 
     public static RelationalDialect Oracle { get; } = new OracleRelationalDialect();
 
+    /// <summary>採番された ID を受け取る出力 parameter の名前 (Oracle)。</summary>
+    internal const string GeneratedIdParameter = "generated_id";
+
     private protected RelationalDialect()
     {
     }
+
+    /// <summary>生成コード用。 独自の命名規則が返す識別子は、 実行時に quote する。</summary>
+    public string QuoteIdentifier(string identifier) => Quote(identifier);
 
     internal abstract string SystemName { get; }
 
@@ -204,8 +220,8 @@ public abstract class RelationalDialect
         {
             // IDENTITY 列でなければ何もしない。 集約の更新は子行を同じ ID で入れ直すため必要になる
             var condition = "IF OBJECTPROPERTY(OBJECT_ID(N'" + quotedTable.Replace("'", "''") + "'), 'TableHasIdentity') = 1 ";
-            return condition + "SET IDENTITY_INSERT " + quotedTable + " ON; "
-                + insertSql + "; "
+            return condition + "SET IDENTITY_INSERT " + quotedTable + " ON;\n"
+                + insertSql + ";\n"
                 + condition + "SET IDENTITY_INSERT " + quotedTable + " OFF;";
         }
     }

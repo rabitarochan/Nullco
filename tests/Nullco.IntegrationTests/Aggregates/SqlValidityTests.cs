@@ -224,6 +224,56 @@ public abstract class SqlValidityTests : IAsyncLifetime
     }
 
     [SkippableFact]
+    public void Derived_queries_of_aggregates_are_valid_SQL()
+    {
+        SkipIfUnavailable();
+        var derived = Operations.Derived(_db.Connection);
+        static string[] Names(IEnumerable<Member> found) => found.Select(m => m.Name).Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(new[] { "Alice" }, Names(derived.FindByName("Alice")));
+        Assert.Equal(new[] { "bob" }, Names(derived.FindByNameIgnoreCase("BOB")));
+        Assert.Equal(new[] { "Carol", "dave" }, Names(derived.FindByEmailNotIgnoreCase("A@X")));
+        Assert.Equal(new[] { "Alice", "Carol", "dave" }, Names(derived.FindByEmailNotIgnoreCase(null)));
+        Assert.Equal(new[] { "Carol" }, Names(derived.FindByNameLike("C%l")));
+        Assert.Equal(new[] { "Alice", "bob", "dave" }, Names(derived.FindByNameNotLike("C%l")));
+        Assert.Equal(new[] { "dave" }, Names(derived.FindByNameStartingWith("da")));
+        Assert.Equal(new[] { "Alice" }, Names(derived.FindByNameEndingWithIgnoreCase("ICE")));
+        Assert.Equal(new[] { "Alice", "dave" }, Names(derived.FindByNameNotContaining("o")));
+        Assert.Equal(new[] { "Alice", "bob" }, Names(derived.FindByNameInIgnoreCase("ALICE", "Bob", "x")));
+        Assert.Empty(derived.FindByNameInIgnoreCase());
+        Assert.Equal(new[] { "Carol" }, Names(derived.FindByNameNotInIgnoreCaseAndAgeIn(new[] { "alice" }, new HashSet<int> { 30 })));
+        Assert.Equal(new[] { "Alice", "Carol" }, Names(derived.FindByNameNotInIgnoreCaseAndAgeIn(Array.Empty<string>(), new HashSet<int> { 30 })));
+        Assert.Equal(new[] { "Carol", "dave" }, Names(derived.FindByAgeNotBetweenOrIsActiveFalseAndEmailIsNotNull(20, 40)));
+        Assert.Equal(new[] { "Alice", "bob" }, Names(derived.FindByEmailOrEmail(null, "a@x")));
+        Assert.Equal(new[] { "dave", "Carol" }, derived.FindByAgeGreaterThanOrderByAgeDesc(20, Sort.By(SortDirection.Descending, "Age", "Name"), Limit.Of(2)).Select(m => m.Name));
+        Assert.Equal("dave", derived.FindTop1ByAgeGreaterThan(0, Sort.By(SortDirection.Descending, "Age")).Single().Name);
+        Assert.Equal(new[] { 30, 50 }, derived.FindDistinctByIsActive(true).Select(a => a.Age).Order().Skip(1));
+        Assert.Equal(new[] { 50, 30 }, derived.FindDistinctTop2ByIsActiveOrderByAgeDesc(true).Select(a => a.Age));
+        Assert.Equal(30, derived.FindDistinctTop1ByIsActive(false).Single().Age);
+        Assert.Equal(new[] { 30, 50 }, derived.FindDistinctByAgeGreaterThan(20, Sort.By("Age"), Limit.Of(5)).Select(a => a.Age));
+        Assert.True(derived.ExistsByAgeGreaterThan(40));
+        Assert.False(derived.ExistsByAgeGreaterThan(50));
+        foreach (var value in HostileValues)
+        {
+            Assert.Empty(derived.FindByName("<" + value));
+            Assert.Empty(derived.FindByNameStartingWith("<" + value));
+            Assert.Empty(derived.FindByNameEndingWithIgnoreCase(value + ">"));
+        }
+
+        using (NullcoTransaction.Begin(_db.Connection))
+        {
+            Assert.Equal(2, derived.FindLockedByAge(30).Count);
+            Assert.Equal(50, derived.FindLockedByName("dave")!.Age);
+            Assert.Equal(new[] { "dave", "Alice" }, derived.FindTop2ByAgeGreaterThanOrderByAgeDescName(20).Select(m => m.Name));
+            Assert.Equal(new[] { "Carol", "bob" }, derived.FindLockedByAgeGreaterThan(0, PageRequest.Of(1, 2, Sort.By(new SortOrder("Age", SortDirection.Descending), new SortOrder("Name")))).Select(m => m.Name));
+            Assert.Equal(new[] { "Alice", "Carol", "dave" }, derived.FindLockedByAgeGreaterThanEqual(30, Sort.By("Name", "Age")).Select(m => m.Name).Order(StringComparer.Ordinal));
+        }
+
+        Assert.Equal(1, derived.DeleteFirst1ByAgeGreaterThanOrderByAge(0));
+        Assert.Equal(2, derived.DeleteByNameIn(new[] { "Alice", "dave", "bob" }));
+        Assert.Equal(new[] { "Carol" }, Names(Members.FindAll()));
+    }
+
+    [SkippableFact]
     public void Aggregate_with_only_an_ID()
     {
         SkipIfUnavailable();
@@ -275,7 +325,8 @@ public sealed class SqliteSqlValidityTests : SqlValidityTests
         c => new SqliteQueryRepository(c).Operations,
         c => new SqliteAwkwardRepository(c).Operations,
         c => new SqliteBareRepository(c).Operations,
-        (c, page) => new SqliteQueryRepository(c).FindDistinctByAgeGreaterThan(0, page));
+        (c, page) => new SqliteQueryRepository(c).FindDistinctByAgeGreaterThan(0, page),
+        c => new SqliteQueryRepository(c));
 
     protected override IPlainMemberQueries Plain(DbConnection connection) => new SqlitePlainMemberRepository(connection);
 
@@ -304,7 +355,8 @@ public sealed class PostgreSqlSqlValidityTests(PostgresContainerFixture fixture)
         c => new PostgreSqlQueryRepository(c).Operations,
         c => new PostgreSqlAwkwardRepository(c).Operations,
         c => new PostgreSqlBareRepository(c).Operations,
-        (c, page) => new PostgreSqlQueryRepository(c).FindDistinctByAgeGreaterThan(0, page));
+        (c, page) => new PostgreSqlQueryRepository(c).FindDistinctByAgeGreaterThan(0, page),
+        c => new PostgreSqlQueryRepository(c));
 
     protected override IPlainMemberQueries Plain(DbConnection connection) => new PostgreSqlPlainMemberRepository(connection);
 
@@ -338,7 +390,8 @@ public sealed class MySqlSqlValidityTests : SqlValidityTests
         c => new MySqlQueryRepository(c).Operations,
         c => new MySqlAwkwardRepository(c).Operations,
         c => new MySqlBareRepository(c).Operations,
-        (c, page) => new MySqlQueryRepository(c).FindDistinctByAgeGreaterThan(0, page));
+        (c, page) => new MySqlQueryRepository(c).FindDistinctByAgeGreaterThan(0, page),
+        c => new MySqlQueryRepository(c));
 
     protected override IPlainMemberQueries Plain(DbConnection connection) => new MySqlPlainMemberRepository(connection);
 
@@ -369,7 +422,8 @@ public sealed class SqlServerSqlValidityTests(SqlServerContainerFixture fixture)
         c => new SqlServerQueryRepository(c).Operations,
         c => new SqlServerAwkwardRepository(c).Operations,
         c => new SqlServerBareRepository(c).Operations,
-        (c, page) => new SqlServerQueryRepository(c).FindDistinctByAgeGreaterThan(0, page));
+        (c, page) => new SqlServerQueryRepository(c).FindDistinctByAgeGreaterThan(0, page),
+        c => new SqlServerQueryRepository(c));
 
     protected override IPlainMemberQueries Plain(DbConnection connection) => new SqlServerPlainMemberRepository(connection);
 

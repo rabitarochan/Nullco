@@ -161,32 +161,137 @@ public class AggregateGeneratorTests : GeneratorTestBase
         Assert.Equal(new[] { id }, ids);
     }
 
+    /// <summary>生成コードの中の SQL。 字下げと raw string の引用符を除いて比べる。</summary>
+    private static void AssertSql(string generated, string sql)
+        => Assert.Contains(GeneratedText.SingleLine(sql), GeneratedText.SingleLine(generated));
+
+    private const string OrderSource = """
+        [NullcoTable("orders")] public class Order { public long Id { get; set; } public string Customer { get; set; } = ""; [NullcoVersion] public int? Version { get; set; } public List<Line> Lines { get; set; } = new(); }
+        [NullcoTable("lines")] public class Line { public int Id { get; set; } public string Sku { get; set; } = ""; public HashSet<Tag> Tags { get; set; } = new(); }
+        [NullcoTable("tags")] public record Tag(string Label);
+        """;
+
     [Fact]
-    public void Lock_and_distinct_are_part_of_the_query()
+    public void Sql_of_every_table_is_a_constant()
     {
-        var generated = RunClean("public record Item(int Id, string Name);" + Repository("Item", "int",
-            "[NullcoLock(NullcoLockMode.PessimisticWrite)] public partial Item? FindByName(string name); public partial Task<List<Item>> FindDistinctByNameNotNullAsync(CancellationToken ct = default);"));
-        Assert.Contains("Lock = global::Nullco.Abstractions.LockMode.PessimisticWrite", generated);
-        Assert.Contains("Distinct = true", generated);
+        var generated = RunClean(OrderSource + Repository("Order", "long", dialect: "Sqlite"));
+        Assert.Contains("public const string Insert = ", generated);
+        foreach (var sql in new[]
+        {
+            "SELECT \"id\", \"customer\", \"version\" FROM \"orders\" WHERE \"id\" = @id",
+            "INSERT INTO \"orders\" (\"customer\", \"version\") VALUES (@customer, @version) RETURNING \"id\"",
+            "UPDATE \"orders\" SET \"customer\" = @customer, \"version\" = @version WHERE \"id\" = @id AND \"version\" = @currentVersion",
+            "UPDATE \"orders\" SET \"customer\" = @customer, \"version\" = @version WHERE \"id\" = @id AND \"version\" IS NULL",
+            "SELECT \"id\", \"sku\", \"orders\", \"orders_key\" FROM \"lines\" WHERE \"orders\" IN ({parents}) ORDER BY \"orders_key\"",
+            "INSERT INTO \"lines\" (\"sku\", \"orders\", \"orders_key\") VALUES (@sku, @parentId, @key) RETURNING \"id\"",
+            "DELETE FROM \"lines\" WHERE \"orders\" = @rootId",
+            "DELETE FROM \"tags\" WHERE EXISTS (SELECT 1 FROM \"lines\" WHERE \"lines\".\"id\" = \"tags\".\"lines\" AND \"lines\".\"orders\" = @rootId )",
+        })
+        {
+            AssertSql(generated, sql);
+        }
+    }
+
+    [Theory]
+    [InlineData("Default", "INSERT INTO orders (customer, version) VALUES (@customer, @version) RETURNING id")]
+    [InlineData("PostgreSql", "INSERT INTO \"orders\" (\"customer\", \"version\") VALUES (:customer, :version) RETURNING \"id\"")]
+    [InlineData("SqlServer", "INSERT INTO [orders] ([customer], [version]) OUTPUT INSERTED.[id] VALUES (@customer, @version)")]
+    [InlineData("SqlServer", "SET IDENTITY_INSERT [orders] ON; INSERT INTO [orders] ([id], [customer], [version]) VALUES (@id, @customer, @version); IF")]
+    [InlineData("MySql", "INSERT INTO `orders` (`customer`, `version`) VALUES (@customer, @version); SELECT LAST_INSERT_ID()")]
+    [InlineData("Oracle", "INSERT INTO \"orders\" (\"customer\", \"version\") VALUES (:p_customer, :p_version) RETURNING \"id\" INTO :generated_id")]
+    public void Insert_reads_the_generated_id_in_the_way_of_each_database(string dialect, string sql)
+        => AssertSql(RunClean(OrderSource + Repository("Order", "long", dialect: dialect)), sql);
+
+    [Theory]
+    [InlineData("PostgreSql", "[NullcoLock(NullcoLockMode.PessimisticWrite)] public partial Item? FindByName(string name);",
+        "const string sql = \"\"\" SELECT \"id\", \"name\", \"age\" FROM \"item\" WHERE \"name\" = :name LIMIT 2 FOR UPDATE \"\"\";")]
+    [InlineData("SqlServer", "[NullcoLock(NullcoLockMode.PessimisticWrite)] public partial List<Item> FindByName(string name);",
+        "FROM [item] WITH (UPDLOCK, ROWLOCK) WHERE [name] = @name")]
+    [InlineData("Oracle", "[NullcoLock(NullcoLockMode.PessimisticWrite)] public partial Item? FindFirstByOrderByAgeDesc();",
+        "WHERE ROWID IN (SELECT ROWID FROM \"item\" ORDER BY \"age\" DESC OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY ) ORDER BY \"age\" DESC FOR UPDATE")]
+    [InlineData("MySql", "public partial List<Item> FindByNameAndAgeOrName(string a, int age, string b);",
+        "WHERE (`name` = @a AND `age` = @age) OR `name` = @b")]
+    [InlineData("Sqlite", "public partial List<Item> FindByNameIgnoreCase(string? name);",
+        ": \"UPPER(\\\"name\\\") = UPPER(@name)\"; var sql = ")]
+    [InlineData("Sqlite", "public partial List<Item> FindByAgeNotIn(int[] ages);",
+        "var agesCondition = agesList.Count == 0 ? \"1 = 1\" : ")]
+    [InlineData("Sqlite", "public partial List<Item> FindByAgeIn(int[] ages);",
+        "WHERE \"age\" IN ({agesNames})")]
+    [InlineData("Sqlite", "public partial List<Item> FindByAge(int age, Sort sort);",
+        "new SqlStatement(sql) { AcceptsPaging = true } .Bind(\"@age\", \"Age\", age), Sort = sort, }")]
+    [InlineData("Sqlite", "public partial Page<Item> FindByAge(int age, PageRequest page);",
+        "const string countSql = \"\"\" SELECT COUNT(*) FROM \"item\" WHERE \"age\" = @age \"\"\";")]
+    [InlineData("SqlServer", "public partial List<Dto> FindDistinctByAge(int age); public record Dto(string Name);",
+        "SELECT DISTINCT [name] FROM [item] WHERE [age] = @age")]
+    [InlineData("SqlServer", "public partial List<Dto> FindDistinctTop3ByAge(int age); public record Dto(string Name);",
+        "SELECT [name] FROM (SELECT DISTINCT [name] FROM [item] WHERE [age] = @age ) nullco_distinct ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY")]
+    [InlineData("Sqlite", "public partial int DeleteByAge(int age);",
+        "DELETE FROM \"item\" WHERE \"age\" = @age")]
+    [InlineData("Sqlite", "public partial List<Item> FindByName(string sql); public partial List<Item> FindByAge(int query);",
+        "new SqlStatement(__sql) .Bind(\"@sql\", \"Name\", sql)")]
+    public void Derived_methods_contain_the_complete_sql(string dialect, string method, string expected)
+        => AssertSql(RunClean("public record Item(int Id, string Name, int Age);" + Repository("Item", "int", method, dialect)), expected);
+
+    [Theory]
+    [InlineData("public partial List<Dto> FindDistinctByAgeOrderByAge(int age); public record Dto(string Name);")]
+    [InlineData("[NullcoLock(NullcoLockMode.PessimisticWrite)] public partial List<Dto> FindDistinctByAge(int age); public record Dto(string Name);")]
+    public void Distinct_queries_the_database_cannot_run_are_reported(string method)
+    {
+        var (ids, _, _) = Run("public record Item(int Id, string Name, int Age);" + Repository("Item", "int", method));
+        Assert.Equal(new[] { "NULL013" }, ids);
+    }
+
+    [Fact]
+    public void Single_id_column_cannot_reference_a_composite_parent()
+    {
+        var (_, messages, _) = Run("public class Item { [NullcoId, NullcoEmbedded] public Key Id { get; set; } = new(1, 2); [NullcoMappedCollection(IdColumn = \"x\")] public List<Part> Parts { get; set; } = new(); } public record Key(int A, int B); public record Part(string Code);"
+            + Repository("Item", "Key"));
+        Assert.Contains(messages, m => m.Contains("NULL019") && m.Contains("single IdColumn 'x'"));
     }
 
     [Fact]
     public void Naming_convention_applies_to_tables_columns_and_key_suffix()
     {
-        const string source = "public class OrderHead { public int Id { get; set; } public string FirstName { get; set; } = \"\"; [NullcoColumn(\"x\")] public int Other { get; set; } }";
+        const string source = "public class OrderHead { public int Id { get; set; } public string FirstName { get; set; } = \"\"; [NullcoColumn(\"x\")] public int Other { get; set; } public List<Part> Parts { get; set; } = new(); } public record Part(string Code);";
         var pascal = RunClean(source + Repository("OrderHead", "int"), ("NullcoNamingConvention", "PascalCase"));
-        Assert.Contains("\"OrderHead\"", pascal);
+        AssertSql(pascal, "SELECT \"Id\", \"FirstName\", \"x\" FROM \"OrderHead\"");
+        AssertSql(pascal, "INSERT INTO \"Part\" (\"Code\", \"OrderHead\", \"OrderHeadKey\") VALUES (:code, :parentId, :key)");
         Assert.Contains("new(\"FirstName\"", pascal);
         Assert.Contains("new(\"x\"", pascal);
-        Assert.Contains("\"Key\"", pascal);
     }
 
     [Fact]
-    public void Custom_naming_convention_is_evaluated_at_runtime()
+    public void Custom_naming_convention_is_evaluated_once_at_runtime()
     {
-        const string source = "public class Upper : INullcoNamingConvention { public string Convert(string name) => name.ToUpperInvariant(); } public class Item { public int Id { get; set; } [NullcoEmbedded(Prefix = \"p_\")] public Part P { get; set; } = new(1); } public record Part(int Size);";
-        var generated = RunClean(source + Repository("Item", "int"), ("NullcoNamingConvention", "Custom:App.Upper"));
-        Assert.Contains("\"p_\" + __nullcoNaming.Convert(\"Size\")", generated);
+        const string source = "public class Upper : INullcoNamingConvention { public string Convert(string name) => name.ToUpperInvariant() + \"\\\"\"; } public class Item { public int Id { get; set; } [NullcoEmbedded(Prefix = \"p_\")] public Part P { get; set; } = new(1); public List<Tag> Tags { get; set; } = new(); } public record Part(int Size); public record Tag(string Label);";
+        var (assembly, generated) = Load(source + Repository("Item", "int", "public partial List<Item> FindByPSize(int size);"), ("NullcoNamingConvention", "Custom:App.Upper"));
+
+        AssertSql(generated, "WHERE {__NullcoSql.Quote(\"p_\" + __NullcoSql.Convert(\"Size\"))} = :size");
+        var sql = assembly.GetType("App.Repo")!.GetNestedType("__NullcoSql", System.Reflection.BindingFlags.NonPublic)!;
+        string Value(string table, string name) => (string)sql.GetNestedType(table)!.GetField(name)!.GetValue(null)!;
+        Assert.Equal("INSERT INTO \"ITEM\"\"\" (\"p_SIZE\"\"\")\nVALUES (:pSize)\nRETURNING \"ID\"\"\"", Value("Root", "InsertGeneratingId"));
+        Assert.Equal("INSERT INTO \"TAG\"\"\" (\"LABEL\"\"\", \"ITEM\"\"\", \"ITEM\"\"_key\")\nVALUES (:label, :parentId, :key)", Value("Child_Tags", "Insert"));
+    }
+
+    [Fact]
+    public void Runtime_receives_the_sql_shown_in_the_generated_code()
+    {
+        // 関連の並びを取り違えると、 別のテーブルの SQL を実行してしまう
+        var (assembly, _) = Load(OrderSource + Repository("Order", "long", dialect: "Sqlite"));
+        var repository = assembly.GetType("App.Repo")!;
+        const System.Reflection.BindingFlags all = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance;
+        var mapping = repository.GetNestedType("__NullcoMapping", all)!.GetField("Aggregate", all)!.GetValue(null)!;
+        var plan = mapping.GetType().GetProperty("RootPlan", all)!.GetValue(mapping)!;
+        var root = (global::Nullco.Abstractions.RootSql)plan.GetType().GetProperty("Sql", all)!.GetValue(plan)!;
+        Assert.StartsWith("DELETE FROM \"orders\"", root.Delete);
+        Assert.StartsWith("DELETE FROM \"lines\"", root.Children.Single().Delete);
+        Assert.StartsWith("DELETE FROM \"tags\"", root.Children.Single().Children.Single().Delete);
+    }
+
+    private static (System.Reflection.Assembly Assembly, string Generated) Load(string source, params (string Key, string Value)[] properties)
+    {
+        var generated = RunClean(source, properties);
+        return (EmitAssembly(Prelude + source, properties.ToDictionary(p => "build_property." + p.Key, p => p.Value)), generated);
     }
 
     [Fact]

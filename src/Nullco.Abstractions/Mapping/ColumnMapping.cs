@@ -95,6 +95,7 @@ public sealed class ColumnCodec(
 public sealed class ColumnMapping<TEntity>(
     string name,
     string path,
+    string parameter,
     ColumnRole role,
     bool isNullable,
     ColumnCodec codec,
@@ -105,6 +106,9 @@ public sealed class ColumnMapping<TEntity>(
     public string Name { get; } = name;
 
     public string Path { get; } = path;
+
+    /// <summary>生成された SQL でこの列の値を渡す parameter の名前。</summary>
+    internal string Parameter { get; } = parameter;
 
     public ColumnRole Role { get; } = role;
 

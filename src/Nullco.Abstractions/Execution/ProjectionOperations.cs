@@ -20,12 +20,14 @@ public sealed class ProjectionOperations<T, TDto> : QueryOperations<TDto>
 {
     private readonly EntityMapping<T> _mapping;
     private readonly ProjectionMapping<TDto> _projection;
+    private readonly RootSql _rootSql;
     private readonly string _selectList;
 
-    internal ProjectionOperations(OperationSettings settings, RelationalDialect dialect, EntityMapping<T> mapping, ProjectionMapping<TDto> projection)
+    internal ProjectionOperations(OperationSettings settings, RelationalDialect dialect, EntityMapping<T> mapping, RootSql rootSql, ProjectionMapping<TDto> projection)
         : base(settings, dialect)
     {
         _mapping = mapping;
+        _rootSql = rootSql;
         _projection = projection;
         _selectList = string.Join(", ", projection.Paths.Select(p => dialect.Quote(mapping.Resolve(p).Name)));
     }
@@ -37,11 +39,19 @@ public sealed class ProjectionOperations<T, TDto> : QueryOperations<TDto>
         var sql = session.Sql();
         if (query.Distinct)
         {
-            QueryRenderer.AppendDistinctSelect(sql, _mapping, _selectList, _projection.Paths, query);
+            QueryRenderer.CheckDistinct(_projection.Paths, query);
+        }
+        if (query.Statement is not null)
+        {
+            QueryRenderer.AppendStatement(sql, _mapping, query);
+        }
+        else if (query.Distinct)
+        {
+            QueryRenderer.AppendDistinctSelect(sql, _mapping, _rootSql, _selectList, query);
         }
         else
         {
-            QueryRenderer.AppendSelect(sql, _mapping, _selectList, query);
+            QueryRenderer.AppendSelect(sql, _mapping, _rootSql, "SELECT " + _selectList + " FROM " + _rootSql.Table, query);
         }
         return sql;
     }
@@ -54,7 +64,17 @@ public sealed class ProjectionOperations<T, TDto> : QueryOperations<TDto>
     }
 
     private protected override ValueTask<long> CountAsync(DbSession session, AggregateQuery query)
-        => query.Distinct
-            ? AggregateSql.CountDistinctAsync(session, _mapping, _selectList, query.Criteria)
-            : AggregateSql.CountAsync(session, _mapping, query.Criteria);
+    {
+        var sql = session.Sql();
+        if (query.Distinct && query.Statement is null)
+        {
+            sql.Append("SELECT COUNT(*) FROM ");
+            QueryRenderer.AppendDistinctRows(sql, _mapping, _rootSql, _selectList, query.Criteria);
+        }
+        else
+        {
+            QueryRenderer.AppendCount(sql, _mapping, _rootSql, query);
+        }
+        return session.CountAsync(sql);
+    }
 }

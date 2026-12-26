@@ -7,64 +7,25 @@ using System.Threading.Tasks;
 
 namespace Nullco.Abstractions;
 
-/// <summary>行を識別する列 1 つ。 子テーブルの back reference にも同じ codec を使う。</summary>
-internal readonly record struct KeyPart(string Name, ColumnCodec Codec);
-
-/// <summary>集約内の 1 テーブル。 子テーブルから見た親としての情報を持つ。</summary>
-internal abstract class OwnerPlan(RelationalDialect dialect, string? schema, string table, string keyColumnSuffix)
-{
-    public RelationalDialect Dialect { get; } = dialect;
-
-    public string Table { get; } = table;
-
-    public string QuotedTable { get; } = dialect.QuoteTable(schema, table);
-
-    public string KeyColumnSuffix { get; } = keyColumnSuffix;
-
-    /// <summary>このテーブルの行を参照する子テーブル側の列。 既定名は Spring Data JDBC と同じく親テーブル名。</summary>
-    public abstract KeyPart[] DefaultBackReferences { get; }
-
-    /// <summary>
-    /// 「<paramref name="table"/> の <paramref name="columns"/> がこのテーブルの行を参照し、 かつその行が指定の集約ルートに属する」条件を追加する。
-    /// </summary>
-    public abstract void AppendBelongsToRoot(SqlText sql, string table, KeyPart[] columns, object?[] rootId);
-
-    protected static KeyPart[] BackReferencesTo(string table, IReadOnlyList<KeyPart> id)
-        => id.Count == 1
-            ? new[] { new KeyPart(table, id[0].Codec) }
-            : id.Select(p => new KeyPart(table + "_" + p.Name, p.Codec)).ToArray();
-}
-
 /// <summary>1 テーブル分の行の読み書き。 ルートと子で共有する。</summary>
-internal sealed class RowAccess<TEntity>(EntityMapping<TEntity> mapping, RelationalDialect dialect)
+internal sealed class RowAccess<TEntity>(EntityMapping<TEntity> mapping, TableSql sql, RelationalDialect dialect)
     where TEntity : class
 {
-    private readonly string _quotedTable = dialect.QuoteTable(mapping.Schema, mapping.Table);
-
-    public KeyPart[] IdParts { get; } = Array.ConvertAll(mapping.IdColumns, static c => new KeyPart(c.Name, c.Codec));
-
-    public string SelectList(string? qualifier = null)
-        => string.Join(", ", mapping.Columns.Select(c => qualifier is null
-            ? dialect.Quote(c.Name)
-            : qualifier + "." + dialect.Quote(c.Name)));
+    public ColumnCodec[] IdCodecs { get; } = Array.ConvertAll(mapping.IdColumns, static c => c.Codec);
 
     /// <summary>1 行を INSERT し、 採番された ID を反映した entity を返す。</summary>
-    public async ValueTask<TEntity> InsertAsync(DbSession session, TEntity entity, KeyPart[] extraColumns, object?[] extraValues)
+    /// <param name="session">実行に使う session。</param>
+    /// <param name="entity">保存する entity。</param>
+    /// <param name="bindLink">親への参照など、 entity に無い列の値を渡す。</param>
+    public async ValueTask<TEntity> InsertAsync(DbSession session, TEntity entity, Action<SqlText>? bindLink = null)
     {
         ColumnMapping<TEntity>? generated = null;
-        var hasExplicitId = false;
-        if (mapping.IdColumns.Length == 1)
+        if (mapping.IdColumns.Length == 1 && mapping.IsIdUnset(entity))
         {
             var id = mapping.IdColumns[0];
-            if (!mapping.IsIdUnset(entity))
+            if (sql.NextId is { } nextId)
             {
-                hasExplicitId = true;
-            }
-            else if (id.Sequence is { } sequence)
-            {
-                var next = await session.ScalarAsync(session.Sql().Append(dialect.NextSequenceValue(QuoteSequence(sequence)))).ConfigureAwait(false);
-                entity = session.Assign(id, entity, next);
-                hasExplicitId = true;
+                entity = session.Assign(id, entity, await session.ScalarAsync(session.Sql(nextId)).ConfigureAwait(false));
             }
             else
             {
@@ -72,90 +33,45 @@ internal sealed class RowAccess<TEntity>(EntityMapping<TEntity> mapping, Relatio
             }
         }
 
-        var names = new List<string>();
-        var values = new List<(ColumnCodec Codec, object? Value)>();
+        var insert = session.Sql(generated is null ? sql.Insert : sql.InsertGeneratingId!);
         foreach (var column in mapping.Columns)
         {
-            if (column.Is(ColumnRole.ReadOnly) || ReferenceEquals(column, generated))
+            if (!column.Is(ColumnRole.ReadOnly) && !ReferenceEquals(column, generated))
             {
-                continue;
-            }
-            names.Add(dialect.Quote(column.Name));
-            values.Add((column.Codec, column.Get(entity)));
-        }
-        for (var i = 0; i < extraColumns.Length; i++)
-        {
-            names.Add(dialect.Quote(extraColumns[i].Name));
-            values.Add((extraColumns[i].Codec, extraValues[i]));
-        }
-
-        var strategy = dialect.KeyStrategy;
-        var sql = session.Sql().Append("INSERT INTO ").Append(_quotedTable);
-        var output = generated is not null && strategy == GeneratedKeyStrategy.OutputClause
-            ? " OUTPUT INSERTED." + dialect.Quote(generated.Name)
-            : string.Empty;
-        if (names.Count == 0)
-        {
-            if (strategy == GeneratedKeyStrategy.ReturningIntoParameter)
-            {
-                // Oracle に DEFAULT VALUES 構文は無い
-                sql.Append(" (").Append(dialect.Quote(mapping.Columns[0].Name)).Append(") VALUES (DEFAULT)");
-            }
-            else
-            {
-                sql.Append(output).Append(dialect.InsertDefaultValues);
+                insert.Bind(column.Parameter, column.Codec, column.Get(entity));
             }
         }
-        else
-        {
-            sql.Append(" (").Append(string.Join(", ", names)).Append(")").Append(output).Append(" VALUES (");
-            for (var i = 0; i < values.Count; i++)
-            {
-                if (i > 0) sql.Append(", ");
-                sql.AppendParameter(values[i].Codec, values[i].Value);
-            }
-            sql.Append(")");
-        }
+        bindLink?.Invoke(insert);
 
         if (generated is null)
         {
-            if (hasExplicitId && IsIntegral(mapping.IdColumns[0].Codec.ClrType))
-            {
-                var plain = sql.Builder.ToString();
-                sql.Builder.Clear().Append(dialect.WrapInsertWithExplicitId(plain, _quotedTable));
-            }
-            await session.ExecuteAsync(sql).ConfigureAwait(false);
+            await session.ExecuteAsync(insert).ConfigureAwait(false);
             return entity;
         }
-
-        var key = await ReadGeneratedKeyAsync(session, sql, generated, strategy).ConfigureAwait(false);
+        var key = await ReadGeneratedKeyAsync(session, insert, generated).ConfigureAwait(false);
         return session.Assign(generated, entity, key
             ?? throw new NullcoDataException($"The database did not return a generated key for '{mapping.Table}.{generated.Name}'."));
     }
 
-    private async ValueTask<object?> ReadGeneratedKeyAsync(DbSession session, SqlText sql, ColumnMapping<TEntity> column, GeneratedKeyStrategy strategy)
+    private async ValueTask<object?> ReadGeneratedKeyAsync(DbSession session, SqlText insert, ColumnMapping<TEntity> column)
     {
-        switch (strategy)
+        switch (dialect.KeyStrategy)
         {
             case GeneratedKeyStrategy.LastInsertId:
-                sql.Append("; SELECT LAST_INSERT_ID()");
-                return await session.ScalarAsync(sql).ConfigureAwait(false);
+                return await session.ScalarAsync(insert).ConfigureAwait(false);
             case GeneratedKeyStrategy.ReturningIntoParameter:
-                sql.Append(" RETURNING ").Append(dialect.Quote(column.Name)).Append(" INTO ").Append(dialect.ParameterPrefix).Append("generated_id");
-                return await session.ExecuteWithOutputAsync(sql, command => CreateKeyParameter(command, column.Codec.ClrType)).ConfigureAwait(false);
-            case GeneratedKeyStrategy.ReturningClause:
-                sql.Append(" RETURNING ").Append(dialect.Quote(column.Name));
-                break;
+                return await session.ExecuteWithOutputAsync(insert, command => CreateKeyParameter(command, column.Codec.ClrType)).ConfigureAwait(false);
+            default:
+                object? key = null;
+                await session.QueryAsync(insert, reader => key = column.Codec.Read(reader, 0)).ConfigureAwait(false);
+                return key;
         }
-        object? key = null;
-        await session.QueryAsync(sql, reader => key = column.Codec.Read(reader, 0)).ConfigureAwait(false);
-        return key;
     }
 
     private DbParameter CreateKeyParameter(DbCommand command, Type clrType)
     {
         var parameter = command.CreateParameter();
-        parameter.ParameterName = dialect.ParameterPrefix + "generated_id";
+        parameter.ParameterName = dialect.ParameterPrefix + RelationalDialect.GeneratedIdParameter;
         parameter.Direction = ParameterDirection.Output;
         if (IsIntegral(clrType))
         {
@@ -174,47 +90,37 @@ internal sealed class RowAccess<TEntity>(EntityMapping<TEntity> mapping, Relatio
         return parameter;
     }
 
-    private string QuoteSequence(string sequence)
-        => string.Join(".", sequence.Split('.').Select(dialect.Quote));
-
     private static bool IsIntegral(Type type)
         => type == typeof(long) || type == typeof(int) || type == typeof(short) || type == typeof(byte)
             || type == typeof(ulong) || type == typeof(uint) || type == typeof(ushort) || type == typeof(sbyte);
 }
 
 /// <summary>集約ルートのテーブル。</summary>
-internal sealed class RootPlan<T> : OwnerPlan
+internal sealed class RootPlan<T>(EntityMapping<T> mapping, RootSql sql, RelationalDialect dialect)
     where T : class
 {
-    public RootPlan(EntityMapping<T> mapping, RelationalDialect dialect)
-        : base(dialect, mapping.Schema, mapping.Table, mapping.KeyColumnSuffix)
-    {
-        Rows = new RowAccess<T>(mapping, dialect);
-        DefaultBackReferences = BackReferencesTo(mapping.Table, Rows.IdParts);
-        Children = Array.ConvertAll(mapping.Children, c => c.CreatePlan(this, dialect));
-    }
+    public RootSql Sql { get; } = sql;
 
-    public RowAccess<T> Rows { get; }
+    public RowAccess<T> Rows { get; } = new(mapping, sql, dialect);
 
-    public ChildPlan<T>[] Children { get; }
-
-    public override KeyPart[] DefaultBackReferences { get; }
-
-    public override void AppendBelongsToRoot(SqlText sql, string table, KeyPart[] columns, object?[] rootId)
-    {
-        for (var i = 0; i < columns.Length; i++)
-        {
-            if (i > 0) sql.Append(" AND ");
-            sql.AppendColumn(table, columns[i].Name).Append(" = ").AppendParameter(columns[i].Codec, rootId[i]);
-        }
-    }
+    public ChildPlan<T>[] Children { get; } = ChildPlan<T>.CreateAll(mapping, Array.ConvertAll(mapping.IdColumns, static c => c.Codec), sql, dialect);
 }
 
-/// <summary>子テーブルの操作。 親の型だけが見える形で <see cref="OwnerPlan"/> の木を辿る。</summary>
-internal abstract class ChildPlan<TParent>(RelationalDialect dialect, string? schema, string table, string keyColumnSuffix)
-    : OwnerPlan(dialect, schema, table, keyColumnSuffix)
+/// <summary>子テーブルの操作。 親の型だけが見える形で木を辿る。</summary>
+internal abstract class ChildPlan<TParent>
     where TParent : class
 {
+    /// <summary><paramref name="identity"/> は、 子テーブルから親の行を参照する列の codec。</summary>
+    public static ChildPlan<TParent>[] CreateAll(EntityMapping<TParent> parent, ColumnCodec[] identity, TableSql sql, RelationalDialect dialect)
+    {
+        var plans = new ChildPlan<TParent>[parent.Children.Length];
+        for (var i = 0; i < plans.Length; i++)
+        {
+            plans[i] = parent.Children[i].CreatePlan(identity, sql.Children[i], dialect);
+        }
+        return plans;
+    }
+
     /// <summary>子行を INSERT する。 子の ID が採番された場合は、 反映済みの親を返す。</summary>
     public abstract ValueTask<TParent> InsertAsync(DbSession session, TParent parent, object?[] parentIdentity);
 
@@ -222,7 +128,7 @@ internal abstract class ChildPlan<TParent>(RelationalDialect dialect, string? sc
     public abstract ValueTask LoadAsync(DbSession session, List<TParent> parents, List<object?[]> parentIdentities);
 
     /// <summary>指定した集約ルートに属する行を、 末端から順に削除する。</summary>
-    public abstract ValueTask DeleteAsync(DbSession session, object?[] rootId);
+    public abstract ValueTask DeleteAsync(DbSession session, ColumnCodec[] rootIdCodecs, object?[] rootId);
 
     /// <summary>全集約の子行を、 末端から順に削除する。</summary>
     public abstract ValueTask DeleteAllAsync(DbSession session);
@@ -236,59 +142,22 @@ internal sealed class ChildPlan<TParent, TChild> : ChildPlan<TParent>
     private const int LoadBatchSize = 400;
 
     private readonly ChildMapping<TParent, TChild> _relation;
-    private readonly OwnerPlan _owner;
+    private readonly ChildSql _sql;
     private readonly RowAccess<TChild> _rows;
-    private readonly KeyPart[] _backReferences;
-    private readonly KeyPart? _key;
-    private readonly KeyPart[] _linkColumns;
+    private readonly int _backReferenceCount;
+    // 親を参照する列と、 List の index や Map の key の列
+    private readonly ColumnCodec[] _linkCodecs;
     private readonly ChildPlan<TChild>[] _children;
 
-    public ChildPlan(ChildMapping<TParent, TChild> relation, OwnerPlan owner, RelationalDialect dialect)
-        : base(dialect, relation.Entity.Schema, relation.Entity.Table, relation.Entity.KeyColumnSuffix)
+    public ChildPlan(ChildMapping<TParent, TChild> relation, ColumnCodec[] ownerIdentity, ChildSql sql, RelationalDialect dialect)
     {
         _relation = relation;
-        _owner = owner;
-        _rows = new RowAccess<TChild>(relation.Entity, dialect);
-
-        _backReferences = (KeyPart[])owner.DefaultBackReferences.Clone();
-        if (relation.IdColumn is { } idColumn)
-        {
-            if (_backReferences.Length > 1)
-            {
-                throw new NullcoDataException(
-                    $"'{relation.Entity.Table}' references its parent with {_backReferences.Length} columns, so a single IdColumn '{idColumn}' cannot be applied.");
-            }
-            _backReferences[0] = _backReferences[0] with { Name = idColumn };
-        }
-        if (relation.KeyCodec is { } keyCodec)
-        {
-            _key = new KeyPart(relation.KeyColumn ?? owner.Table + owner.KeyColumnSuffix, keyCodec);
-        }
-        _linkColumns = _key is { } key ? _backReferences.Append(key).ToArray() : _backReferences;
-
-        DefaultBackReferences = _rows.IdParts.Length > 0
-            ? BackReferencesTo(Table, _rows.IdParts)
-            : _linkColumns;
-        _children = Array.ConvertAll(relation.Entity.Children, c => c.CreatePlan(this, dialect));
-    }
-
-    public override KeyPart[] DefaultBackReferences { get; }
-
-    public override void AppendBelongsToRoot(SqlText sql, string table, KeyPart[] columns, object?[] rootId)
-    {
-        if (_rows.IdParts.Length == 0)
-        {
-            // 自前の ID が無い行は親の識別列を引き継いでいるので、 先頭部分がそのまま親への参照になる
-            _owner.AppendBelongsToRoot(sql, table, columns.Take(_backReferences.Length).ToArray(), rootId);
-            return;
-        }
-        sql.Append("EXISTS (SELECT 1 FROM ").Append(QuotedTable).Append(" WHERE ");
-        for (var i = 0; i < columns.Length; i++)
-        {
-            sql.AppendColumn(QuotedTable, _rows.IdParts[i].Name).Append(" = ").AppendColumn(table, columns[i].Name).Append(" AND ");
-        }
-        _owner.AppendBelongsToRoot(sql, QuotedTable, _backReferences, rootId);
-        sql.Append(")");
+        _sql = sql;
+        _rows = new RowAccess<TChild>(relation.Entity, sql, dialect);
+        _backReferenceCount = ownerIdentity.Length;
+        _linkCodecs = relation.KeyCodec is { } keyCodec ? ownerIdentity.Append(keyCodec).ToArray() : ownerIdentity;
+        // 自前の ID が無い行は、 親の識別列を引き継ぐ
+        _children = ChildPlan<TChild>.CreateAll(relation.Entity, _rows.IdCodecs.Length > 0 ? _rows.IdCodecs : _linkCodecs, sql, dialect);
     }
 
     public override async ValueTask<TParent> InsertAsync(DbSession session, TParent parent, object?[] parentIdentity)
@@ -305,7 +174,7 @@ internal sealed class ChildPlan<TParent, TChild> : ChildPlan<TParent>
             var original = items[i].Value
                 ?? throw new NullcoDataException($"'{typeof(TParent).Name}' contains a null '{typeof(TChild).Name}'.");
             var link = LinkValues(parentIdentity, items[i].Key);
-            var child = await _rows.InsertAsync(session, original, _linkColumns, link).ConfigureAwait(false);
+            var child = await _rows.InsertAsync(session, original, sql => BindLink(sql, link)).ConfigureAwait(false);
             if (_children.Length > 0)
             {
                 var identity = IdentityOf(child, link);
@@ -345,15 +214,15 @@ internal sealed class ChildPlan<TParent, TChild> : ChildPlan<TParent>
         for (var start = 0; start < distinct.Count; start += LoadBatchSize)
         {
             var count = Math.Min(LoadBatchSize, distinct.Count - start);
-            var sql = BuildSelect(session, distinct, start, count);
+            var sql = BuildSelect(session, distinct.GetRange(start, count));
             var ordinals = Enumerable.Range(0, _relation.Entity.Columns.Length).ToArray();
             await session.QueryAsync(sql, reader =>
             {
                 children.Add(_relation.Entity.Materialize(reader, ordinals));
-                var link = new object?[_linkColumns.Length];
+                var link = new object?[_linkCodecs.Length];
                 for (var i = 0; i < link.Length; i++)
                 {
-                    link[i] = _linkColumns[i].Codec.Read(reader, ordinals.Length + i);
+                    link[i] = _linkCodecs[i].Read(reader, ordinals.Length + i);
                 }
                 links.Add(link);
             }).ConfigureAwait(false);
@@ -377,10 +246,10 @@ internal sealed class ChildPlan<TParent, TChild> : ChildPlan<TParent>
         {
             var parentIdentity = links[i];
             object? key = null;
-            if (_key is not null)
+            if (_relation.KeyCodec is not null)
             {
-                key = parentIdentity[_backReferences.Length];
-                parentIdentity = parentIdentity.Take(_backReferences.Length).ToArray();
+                key = parentIdentity[_backReferenceCount];
+                parentIdentity = parentIdentity.Take(_backReferenceCount).ToArray();
             }
             if (!byParent.TryGetValue(parentIdentity, out var items))
             {
@@ -398,7 +267,7 @@ internal sealed class ChildPlan<TParent, TChild> : ChildPlan<TParent>
         }
     }
 
-    public override async ValueTask DeleteAsync(DbSession session, object?[] rootId)
+    public override async ValueTask DeleteAsync(DbSession session, ColumnCodec[] rootIdCodecs, object?[] rootId)
     {
         if (_relation.IsReadOnly)
         {
@@ -406,10 +275,13 @@ internal sealed class ChildPlan<TParent, TChild> : ChildPlan<TParent>
         }
         foreach (var nested in _children)
         {
-            await nested.DeleteAsync(session, rootId).ConfigureAwait(false);
+            await nested.DeleteAsync(session, rootIdCodecs, rootId).ConfigureAwait(false);
         }
-        var sql = session.Sql().Append("DELETE FROM ").Append(QuotedTable).Append(" WHERE ");
-        _owner.AppendBelongsToRoot(sql, QuotedTable, _backReferences, rootId);
+        var sql = session.Sql(_sql.Delete);
+        for (var i = 0; i < rootId.Length; i++)
+        {
+            sql.Bind(_sql.RootParameters[i], rootIdCodecs[i], rootId[i]);
+        }
         await session.ExecuteAsync(sql).ConfigureAwait(false);
     }
 
@@ -423,56 +295,58 @@ internal sealed class ChildPlan<TParent, TChild> : ChildPlan<TParent>
         {
             await nested.DeleteAllAsync(session).ConfigureAwait(false);
         }
-        var sql = session.Sql().Append("DELETE FROM ").Append(QuotedTable).Append(" WHERE ")
-            .AppendColumn(QuotedTable, _backReferences[0].Name).Append(" IS NOT NULL");
-        await session.ExecuteAsync(sql).ConfigureAwait(false);
+        await session.ExecuteAsync(session.Sql(_sql.DeleteAll)).ConfigureAwait(false);
     }
 
-    private SqlText BuildSelect(DbSession session, List<object?[]> parentIdentities, int start, int count)
+    private SqlText BuildSelect(DbSession session, List<object?[]> parents)
+        => KeyList.Select(session, _sql.SelectByParents, _sql.ParentCondition, _sql.LinkParameters, _linkCodecs, _backReferenceCount, parents);
+
+    private void BindLink(SqlText sql, object?[] link)
     {
-        var sql = session.Sql().Append("SELECT ").Append(_rows.SelectList());
-        for (var i = 0; i < _linkColumns.Length; i++)
+        for (var i = 0; i < link.Length; i++)
         {
-            if (i > 0 || _relation.Entity.Columns.Length > 0) sql.Append(", ");
-            sql.Append(Dialect.Quote(_linkColumns[i].Name));
+            sql.Bind(_sql.LinkParameters[i], _linkCodecs[i], link[i]);
         }
-        sql.Append(" FROM ").Append(QuotedTable).Append(" WHERE ");
-        if (_backReferences.Length == 1)
-        {
-            sql.Append(Dialect.Quote(_backReferences[0].Name)).Append(" IN (");
-            for (var i = 0; i < count; i++)
-            {
-                if (i > 0) sql.Append(", ");
-                sql.AppendParameter(_backReferences[0].Codec, parentIdentities[start + i][0]);
-            }
-            sql.Append(")");
-        }
-        else
-        {
-            for (var i = 0; i < count; i++)
-            {
-                sql.Append(i > 0 ? " OR (" : "(");
-                for (var j = 0; j < _backReferences.Length; j++)
-                {
-                    if (j > 0) sql.Append(" AND ");
-                    sql.Append(Dialect.Quote(_backReferences[j].Name)).Append(" = ")
-                        .AppendParameter(_backReferences[j].Codec, parentIdentities[start + i][j]);
-                }
-                sql.Append(")");
-            }
-        }
-        if (_key is { } key)
-        {
-            sql.Append(" ORDER BY ").Append(Dialect.Quote(key.Name));
-        }
-        return sql;
     }
 
     private object?[] LinkValues(object?[] parentIdentity, object? key)
-        => _key is null ? parentIdentity : parentIdentity.Append(key).ToArray();
+        => _relation.KeyCodec is null ? parentIdentity : parentIdentity.Append(key).ToArray();
 
     private object?[] IdentityOf(TChild child, object?[] link)
-        => _rows.IdParts.Length > 0 ? _relation.Entity.GetId(child) : link;
+        => _rows.IdCodecs.Length > 0 ? _relation.Entity.GetId(child) : link;
+}
+
+/// <summary>複数の key を 1 つの SELECT に渡す。</summary>
+internal static class KeyList
+{
+    /// <param name="session">実行に使う session。</param>
+    /// <param name="select">生成された SELECT。 引数は key の並び。</param>
+    /// <param name="condition">複合キー 1 件分の条件。 単一キーなら <c>null</c> で、 parameter 名の並びを渡す。</param>
+    /// <param name="parameters">key の列ごとの parameter 名。 実際の名前には key の番号が付く。</param>
+    /// <param name="codecs">key の列ごとの codec。</param>
+    /// <param name="width">key の列の数。</param>
+    /// <param name="keys">key の一覧。</param>
+    public static SqlText Select(
+        DbSession session,
+        Func<string, string> select,
+        Func<int, string>? condition,
+        string[] parameters,
+        ColumnCodec[] codecs,
+        int width,
+        List<object?[]> keys)
+    {
+        var sql = session.Sql(select(condition is null
+            ? SqlStatement.ListOf(parameters[0], keys.Count)
+            : string.Join(" OR ", Enumerable.Range(0, keys.Count).Select(condition))));
+        for (var i = 0; i < keys.Count; i++)
+        {
+            for (var j = 0; j < width; j++)
+            {
+                sql.Bind(SqlStatement.Numbered(parameters[j], i), codecs[j], keys[i][j]);
+            }
+        }
+        return sql;
+    }
 }
 
 /// <summary>ID の値の並びを値として比較する。</summary>

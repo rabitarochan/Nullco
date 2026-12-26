@@ -23,7 +23,6 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
     private readonly AggregateMapping<T, TId> _mapping;
     private readonly EntityMapping<T> _root;
     private readonly RootPlan<T> _plan;
-    private readonly string _selectList;
 
     public AggregateOperations(AggregateMapping<T, TId> mapping, OperationSettings settings)
         : base(settings, mapping.Dialect)
@@ -31,7 +30,6 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
         _mapping = mapping;
         _root = mapping.Root;
         _plan = mapping.RootPlan;
-        _selectList = _plan.Rows.SelectList();
     }
 
     /// <summary>生成コード用。 ルートのテーブルの列名を改行区切りで返す。</summary>
@@ -39,7 +37,7 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
 
     /// <summary>集約の列の一部を DTO に読む query。</summary>
     public ProjectionOperations<T, TDto> Project<TDto>(ProjectionMapping<TDto> projection)
-        => new(Settings, Dialect, _root, projection);
+        => new(Settings, Dialect, _root, _plan.Sql, projection);
 
     // ---------- 保存 ----------
 
@@ -88,10 +86,10 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
     public Task<T?> FindByIdAsync(TId id, LockMode lockMode, CancellationToken cancellationToken = default)
         => FindByIdCore(id, lockMode, true, cancellationToken).AsTask();
 
-    public bool ExistsById(TId id) => Sync(ExistsCore(nameof(ExistsById), new AggregateQuery { Criteria = IdEquals(id) }, false, default));
+    public bool ExistsById(TId id) => Sync(ExistsByIdCore(id, false, default));
 
     public Task<bool> ExistsByIdAsync(TId id, CancellationToken cancellationToken = default)
-        => ExistsCore(nameof(ExistsById), new AggregateQuery { Criteria = IdEquals(id) }, true, cancellationToken).AsTask();
+        => ExistsByIdCore(id, true, cancellationToken).AsTask();
 
     public IReadOnlyList<T> FindAll() => Sync(FindListCore(AggregateQuery.All, false, default));
 
@@ -123,10 +121,10 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
     public Task<long> CountAsync(AggregateQuery query, CancellationToken cancellationToken = default)
         => CountCore(query, true, cancellationToken).AsTask();
 
-    public bool Exists(AggregateQuery query) => Sync(ExistsCore(nameof(Exists), query, false, default));
+    public bool Exists(AggregateQuery query) => Sync(ExistsCore(query, false, default));
 
     public Task<bool> ExistsAsync(AggregateQuery query, CancellationToken cancellationToken = default)
-        => ExistsCore(nameof(Exists), query, true, cancellationToken).AsTask();
+        => ExistsCore(query, true, cancellationToken).AsTask();
 
     // ---------- Query by Example ----------
 
@@ -218,15 +216,30 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
 
     private protected override SqlText BuildQuery(DbSession session, AggregateQuery query)
     {
+        // 主キーを含む行に重複は無いため、 DISTINCT は付けない。 付けると ORDER BY の式を拒否する DB がある
+        return BuildSelect(session, _plan.Sql.Select, query);
+    }
+
+    private SqlText BuildSelect(DbSession session, string select, AggregateQuery query)
+    {
         var sql = session.Sql();
-        // 主キーを含む行に重複は無いため DISTINCT は不要。 付けると ORDER BY の式を拒否する DB がある
-        QueryRenderer.AppendSelect(sql, _root, _selectList, query with { Distinct = false });
+        if (query.Statement is null)
+        {
+            QueryRenderer.AppendSelect(sql, _root, _plan.Sql, select, query);
+        }
+        else
+        {
+            QueryRenderer.AppendStatement(sql, _root, query);
+        }
         return sql;
     }
 
-    private protected override async ValueTask<List<T>> LoadAsync(DbSession session, AggregateQuery query)
+    private protected override ValueTask<List<T>> LoadAsync(DbSession session, AggregateQuery query)
+        => LoadAsync(session, BuildQuery(session, query));
+
+    private async ValueTask<List<T>> LoadAsync(DbSession session, SqlText sql)
     {
-        using var command = session.CreateCommand(BuildQuery(session, query));
+        using var command = session.CreateCommand(sql);
         var reader = session.IsAsync
             ? await command.ExecuteReaderAsync(session.CancellationToken).ConfigureAwait(false)
             : command.ExecuteReader();
@@ -234,7 +247,11 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
     }
 
     private protected override ValueTask<long> CountAsync(DbSession session, AggregateQuery query)
-        => AggregateSql.CountAsync(session, _root, query.Criteria);
+    {
+        var sql = session.Sql();
+        QueryRenderer.AppendCount(sql, _root, _plan.Sql, query);
+        return session.CountAsync(sql);
+    }
 
     private async ValueTask<List<T>> MaterializeCore(DbSession session, DbDataReader reader)
     {
@@ -313,7 +330,7 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
             entity = session.Assign(version, entity, version.IsNullable ? 0 : 1);
         }
         entity = BeforeSave(entity, isNew: true);
-        entity = await _plan.Rows.InsertAsync(session, entity, Array.Empty<KeyPart>(), Array.Empty<object?>()).ConfigureAwait(false);
+        entity = await _plan.Rows.InsertAsync(session, entity).ConfigureAwait(false);
         entity = await InsertChildrenAsync(session, entity).ConfigureAwait(false);
         return AfterSave(session, entity, isNew: true);
     }
@@ -329,7 +346,7 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
         // Spring Data JDBC と同じく、 子は差分を取らずに入れ直す
         foreach (var child in _plan.Children)
         {
-            await child.DeleteAsync(session, id).ConfigureAwait(false);
+            await child.DeleteAsync(session, _plan.Rows.IdCodecs, id).ConfigureAwait(false);
         }
         entity = await InsertChildrenAsync(session, entity).ConfigureAwait(false);
         return AfterSave(session, entity, isNew: false);
@@ -337,41 +354,35 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
 
     private async ValueTask<T> UpdateRootAsync(DbSession session, T entity, object?[] id)
     {
-        var sql = session.Sql().Append("UPDATE ").Append(_plan.QuotedTable).Append(" SET ");
-        var hasAssignment = false;
-        foreach (var column in _root.Columns)
-        {
-            if (column.Is(ColumnRole.Id | ColumnRole.Version | ColumnRole.ReadOnly | ColumnRole.InsertOnly))
-            {
-                continue;
-            }
-            AppendAssignment(sql, ref hasAssignment, column, column.Get(entity));
-        }
-
-        var version = _root.VersionColumn;
-        object? currentVersion = null;
-        object? nextVersion = null;
-        if (version is not null)
-        {
-            currentVersion = version.Get(entity);
-            nextVersion = version.Codec.Coerce(Convert.ToInt64(currentVersion ?? -1L, System.Globalization.CultureInfo.InvariantCulture) + 1);
-            AppendAssignment(sql, ref hasAssignment, version, nextVersion);
-        }
-        if (!hasAssignment)
+        if (_plan.Sql.Update is not { } update)
         {
             // 更新する列が無い集約。 UPDATE の件数で確かめられないので、 存在だけを確認する
-            var exists = session.Sql().Append("SELECT COUNT(*) FROM ").Append(_plan.QuotedTable).Append(" WHERE ");
-            AppendIdEquals(exists, id);
-            if (Convert.ToInt64(await session.ScalarAsync(exists).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture) == 0)
+            var exists = session.Sql(_plan.Sql.ExistsById);
+            BindId(exists, id);
+            if (await session.ScalarAsync(exists).ConfigureAwait(false) is null)
             {
                 throw new EntityNotFoundException($"{Describe(id)} does not exist, so it could not be updated.");
             }
             return entity;
         }
 
-        sql.Append(" WHERE ");
-        AppendIdEquals(sql, id);
-        AppendVersionEquals(sql, version, currentVersion);
+        var version = _root.VersionColumn;
+        var currentVersion = version?.Get(entity);
+        var nextVersion = version?.Codec.Coerce(Convert.ToInt64(currentVersion ?? -1L, System.Globalization.CultureInfo.InvariantCulture) + 1);
+        var sql = session.Sql(version is not null && currentVersion is null ? _plan.Sql.UpdateUnversioned! : update);
+        foreach (var column in _root.Columns)
+        {
+            if (!column.Is(ColumnRole.Id | ColumnRole.Version | ColumnRole.ReadOnly | ColumnRole.InsertOnly))
+            {
+                sql.Bind(column.Parameter, column.Codec, column.Get(entity));
+            }
+        }
+        if (version is not null)
+        {
+            sql.Bind(version.Parameter, version.Codec, nextVersion);
+        }
+        BindId(sql, id);
+        BindCurrentVersion(sql, currentVersion);
         var affected = await session.ExecuteAsync(sql).ConfigureAwait(false);
         if (affected == 0)
         {
@@ -382,30 +393,19 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
         return version is null ? entity : session.Assign(version, entity, nextVersion);
     }
 
-    private void AppendAssignment(SqlText sql, ref bool hasAssignment, ColumnMapping<T> column, object? value)
+    private void BindId(SqlText sql, object?[] id)
     {
-        if (hasAssignment) sql.Append(", ");
-        sql.Append(Dialect.Quote(column.Name)).Append(" = ").AppendParameter(column.Codec, value);
-        hasAssignment = true;
+        for (var i = 0; i < id.Length; i++)
+        {
+            sql.Bind(_root.IdColumns[i].Parameter, _root.IdColumns[i].Codec, id[i]);
+        }
     }
 
-    private void AppendIdEquals(SqlText sql, object?[] id)
-        => _plan.AppendBelongsToRoot(sql, _plan.QuotedTable, _plan.Rows.IdParts, id);
-
-    private void AppendVersionEquals(SqlText sql, ColumnMapping<T>? version, object? value)
+    private void BindCurrentVersion(SqlText sql, object? version)
     {
-        if (version is null)
+        if (version is not null)
         {
-            return;
-        }
-        sql.Append(" AND ").AppendColumn(_plan.QuotedTable, version.Name);
-        if (value is null)
-        {
-            sql.Append(" IS NULL");
-        }
-        else
-        {
-            sql.Append(" = ").AppendParameter(version.Codec, value);
+            sql.Bind(_plan.Sql.CurrentVersionParameter!, _root.VersionColumn!.Codec, version);
         }
     }
 
@@ -425,10 +425,20 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
 
     private ValueTask<T?> FindByIdCore(TId id, LockMode lockMode, bool isAsync, CancellationToken ct)
     {
-        var query = new AggregateQuery { Criteria = IdEquals(id), Lock = lockMode };
+        var split = _mapping.SplitId(id);
         return RunAsync<T?>(nameof(FindById), isAsync, transactional: false, ct, async s =>
         {
-            var items = await LoadAsync(s, query).ConfigureAwait(false);
+            SqlText sql;
+            if (lockMode == LockMode.None)
+            {
+                sql = s.Sql(_plan.Sql.SelectById);
+                BindId(sql, split);
+            }
+            else
+            {
+                sql = BuildQuery(s, new AggregateQuery { Criteria = IdEquals(split), Lock = lockMode });
+            }
+            var items = await LoadAsync(s, sql).ConfigureAwait(false);
             return items.Count == 0 ? null : items[0];
         });
     }
@@ -437,13 +447,15 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
     {
         if (ids is null) throw new ArgumentNullException(nameof(ids));
         var distinct = ids.Select(_mapping.SplitId).Distinct(IdentityComparer.Instance).ToList();
+        var idParameters = Array.ConvertAll(_root.IdColumns, static c => c.Parameter);
         return RunAsync<IReadOnlyList<T>>(nameof(FindAllById), isAsync, transactional: false, ct, async s =>
         {
             var result = new List<T>(distinct.Count);
             for (var start = 0; start < distinct.Count; start += IdBatchSize)
             {
                 var batch = distinct.GetRange(start, Math.Min(IdBatchSize, distinct.Count - start));
-                result.AddRange(await LoadAsync(s, new AggregateQuery { Criteria = IdIn(batch) }).ConfigureAwait(false));
+                var sql = KeyList.Select(s, _plan.Sql.SelectByIds, _plan.Sql.IdCondition, idParameters, _plan.Rows.IdCodecs, idParameters.Length, batch);
+                result.AddRange(await LoadAsync(s, sql).ConfigureAwait(false));
             }
             return result;
         });
@@ -452,11 +464,21 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
     private ValueTask<long> CountCore(AggregateQuery query, bool isAsync, CancellationToken ct)
         => RunAsync(nameof(Count), isAsync, transactional: false, ct, s => CountAsync(s, query));
 
-    private ValueTask<bool> ExistsCore(string operation, AggregateQuery query, bool isAsync, CancellationToken ct)
-        => RunAsync(operation, isAsync, transactional: false, ct, async s =>
+    private ValueTask<bool> ExistsByIdCore(TId id, bool isAsync, CancellationToken ct)
+    {
+        var split = _mapping.SplitId(id);
+        return RunAsync(nameof(ExistsById), isAsync, transactional: false, ct, async s =>
         {
-            var sql = s.Sql();
-            QueryRenderer.AppendSelect(sql, _root, "1", new AggregateQuery { Criteria = query.Criteria, Limit = 1 });
+            var sql = s.Sql(_plan.Sql.ExistsById);
+            BindId(sql, split);
+            return await s.ScalarAsync(sql).ConfigureAwait(false) is not null;
+        });
+    }
+
+    private ValueTask<bool> ExistsCore(AggregateQuery query, bool isAsync, CancellationToken ct)
+        => RunAsync(nameof(Exists), isAsync, transactional: false, ct, async s =>
+        {
+            var sql = BuildSelect(s, _plan.Sql.Exists, new AggregateQuery { Criteria = query.Criteria, Statement = query.Statement, Limit = 1 });
             return await s.ScalarAsync(sql).ConfigureAwait(false) is not null;
         });
 
@@ -516,28 +538,32 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
             {
                 await child.DeleteAllAsync(s).ConfigureAwait(false);
             }
-            await s.ExecuteAsync(s.Sql().Append("DELETE FROM ").Append(_plan.QuotedTable)).ConfigureAwait(false);
+            await s.ExecuteAsync(s.Sql(_plan.Sql.DeleteAll)).ConfigureAwait(false);
             return true;
         });
 
     private ValueTask<long> DeleteByQueryCore(AggregateQuery query, bool isAsync, CancellationToken ct)
         => RunAsync(nameof(Delete), isAsync, transactional: true, ct, async s =>
         {
-            if (_plan.Children.Length == 0 && query.Limit is null && query.Offset == 0)
+            if (query.Statement is { SelectsIds: false } statement)
             {
-                var sql = s.Sql().Append("DELETE FROM ").Append(_plan.QuotedTable);
+                var delete = s.Sql(statement.Sql);
+                statement.BindTo(delete, _root);
+                return await s.ExecuteAsync(delete).ConfigureAwait(false);
+            }
+            if (query.Statement is null && _plan.Children.Length == 0 && query.Limit is null && query.Offset == 0)
+            {
+                var sql = s.Sql(_plan.Sql.DeleteAll);
                 QueryRenderer.AppendWhere(sql, _root, query.Criteria);
                 return await s.ExecuteAsync(sql).ConfigureAwait(false);
             }
             var ids = new List<object?[]>();
-            var select = s.Sql();
-            QueryRenderer.AppendSelect(select, _root, string.Join(", ", _plan.Rows.IdParts.Select(p => Dialect.Quote(p.Name))), query with { Distinct = false });
-            await s.QueryAsync(select, reader =>
+            await s.QueryAsync(BuildSelect(s, _plan.Sql.SelectIds, query), reader =>
             {
-                var id = new object?[_plan.Rows.IdParts.Length];
+                var id = new object?[_plan.Rows.IdCodecs.Length];
                 for (var i = 0; i < id.Length; i++)
                 {
-                    id[i] = _plan.Rows.IdParts[i].Codec.Read(reader, i);
+                    id[i] = _plan.Rows.IdCodecs[i].Read(reader, i);
                 }
                 ids.Add(id);
             }).ConfigureAwait(false);
@@ -553,35 +579,24 @@ public sealed class AggregateOperations<T, TId> : QueryOperations<T>
     {
         foreach (var child in _plan.Children)
         {
-            await child.DeleteAsync(session, id).ConfigureAwait(false);
+            await child.DeleteAsync(session, _plan.Rows.IdCodecs, id).ConfigureAwait(false);
         }
-        var sql = session.Sql().Append("DELETE FROM ").Append(_plan.QuotedTable).Append(" WHERE ");
-        AppendIdEquals(sql, id);
-        AppendVersionEquals(sql, version, versionValue);
+        var sql = session.Sql(version is null ? _plan.Sql.Delete
+            : versionValue is null ? _plan.Sql.DeleteUnversioned!
+            : _plan.Sql.DeleteVersion!);
+        BindId(sql, id);
+        BindCurrentVersion(sql, versionValue);
         return await session.ExecuteAsync(sql).ConfigureAwait(false);
     }
 
-    private Criteria IdEquals(TId id) => IdIn(new List<object?[]> { _mapping.SplitId(id) });
-
-    private Criteria IdIn(List<object?[]> ids)
+    private Criteria IdEquals(object?[] id)
     {
-        if (_root.IdColumns.Length == 1)
+        var criteria = Criteria.Where(_root.IdColumns[0].Path).Is(id[0]);
+        for (var i = 1; i < id.Length; i++)
         {
-            var step = Criteria.Where(_root.IdColumns[0].Path);
-            return ids.Count == 1 ? step.Is(ids[0][0]) : step.In(ids.Select(static i => i[0]));
+            criteria = criteria.And(_root.IdColumns[i].Path).Is(id[i]);
         }
-        Criteria? any = null;
-        foreach (var id in ids)
-        {
-            Criteria? all = null;
-            for (var i = 0; i < id.Length; i++)
-            {
-                var part = Criteria.Where(_root.IdColumns[i].Path).Is(id[i]);
-                all = all is null ? part : all.And(part);
-            }
-            any = any is null ? all : any.Or(all!);
-        }
-        return any!;
+        return criteria;
     }
 
     private AggregateQuery ToQuery(Example<T> example)

@@ -66,7 +66,7 @@ public partial class OracleDocumentRepository(DbConnection connection) : IDocume
 }
 
 [NullcoDialect("Oracle")]
-public partial class OracleQueryRepository(DbConnection connection) : ICrudRepository<Member, int>
+public partial class OracleQueryRepository(DbConnection connection) : ICrudRepository<Member, int>, IDerivedQueries
 {
     private readonly DbConnection _connection = connection;
 

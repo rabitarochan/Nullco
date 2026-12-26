@@ -103,7 +103,8 @@ public sealed class OracleSqlValidityTests(OracleContainerFixture fixture) : Sql
         c => new OracleQueryRepository(c).Operations,
         c => new OracleAwkwardRepository(c).Operations,
         c => new OracleBareRepository(c).Operations,
-        (c, page) => new OracleQueryRepository(c).FindDistinctByAgeGreaterThan(0, page));
+        (c, page) => new OracleQueryRepository(c).FindDistinctByAgeGreaterThan(0, page),
+        c => new OracleQueryRepository(c));
 
     protected override IPlainMemberQueries Plain(DbConnection connection) => new OraclePlainMemberRepository(connection);
 
