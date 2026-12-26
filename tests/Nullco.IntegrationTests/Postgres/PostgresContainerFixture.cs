@@ -26,10 +26,19 @@ public sealed class PostgresContainerFixture : IAsyncLifetime
     public string? SkipReason { get; private set; }
 
     /// <summary>container への接続文字列 (skip 時は null)。</summary>
-    public string? ConnectionString => _container?.GetConnectionString();
+    public string? ConnectionString => ExternalConnectionString ?? _container?.GetConnectionString();
+
+    /// <summary>Docker の代わりに使う、 テスト専用 DB の接続文字列。</summary>
+    private static string? ExternalConnectionString => Environment.GetEnvironmentVariable("NULLCO_TEST_POSTGRES");
 
     public async Task InitializeAsync()
     {
+        if (ExternalConnectionString != null)
+        {
+            await InitializeSchemaAsync();
+            return;
+        }
+
         var explicitSkip = DockerAvailability.ExplicitSkipReason();
         if (explicitSkip != null)
         {

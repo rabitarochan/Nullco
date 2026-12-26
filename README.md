@@ -70,10 +70,48 @@ var user = repo.FindById(1);
 Console.WriteLine($"Found: {user?.Name}"); // Found: alice
 ```
 
+## Aggregates without SQL
+
+Nullco also implements the Spring Data JDBC programming model. Declare one of the repository contracts and the generator writes the implementation, including child tables, optimistic locking and queries derived from method names:
+
+```csharp
+using System.Data.Common;
+using Nullco;
+using Nullco.Abstractions;
+
+[NullcoTable("orders")]
+public class Order
+{
+    public long Id { get; set; }
+    public string Customer { get; set; } = "";
+    [NullcoVersion] public int? Version { get; set; }
+    [NullcoEmbedded(Prefix = "ship_")] public Address ShipTo { get; set; } = new("", "");
+    public List<OrderLine> Lines { get; set; } = new();   // stored in order_lines
+}
+
+public sealed record Address(string Street, string City);
+
+[NullcoTable("order_lines")]
+public sealed record OrderLine(string Sku, int Quantity);
+
+public interface IOrderRepository : IAsyncPagingAndSortingRepository<Order, long>
+{
+    Task<IReadOnlyList<Order>> FindByShipToCityOrderByIdDescAsync(string city, CancellationToken cancellationToken = default);
+}
+
+public partial class OrderRepository(DbConnection connection) : IOrderRepository
+{
+    private readonly DbConnection _connection = connection;
+}
+```
+
+`SaveAsync` inserts or updates the order together with its lines. `[NullcoQuery]` methods can live in the same class. See [Aggregates](docs/site/aggregates.md) for the mapping rules and the comparison with Spring Data JDBC.
+
 ## Documentation
 
 - [Getting Started](docs/site/getting-started.md) — minimal setup walkthrough
-- [Design docs](docs/design/) — design notes (v1 / v2 / v3)
+- [Aggregates](docs/site/aggregates.md) — repositories in the style of Spring Data JDBC
+- [Design docs](docs/design/) — design notes (v1 / v2 / v3 / v4)
 - [ADR](docs/adr/) — architectural decision records
 - [CHANGELOG](CHANGELOG.md)
 

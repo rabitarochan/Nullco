@@ -1,0 +1,657 @@
+using System;
+using System.Collections.Generic;
+using System.Data.Common;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Nullco.Abstractions;
+
+/// <summary>
+/// 集約の保存・読込・削除。 Spring Data JDBC の <c>JdbcAggregateTemplate</c> に相当し、
+/// repository の生成コードは全てここに委譲する。 repository 内では <c>Aggregates</c> として参照でき、 独自の query を書くのに使える。
+/// </summary>
+/// <remarks>
+/// 書き込みは必ず transaction 内で実行する。 進行中の <see cref="NullcoTransaction"/> があれば参加し、 無ければ操作ごとに開始する。
+/// </remarks>
+public sealed class AggregateOperations<T, TId> : QueryOperations<T>
+    where T : class
+{
+    private const int IdBatchSize = 400;
+
+    private readonly AggregateMapping<T, TId> _mapping;
+    private readonly EntityMapping<T> _root;
+    private readonly RootPlan<T> _plan;
+    private readonly string _selectList;
+
+    public AggregateOperations(AggregateMapping<T, TId> mapping, OperationSettings settings)
+        : base(settings, mapping.Dialect)
+    {
+        _mapping = mapping;
+        _root = mapping.Root;
+        _plan = mapping.RootPlan;
+        _selectList = _plan.Rows.SelectList();
+    }
+
+    /// <summary>集約の列の一部を DTO に読む query。</summary>
+    public ProjectionOperations<T, TDto> Project<TDto>(ProjectionMapping<TDto> projection)
+        => new(Settings, Dialect, _root, projection);
+
+    // ---------- 保存 ----------
+
+    public T Save(T entity) => Sync(WriteAsync(nameof(Save), entity, SaveCore, false, default));
+
+    public Task<T> SaveAsync(T entity, CancellationToken cancellationToken = default)
+        => WriteAsync(nameof(Save), entity, SaveCore, true, cancellationToken).AsTask();
+
+    public IReadOnlyList<T> SaveAll(IEnumerable<T> entities) => Sync(WriteAllAsync(nameof(SaveAll), entities, SaveCore, false, default));
+
+    public Task<IReadOnlyList<T>> SaveAllAsync(IEnumerable<T> entities, CancellationToken cancellationToken = default)
+        => WriteAllAsync(nameof(SaveAll), entities, SaveCore, true, cancellationToken).AsTask();
+
+    /// <summary>新規かどうかを判定せずに INSERT する。 ID をアプリ側で採番した集約に使う。</summary>
+    public T Insert(T entity) => Sync(WriteAsync(nameof(Insert), entity, InsertCore, false, default));
+
+    public Task<T> InsertAsync(T entity, CancellationToken cancellationToken = default)
+        => WriteAsync(nameof(Insert), entity, InsertCore, true, cancellationToken).AsTask();
+
+    public IReadOnlyList<T> InsertAll(IEnumerable<T> entities) => Sync(WriteAllAsync(nameof(InsertAll), entities, InsertCore, false, default));
+
+    public Task<IReadOnlyList<T>> InsertAllAsync(IEnumerable<T> entities, CancellationToken cancellationToken = default)
+        => WriteAllAsync(nameof(InsertAll), entities, InsertCore, true, cancellationToken).AsTask();
+
+    /// <summary>新規かどうかを判定せずに UPDATE する。 行が無ければ <see cref="EntityNotFoundException"/>。</summary>
+    public T Update(T entity) => Sync(WriteAsync(nameof(Update), entity, UpdateCore, false, default));
+
+    public Task<T> UpdateAsync(T entity, CancellationToken cancellationToken = default)
+        => WriteAsync(nameof(Update), entity, UpdateCore, true, cancellationToken).AsTask();
+
+    public IReadOnlyList<T> UpdateAll(IEnumerable<T> entities) => Sync(WriteAllAsync(nameof(UpdateAll), entities, UpdateCore, false, default));
+
+    public Task<IReadOnlyList<T>> UpdateAllAsync(IEnumerable<T> entities, CancellationToken cancellationToken = default)
+        => WriteAllAsync(nameof(UpdateAll), entities, UpdateCore, true, cancellationToken).AsTask();
+
+    // ---------- 読込 ----------
+
+    public T? FindById(TId id) => FindById(id, LockMode.None);
+
+    /// <summary>行ロックを取得して読む。 ロックは進行中の transaction の終了まで続く。</summary>
+    public T? FindById(TId id, LockMode lockMode) => Sync(FindByIdCore(id, lockMode, false, default));
+
+    public Task<T?> FindByIdAsync(TId id, CancellationToken cancellationToken = default)
+        => FindByIdAsync(id, LockMode.None, cancellationToken);
+
+    public Task<T?> FindByIdAsync(TId id, LockMode lockMode, CancellationToken cancellationToken = default)
+        => FindByIdCore(id, lockMode, true, cancellationToken).AsTask();
+
+    public bool ExistsById(TId id) => Sync(ExistsCore(nameof(ExistsById), new AggregateQuery { Criteria = IdEquals(id) }, false, default));
+
+    public Task<bool> ExistsByIdAsync(TId id, CancellationToken cancellationToken = default)
+        => ExistsCore(nameof(ExistsById), new AggregateQuery { Criteria = IdEquals(id) }, true, cancellationToken).AsTask();
+
+    public IReadOnlyList<T> FindAll() => Sync(FindListCore(AggregateQuery.All, false, default));
+
+    public async Task<IReadOnlyList<T>> FindAllAsync(CancellationToken cancellationToken = default)
+        => await FindListCore(AggregateQuery.All, true, cancellationToken, nameof(FindAll)).ConfigureAwait(false);
+
+    public IReadOnlyList<T> FindAll(Sort sort) => Sync(FindListCore(AggregateQuery.All.OrderBy(sort), false, default));
+
+    public async Task<IReadOnlyList<T>> FindAllAsync(Sort sort, CancellationToken cancellationToken = default)
+        => await FindListCore(AggregateQuery.All.OrderBy(sort), true, cancellationToken, nameof(FindAll)).ConfigureAwait(false);
+
+    public Page<T> FindAll(PageRequest page) => FindPage(AggregateQuery.All, page);
+
+    public Task<Page<T>> FindAllAsync(PageRequest page, CancellationToken cancellationToken = default)
+        => FindPageAsync(AggregateQuery.All, page, cancellationToken);
+
+    /// <summary>存在する集約だけを返す。 順序は保証しない。</summary>
+    public IReadOnlyList<T> FindAllById(IEnumerable<TId> ids) => Sync(FindAllByIdCore(ids, false, default));
+
+    public Task<IReadOnlyList<T>> FindAllByIdAsync(IEnumerable<TId> ids, CancellationToken cancellationToken = default)
+        => FindAllByIdCore(ids, true, cancellationToken).AsTask();
+
+    public long Count() => Count(AggregateQuery.All);
+
+    public Task<long> CountAsync(CancellationToken cancellationToken = default) => CountAsync(AggregateQuery.All, cancellationToken);
+
+    public long Count(AggregateQuery query) => Sync(CountCore(query, false, default));
+
+    public Task<long> CountAsync(AggregateQuery query, CancellationToken cancellationToken = default)
+        => CountCore(query, true, cancellationToken).AsTask();
+
+    public bool Exists(AggregateQuery query) => Sync(ExistsCore(nameof(Exists), query, false, default));
+
+    public Task<bool> ExistsAsync(AggregateQuery query, CancellationToken cancellationToken = default)
+        => ExistsCore(nameof(Exists), query, true, cancellationToken).AsTask();
+
+    // ---------- Query by Example ----------
+
+    public T? FindOne(Example<T> example) => FindOne(ToQuery(example));
+
+    public Task<T?> FindOneAsync(Example<T> example, CancellationToken cancellationToken = default)
+        => FindOneAsync(ToQuery(example), cancellationToken);
+
+    public IReadOnlyList<T> FindAll(Example<T> example) => FindList(ToQuery(example));
+
+    public async Task<IReadOnlyList<T>> FindAllAsync(Example<T> example, CancellationToken cancellationToken = default)
+        => await FindListAsync(ToQuery(example), cancellationToken).ConfigureAwait(false);
+
+    public IReadOnlyList<T> FindAll(Example<T> example, Sort sort) => FindList(ToQuery(example).OrderBy(sort));
+
+    public async Task<IReadOnlyList<T>> FindAllAsync(Example<T> example, Sort sort, CancellationToken cancellationToken = default)
+        => await FindListAsync(ToQuery(example).OrderBy(sort), cancellationToken).ConfigureAwait(false);
+
+    public Page<T> FindAll(Example<T> example, PageRequest page) => FindPage(ToQuery(example), page);
+
+    public Task<Page<T>> FindAllAsync(Example<T> example, PageRequest page, CancellationToken cancellationToken = default)
+        => FindPageAsync(ToQuery(example), page, cancellationToken);
+
+    public long Count(Example<T> example) => Count(ToQuery(example));
+
+    public Task<long> CountAsync(Example<T> example, CancellationToken cancellationToken = default)
+        => CountAsync(ToQuery(example), cancellationToken);
+
+    public bool Exists(Example<T> example) => Exists(ToQuery(example));
+
+    public Task<bool> ExistsAsync(Example<T> example, CancellationToken cancellationToken = default)
+        => ExistsAsync(ToQuery(example), cancellationToken);
+
+    // ---------- 削除 ----------
+
+    /// <summary>ID で削除する。 該当行が無くても例外にしない。</summary>
+    public void DeleteById(TId id) => DeleteAllById(new[] { id });
+
+    public Task DeleteByIdAsync(TId id, CancellationToken cancellationToken = default)
+        => DeleteAllByIdAsync(new[] { id }, cancellationToken);
+
+    public void DeleteAllById(IEnumerable<TId> ids) => Sync(DeleteAllByIdCore(ids, false, default));
+
+    public Task DeleteAllByIdAsync(IEnumerable<TId> ids, CancellationToken cancellationToken = default)
+        => DeleteAllByIdCore(ids, true, cancellationToken).AsTask();
+
+    /// <summary>集約を削除する。 version 列があれば照合し、 不一致なら <see cref="OptimisticLockingException"/>。</summary>
+    public void Delete(T entity) => DeleteAll(new[] { entity });
+
+    public Task DeleteAsync(T entity, CancellationToken cancellationToken = default)
+        => DeleteAllAsync(new[] { entity }, cancellationToken);
+
+    public void DeleteAll(IEnumerable<T> entities) => Sync(DeleteEntitiesCore(entities, false, default));
+
+    public Task DeleteAllAsync(IEnumerable<T> entities, CancellationToken cancellationToken = default)
+        => DeleteEntitiesCore(entities, true, cancellationToken).AsTask();
+
+    /// <summary>全集約を削除する。 event と callback は発生しない。</summary>
+    public void DeleteAll() => Sync(DeleteEverythingCore(false, default));
+
+    public Task DeleteAllAsync(CancellationToken cancellationToken = default)
+        => DeleteEverythingCore(true, cancellationToken).AsTask();
+
+    /// <summary>条件に合う集約を子ごと削除し、 件数を返す。 event と callback は発生しない。</summary>
+    public long Delete(AggregateQuery query) => Sync(DeleteByQueryCore(query, false, default));
+
+    public Task<long> DeleteAsync(AggregateQuery query, CancellationToken cancellationToken = default)
+        => DeleteByQueryCore(query, true, cancellationToken).AsTask();
+
+    // ---------- 手書き SQL の結果 ----------
+
+    /// <summary>生成コード用。 手書き SQL の結果を集約として読み、 子も読み込む。 <paramref name="reader"/> は閉じられる。</summary>
+    public List<T> Materialize(DbConnection connection, DbDataReader reader)
+        => Sync(MaterializeCore(new DbSession(connection, false, Dialect, null, default), reader));
+
+    public Task<List<T>> MaterializeAsync(DbConnection connection, DbDataReader reader, CancellationToken cancellationToken = default)
+        => MaterializeCore(new DbSession(connection, true, Dialect, null, cancellationToken), reader).AsTask();
+
+    // ---------- 実装 ----------
+
+    private protected override Func<DbDataReader, Func<DbDataReader, T>>? RowReader
+        => _plan.Children.Length > 0
+            ? null
+            : reader =>
+            {
+                var ordinals = _root.ResolveOrdinals(reader);
+                return r => AfterConvert(_root.Materialize(r, ordinals));
+            };
+
+    private protected override SqlText BuildQuery(DbSession session, AggregateQuery query)
+    {
+        var sql = session.Sql();
+        QueryRenderer.AppendSelect(sql, _root, _selectList, query);
+        return sql;
+    }
+
+    private protected override async ValueTask<List<T>> LoadAsync(DbSession session, AggregateQuery query)
+    {
+        using var command = session.CreateCommand(BuildQuery(session, query));
+        var reader = session.IsAsync
+            ? await command.ExecuteReaderAsync(session.CancellationToken).ConfigureAwait(false)
+            : command.ExecuteReader();
+        return await MaterializeCore(session, reader).ConfigureAwait(false);
+    }
+
+    private protected override ValueTask<long> CountAsync(DbSession session, Criteria? criteria)
+        => AggregateSql.CountAsync(session, _root, criteria);
+
+    private async ValueTask<List<T>> MaterializeCore(DbSession session, DbDataReader reader)
+    {
+        var items = new List<T>();
+        int[] ordinals;
+        try
+        {
+            ordinals = _root.ResolveOrdinals(reader);
+        }
+        catch
+        {
+            await session.CloseAsync(reader).ConfigureAwait(false);
+            throw;
+        }
+        await session.ReadToEndAsync(reader, r => items.Add(_root.Materialize(r, ordinals))).ConfigureAwait(false);
+        if (_plan.Children.Length > 0 && items.Count > 0)
+        {
+            var identities = items.ConvertAll(_root.GetId);
+            foreach (var child in _plan.Children)
+            {
+                await child.LoadAsync(session, items, identities).ConfigureAwait(false);
+            }
+        }
+        for (var i = 0; i < items.Count; i++)
+        {
+            items[i] = AfterConvert(items[i]);
+        }
+        return items;
+    }
+
+    private ValueTask<T> WriteAsync(string operation, T entity, Func<DbSession, T, ValueTask<T>> write, bool isAsync, CancellationToken ct)
+    {
+        if (entity is null) throw new ArgumentNullException(nameof(entity));
+        return RunAsync(operation, isAsync, transactional: true, ct, s => write(s, entity));
+    }
+
+    private ValueTask<IReadOnlyList<T>> WriteAllAsync(string operation, IEnumerable<T> entities, Func<DbSession, T, ValueTask<T>> write, bool isAsync, CancellationToken ct)
+    {
+        if (entities is null) throw new ArgumentNullException(nameof(entities));
+        return RunAsync<IReadOnlyList<T>>(operation, isAsync, transactional: true, ct, async s =>
+        {
+            var saved = new List<T>();
+            foreach (var entity in entities)
+            {
+                saved.Add(await write(s, entity).ConfigureAwait(false));
+            }
+            return saved;
+        });
+    }
+
+    private ValueTask<T> SaveCore(DbSession session, T entity)
+        => IsNew(entity) ? InsertCore(session, entity) : UpdateCore(session, entity);
+
+    /// <summary>Spring と同じ順で判定する: <see cref="IPersistable"/>、 version、 ID。</summary>
+    private bool IsNew(T entity)
+    {
+        if (entity is IPersistable persistable)
+        {
+            return persistable.IsNew;
+        }
+        if (_root.VersionColumn is { } version)
+        {
+            var value = version.Get(entity);
+            return value is null || (!version.IsNullable && EntityMapping<T>.IsUnset(value));
+        }
+        return _root.IsIdUnset(entity);
+    }
+
+    private async ValueTask<T> InsertCore(DbSession session, T entity)
+    {
+        entity = Audit(entity, isNew: true);
+        entity = BeforeConvert(entity);
+        if (_root.VersionColumn is { } version)
+        {
+            // null 許容なら 0、 そうでなければ 0 が「新規」を表すため 1 から始める
+            entity = version.With(entity, version.IsNullable ? 0 : 1);
+        }
+        entity = BeforeSave(entity, isNew: true);
+        entity = await _plan.Rows.InsertAsync(session, entity, Array.Empty<KeyPart>(), Array.Empty<object?>()).ConfigureAwait(false);
+        entity = await InsertChildrenAsync(session, entity).ConfigureAwait(false);
+        return AfterSave(entity, isNew: true);
+    }
+
+    private async ValueTask<T> UpdateCore(DbSession session, T entity)
+    {
+        entity = Audit(entity, isNew: false);
+        entity = BeforeConvert(entity);
+        entity = BeforeSave(entity, isNew: false);
+
+        var id = _root.GetId(entity);
+        entity = await UpdateRootAsync(session, entity, id).ConfigureAwait(false);
+        // Spring Data JDBC と同じく、 子は差分を取らずに入れ直す
+        foreach (var child in _plan.Children)
+        {
+            await child.DeleteAsync(session, id).ConfigureAwait(false);
+        }
+        entity = await InsertChildrenAsync(session, entity).ConfigureAwait(false);
+        return AfterSave(entity, isNew: false);
+    }
+
+    private async ValueTask<T> UpdateRootAsync(DbSession session, T entity, object?[] id)
+    {
+        var sql = session.Sql().Append("UPDATE ").Append(_plan.QuotedTable).Append(" SET ");
+        var hasAssignment = false;
+        foreach (var column in _root.Columns)
+        {
+            if (column.Is(ColumnRole.Id | ColumnRole.Version | ColumnRole.ReadOnly | ColumnRole.InsertOnly))
+            {
+                continue;
+            }
+            AppendAssignment(sql, ref hasAssignment, column, column.Get(entity));
+        }
+
+        var version = _root.VersionColumn;
+        object? currentVersion = null;
+        object? nextVersion = null;
+        if (version is not null)
+        {
+            currentVersion = version.Get(entity);
+            nextVersion = version.Codec.Coerce(Convert.ToInt64(currentVersion ?? -1L, System.Globalization.CultureInfo.InvariantCulture) + 1);
+            AppendAssignment(sql, ref hasAssignment, version, nextVersion);
+        }
+        if (!hasAssignment)
+        {
+            // 列が ID だけの集約。 子だけを入れ直す
+            return entity;
+        }
+
+        sql.Append(" WHERE ");
+        AppendIdEquals(sql, id);
+        AppendVersionEquals(sql, version, currentVersion);
+        var affected = await session.ExecuteAsync(sql).ConfigureAwait(false);
+        if (affected == 0)
+        {
+            throw version is null
+                ? new EntityNotFoundException($"{Describe(id)} does not exist, so it could not be updated.")
+                : new OptimisticLockingException($"{Describe(id)} was updated or deleted since version {currentVersion ?? "null"} was read.");
+        }
+        return version is null ? entity : version.With(entity, nextVersion);
+    }
+
+    private void AppendAssignment(SqlText sql, ref bool hasAssignment, ColumnMapping<T> column, object? value)
+    {
+        if (hasAssignment) sql.Append(", ");
+        sql.Append(Dialect.Quote(column.Name)).Append(" = ").AppendParameter(column.Codec, value);
+        hasAssignment = true;
+    }
+
+    private void AppendIdEquals(SqlText sql, object?[] id)
+        => _plan.AppendBelongsToRoot(sql, _plan.QuotedTable, _plan.Rows.IdParts, id);
+
+    private void AppendVersionEquals(SqlText sql, ColumnMapping<T>? version, object? value)
+    {
+        if (version is null)
+        {
+            return;
+        }
+        sql.Append(" AND ").AppendColumn(_plan.QuotedTable, version.Name);
+        if (value is null)
+        {
+            sql.Append(" IS NULL");
+        }
+        else
+        {
+            sql.Append(" = ").AppendParameter(version.Codec, value);
+        }
+    }
+
+    private async ValueTask<T> InsertChildrenAsync(DbSession session, T entity)
+    {
+        if (_plan.Children.Length == 0)
+        {
+            return entity;
+        }
+        var id = _root.GetId(entity);
+        foreach (var child in _plan.Children)
+        {
+            entity = await child.InsertAsync(session, entity, id).ConfigureAwait(false);
+        }
+        return entity;
+    }
+
+    private ValueTask<T?> FindByIdCore(TId id, LockMode lockMode, bool isAsync, CancellationToken ct)
+    {
+        var query = new AggregateQuery { Criteria = IdEquals(id), Lock = lockMode };
+        return RunAsync<T?>(nameof(FindById), isAsync, transactional: false, ct, async s =>
+        {
+            var items = await LoadAsync(s, query).ConfigureAwait(false);
+            return items.Count == 0 ? null : items[0];
+        });
+    }
+
+    private ValueTask<IReadOnlyList<T>> FindAllByIdCore(IEnumerable<TId> ids, bool isAsync, CancellationToken ct)
+    {
+        if (ids is null) throw new ArgumentNullException(nameof(ids));
+        var distinct = ids.Select(_mapping.SplitId).Distinct(IdentityComparer.Instance).ToList();
+        return RunAsync<IReadOnlyList<T>>(nameof(FindAllById), isAsync, transactional: false, ct, async s =>
+        {
+            var result = new List<T>(distinct.Count);
+            for (var start = 0; start < distinct.Count; start += IdBatchSize)
+            {
+                var batch = distinct.GetRange(start, Math.Min(IdBatchSize, distinct.Count - start));
+                result.AddRange(await LoadAsync(s, new AggregateQuery { Criteria = IdIn(batch) }).ConfigureAwait(false));
+            }
+            return result;
+        });
+    }
+
+    private ValueTask<long> CountCore(AggregateQuery query, bool isAsync, CancellationToken ct)
+        => RunAsync(nameof(Count), isAsync, transactional: false, ct, s => CountAsync(s, query.Criteria));
+
+    private ValueTask<bool> ExistsCore(string operation, AggregateQuery query, bool isAsync, CancellationToken ct)
+        => RunAsync(operation, isAsync, transactional: false, ct, async s =>
+        {
+            var sql = s.Sql();
+            QueryRenderer.AppendSelect(sql, _root, "1", new AggregateQuery { Criteria = query.Criteria, Limit = 1 });
+            return await s.ScalarAsync(sql).ConfigureAwait(false) is not null;
+        });
+
+    private ValueTask<bool> DeleteAllByIdCore(IEnumerable<TId> ids, bool isAsync, CancellationToken ct)
+    {
+        if (ids is null) throw new ArgumentNullException(nameof(ids));
+        var split = ids.Select(_mapping.SplitId).ToList();
+        return RunAsync(nameof(DeleteById), isAsync, transactional: true, ct, async s =>
+        {
+            foreach (var id in split)
+            {
+                var publicId = PublicId(id);
+                if (Context.HasEventListeners) Context.Publish(new BeforeDeleteEvent<T>(null, publicId));
+                await DeleteRowsAsync(s, id, null, null).ConfigureAwait(false);
+                if (Context.HasEventListeners) Context.Publish(new AfterDeleteEvent<T>(null, publicId));
+            }
+            return true;
+        });
+    }
+
+    private ValueTask<bool> DeleteEntitiesCore(IEnumerable<T> entities, bool isAsync, CancellationToken ct)
+    {
+        if (entities is null) throw new ArgumentNullException(nameof(entities));
+        return RunAsync(nameof(Delete), isAsync, transactional: true, ct, async s =>
+        {
+            foreach (var original in entities)
+            {
+                var entity = original ?? throw new ArgumentNullException(nameof(entities), "The sequence contains a null aggregate.");
+                foreach (var callback in Context.Callbacks)
+                {
+                    if (callback is IBeforeDeleteCallback<T> before) entity = before.OnBeforeDelete(entity);
+                }
+                var id = _root.GetId(entity);
+                if (Context.HasEventListeners) Context.Publish(new BeforeDeleteEvent<T>(entity, PublicId(id)));
+                var version = _root.VersionColumn;
+                var affected = await DeleteRowsAsync(s, id, version, version?.Get(entity)).ConfigureAwait(false);
+                if (affected == 0 && version is not null)
+                {
+                    throw new OptimisticLockingException($"{Describe(id)} was updated or deleted since version {version.Get(entity) ?? "null"} was read.");
+                }
+                foreach (var callback in Context.Callbacks)
+                {
+                    if (callback is IAfterDeleteCallback<T> after) entity = after.OnAfterDelete(entity);
+                }
+                if (Context.HasEventListeners) Context.Publish(new AfterDeleteEvent<T>(entity, PublicId(id)));
+                Context.PublishDomainEvents(entity);
+            }
+            return true;
+        });
+    }
+
+    private ValueTask<bool> DeleteEverythingCore(bool isAsync, CancellationToken ct)
+        => RunAsync(nameof(DeleteAll), isAsync, transactional: true, ct, async s =>
+        {
+            foreach (var child in _plan.Children)
+            {
+                await child.DeleteAllAsync(s).ConfigureAwait(false);
+            }
+            await s.ExecuteAsync(s.Sql().Append("DELETE FROM ").Append(_plan.QuotedTable)).ConfigureAwait(false);
+            return true;
+        });
+
+    private ValueTask<long> DeleteByQueryCore(AggregateQuery query, bool isAsync, CancellationToken ct)
+        => RunAsync(nameof(Delete), isAsync, transactional: true, ct, async s =>
+        {
+            if (_plan.Children.Length == 0 && query.Limit is null && query.Offset == 0)
+            {
+                var sql = s.Sql().Append("DELETE FROM ").Append(_plan.QuotedTable);
+                QueryRenderer.AppendWhere(sql, _root, query.Criteria);
+                return await s.ExecuteAsync(sql).ConfigureAwait(false);
+            }
+            var ids = new List<object?[]>();
+            var select = s.Sql();
+            QueryRenderer.AppendSelect(select, _root, string.Join(", ", _plan.Rows.IdParts.Select(p => Dialect.Quote(p.Name))), query);
+            await s.QueryAsync(select, reader =>
+            {
+                var id = new object?[_plan.Rows.IdParts.Length];
+                for (var i = 0; i < id.Length; i++)
+                {
+                    id[i] = _plan.Rows.IdParts[i].Codec.Read(reader, i);
+                }
+                ids.Add(id);
+            }).ConfigureAwait(false);
+            long deleted = 0;
+            foreach (var id in ids)
+            {
+                deleted += await DeleteRowsAsync(s, id, null, null).ConfigureAwait(false);
+            }
+            return deleted;
+        });
+
+    private async ValueTask<int> DeleteRowsAsync(DbSession session, object?[] id, ColumnMapping<T>? version, object? versionValue)
+    {
+        foreach (var child in _plan.Children)
+        {
+            await child.DeleteAsync(session, id).ConfigureAwait(false);
+        }
+        var sql = session.Sql().Append("DELETE FROM ").Append(_plan.QuotedTable).Append(" WHERE ");
+        AppendIdEquals(sql, id);
+        AppendVersionEquals(sql, version, versionValue);
+        return await session.ExecuteAsync(sql).ConfigureAwait(false);
+    }
+
+    private Criteria IdEquals(TId id) => IdIn(new List<object?[]> { _mapping.SplitId(id) });
+
+    private Criteria IdIn(List<object?[]> ids)
+    {
+        if (_root.IdColumns.Length == 1)
+        {
+            var step = Criteria.Where(_root.IdColumns[0].Path);
+            return ids.Count == 1 ? step.Is(ids[0][0]) : step.In(ids.Select(static i => i[0]));
+        }
+        Criteria? any = null;
+        foreach (var id in ids)
+        {
+            Criteria? all = null;
+            for (var i = 0; i < id.Length; i++)
+            {
+                var part = Criteria.Where(_root.IdColumns[i].Path).Is(id[i]);
+                all = all is null ? part : all.And(part);
+            }
+            any = any is null ? all : any.Or(all!);
+        }
+        return any!;
+    }
+
+    private AggregateQuery ToQuery(Example<T> example)
+    {
+        if (example is null) throw new ArgumentNullException(nameof(example));
+        return new AggregateQuery { Criteria = QueryRenderer.FromExample(_root, example) };
+    }
+
+    private T Audit(T entity, bool isNew)
+    {
+        object? auditor = null;
+        var auditorResolved = false;
+        DateTimeOffset? now = null;
+        foreach (var column in _root.Columns)
+        {
+            var isDate = column.Is(ColumnRole.LastModifiedDate) || (isNew && column.Is(ColumnRole.CreatedDate));
+            var isUser = column.Is(ColumnRole.LastModifiedBy) || (isNew && column.Is(ColumnRole.CreatedBy));
+            if (isDate)
+            {
+                // 作成日時と更新日時が 1 回の保存でずれないように、 時計は 1 度だけ読む
+                now ??= Context.Clock();
+                entity = column.With(entity, column.Codec.ClrType == typeof(DateTime) ? now.Value.UtcDateTime : now.Value);
+            }
+            else if (isUser)
+            {
+                if (!auditorResolved)
+                {
+                    auditor = Context.CurrentAuditor?.Invoke();
+                    auditorResolved = true;
+                }
+                if (auditor is not null)
+                {
+                    entity = column.With(entity, auditor);
+                }
+            }
+        }
+        return entity;
+    }
+
+    private T BeforeConvert(T entity)
+    {
+        foreach (var callback in Context.Callbacks)
+        {
+            if (callback is IBeforeConvertCallback<T> typed) entity = typed.OnBeforeConvert(entity);
+        }
+        if (Context.HasEventListeners) Context.Publish(new BeforeConvertEvent<T>(entity, PublicId(_root.GetId(entity))));
+        return entity;
+    }
+
+    private T BeforeSave(T entity, bool isNew)
+    {
+        foreach (var callback in Context.Callbacks)
+        {
+            if (callback is IBeforeSaveCallback<T> typed) entity = typed.OnBeforeSave(entity, isNew);
+        }
+        if (Context.HasEventListeners) Context.Publish(new BeforeSaveEvent<T>(entity, PublicId(_root.GetId(entity)), isNew));
+        return entity;
+    }
+
+    private T AfterSave(T entity, bool isNew)
+    {
+        foreach (var callback in Context.Callbacks)
+        {
+            if (callback is IAfterSaveCallback<T> typed) entity = typed.OnAfterSave(entity);
+        }
+        if (Context.HasEventListeners) Context.Publish(new AfterSaveEvent<T>(entity, PublicId(_root.GetId(entity)), isNew));
+        Context.PublishDomainEvents(entity);
+        return entity;
+    }
+
+    private T AfterConvert(T entity)
+    {
+        foreach (var callback in Context.Callbacks)
+        {
+            if (callback is IAfterConvertCallback<T> typed) entity = typed.OnAfterConvert(entity);
+        }
+        if (Context.HasEventListeners) Context.Publish(new AfterConvertEvent<T>(entity, PublicId(_root.GetId(entity))));
+        return entity;
+    }
+
+    /// <summary>event に載せる ID。 複合キーは列値の配列のまま渡す。</summary>
+    private static object? PublicId(object?[] id) => id.Length == 1 ? id[0] : id;
+
+    private static string Describe(object?[] id) => $"{typeof(T).Name} with id ({string.Join(", ", id)})";
+}

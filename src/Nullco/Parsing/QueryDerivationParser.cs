@@ -1,6 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Nullco.Aggregates;
 using Nullco.Dialects;
 using Nullco.Models;
 using Nullco.Naming;
@@ -36,6 +37,12 @@ internal static class QueryDerivationParser
             return System.Array.Empty<RawQueryMethod>();
         }
         if (context.SemanticModel.GetDeclaredSymbol(decl, cancellationToken) is not INamedTypeSymbol containingType)
+        {
+            return System.Array.Empty<RawQueryMethod>();
+        }
+
+        // v4: 集約 repository のメソッド名クエリは AggregateRepositoryParser が処理する
+        if (AggregateSymbols.TryGetAggregate(containingType) is not null)
         {
             return System.Array.Empty<RawQueryMethod>();
         }

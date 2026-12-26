@@ -1,0 +1,54 @@
+# Nullco v4 設計: Spring Data JDBC 相当の集約リポジトリ
+
+## Context
+
+v3 までの Nullco は「SQL を属性で書く」ことに集中し、 汎用 ORM を目指さないとしていた。 v4 では、 Spring Data JDBC を C# の Incremental Source Generator で実装するという方針に従い、 集約の永続化を加える。 既存の `[NullcoQuery]` 経路はそのまま残し、 同じ class に併用できる。
+
+使い方は [docs/site/aggregates.md](../site/aggregates.md) を参照。
+
+## A. 対応状況
+
+| Spring Data JDBC の機能 | v3 まで | v4 |
+|---|---|---|
+| CrudRepository / PagingAndSortingRepository | なし | 契約 interface から実装を生成 (同期 / 非同期) |
+| 1-1、 1-n (Set / List / Map)、 入れ子の関連 | なし | 対応 |
+| `@Embedded`、 複合 ID、 `AggregateReference`、 `@Sequence` | なし | 対応 |
+| `@Version`、 `Persistable` | なし | 対応 |
+| 監査、 entity callback、 lifecycle event、 domain event | なし | `AggregateContext` |
+| Query derivation | 等価、 Between、 Like、 In など | Spring の keyword と、 埋め込みの path、 Limit、 Slice、 Stream、 projection、 lock |
+| `@Query` / `@Modifying` | `[NullcoQuery]` | 集約の子まで読み込む。 更新系は `bool` も返せる |
+| Query by Example、 `JdbcAggregateTemplate` の Criteria | なし | `Example<T>`、 `Criteria` / `AggregateQuery` |
+| `@Transactional` | `DbTransaction` 引数 | `NullcoTransaction` |
+| `@Lock` | なし | `[NullcoLock]`、 `LockMode` |
+| `JdbcCustomConversions` | `INullcoTypeHandler<T>` | 集約でも同じものを使う |
+
+対応しないもの: interface projection、 SpEL、 MyBatis 連携、 Liquibase の changeset 生成、 埋め込みの中の関連、 generic / 入れ子の repository class。
+
+## B. 決定事項
+
+| # | 決定 | 理由 |
+|---|---|---|
+| D-1 | 生成するのは mapping と委譲だけ。 SQL の実行は Nullco.Abstractions の `AggregateOperations` に置く | 保存と読み込みの手順は型に依存しない。 生成量を抑え、 手順の修正を再生成なしで配れる |
+| D-2 | mapping は列ごとの getter / setter / codec の delegate と、 1 行を組み立てる関数 | 実行時にリフレクションを使わない |
+| D-3 | 同期と非同期は `isAsync` flag を渡す 1 つの実装を共有する | 同じ手順を 2 回書かない |
+| D-4 | 子は親をまとめて 1 query (400 件ごと) で読む | N+1 を避ける。 400 は SQL Server の parameter 上限 2100 に複合キーでも収まる値 |
+| D-5 | UPDATE は子を全削除して再 INSERT する | Spring と同じ。 子の変更追跡が要らない |
+| D-6 | 派生メソッドの引数は名前ではなく並び順で対応させる (集約 repository のみ) | Spring と同じ。 既存 repository は名前一致を優先したまま |
+| D-7 | 1 集約の書き込みは、 外側の transaction が無ければ自前で開始する | 子の書き込みに失敗しても集約が壊れない |
+| D-8 | `DateTimeOffset` は PostgreSQL では UTC に変換して保存する | `timestamptz` は offset を持たず、 Npgsql が UTC 以外を拒否する |
+| D-9 | `DateOnly` / `TimeOnly` は SQLite 以外で driver の型変換に任せる | date 型の列に文字列を渡せない DB がある |
+
+netstandard2.0 だけを対象とする方針 (ADR 001) は変えていない。 このため、 非同期メソッドでも transaction の開始と commit は同期 API を呼ぶ。
+
+## C. テスト
+
+`tests/Nullco.IntegrationTests/Aggregates` の同じテストを、 DB ごとの repository で実行する。
+
+| DB | 実行方法 |
+|---|---|
+| SQLite | 常に実行 |
+| PostgreSQL、 SQL Server | Docker、 または `NULLCO_TEST_POSTGRES` / `NULLCO_TEST_SQLSERVER` の接続文字列 |
+| MySQL | `NULLCO_TEST_MYSQL` の接続文字列 |
+| Oracle | 集約のテストは未整備。 生成コードのコンパイルだけを確認している |
+
+接続先の DB のテーブルは、 テストごとに作り直される。 テスト専用の DB を指定すること。

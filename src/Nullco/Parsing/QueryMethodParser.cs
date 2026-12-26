@@ -1,6 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Nullco.Aggregates;
 using Nullco.Models;
 using System.Collections.Generic;
 using System.Linq;
@@ -127,6 +128,7 @@ internal static class QueryMethodParser
         var bind = ParameterBinder.Bind(method, sql, sqlTokens, compilation, cancellationToken, isPageReturnShape: returnShape.Kind == ReturnShapeKind.PageOfEntity);
 
         EntityShapeModel? entity = null;
+        var returnsAggregate = false;
         if (returnShape.Kind == ReturnShapeKind.SingleEntity
             || returnShape.Kind == ReturnShapeKind.Collection
             || returnShape.Kind == ReturnShapeKind.AsyncEnumerable
@@ -136,10 +138,12 @@ internal static class QueryMethodParser
             if (entityType is not null)
             {
                 entity = EntityShapeAnalyzer.Analyze(entityType, compilation);
+                returnsAggregate = AggregateSymbols.TryGetAggregate(containingType) is { } contract
+                    && SymbolEqualityComparer.Default.Equals(contract.Aggregate, entityType);
             }
         }
 
-        if (entity is { } shape && !string.IsNullOrWhiteSpace(sql))
+        if (entity is { } shape && !returnsAggregate && !string.IsNullOrWhiteSpace(sql))
         {
             var expanded = SelectProjectionAnalyzer.ExpandSelectStar(sql, sqlTokens, shape);
             if (!ReferenceEquals(expanded, sql) && !string.Equals(expanded, sql, System.StringComparison.Ordinal))
@@ -173,7 +177,8 @@ internal static class QueryMethodParser
             DialectTypeName: null,
             Location: location,
             SqlTokens: sqlTokensCache,
-            UseConnectionName: useConnectionName);
+            UseConnectionName: useConnectionName,
+            ReturnsAggregate: returnsAggregate);
 
         var ns = containingType.ContainingNamespace is { IsGlobalNamespace: false } nsSym
             ? nsSym.ToDisplayString()
@@ -256,6 +261,7 @@ internal static class QueryMethodParser
         var bind = BindSpParameters(method, compilation, cancellationToken, preDiagnostics);
 
         EntityShapeModel? entity = null;
+        var returnsAggregate = false;
         if (returnShape.Kind == ReturnShapeKind.SingleEntity
             || returnShape.Kind == ReturnShapeKind.Collection
             || returnShape.Kind == ReturnShapeKind.AsyncEnumerable)
@@ -264,6 +270,8 @@ internal static class QueryMethodParser
             if (entityType is not null)
             {
                 entity = EntityShapeAnalyzer.Analyze(entityType, compilation);
+                returnsAggregate = AggregateSymbols.TryGetAggregate(containingType) is { } contract
+                    && SymbolEqualityComparer.Default.Equals(contract.Aggregate, entityType);
             }
         }
 
@@ -307,7 +315,8 @@ internal static class QueryMethodParser
             IsStoredProcedure: true,
             StoredProcedureName: spName,
             MultipleResultSetEntities: multiResultEntities,
-            UseConnectionName: useConnectionName);
+            UseConnectionName: useConnectionName,
+            ReturnsAggregate: returnsAggregate);
 
         var ns = containingType.ContainingNamespace is { IsGlobalNamespace: false } nsSym
             ? nsSym.ToDisplayString()

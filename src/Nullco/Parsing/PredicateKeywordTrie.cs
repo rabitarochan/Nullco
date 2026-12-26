@@ -92,6 +92,17 @@ internal sealed class PredicateKeywordTrie
         t.RegisterKeyword("StartsWith");
         t.RegisterKeyword("EndsWith");
         t.RegisterKeyword("Contains");
+        // v4: Spring Data の述語一式。 右側の別名は Spring 側の綴り
+        foreach (var keyword in new[]
+        {
+            "LessThan", "LessThanEqual", "LessThanOrEqual", "GreaterThan", "GreaterThanEqual", "GreaterThanOrEqual",
+            "After", "Before", "Is", "Equals", "IsNot", "Null", "NotNull", "True", "False", "IsTrue", "IsFalse",
+            "StartingWith", "EndingWith", "Containing", "NotContains", "NotContaining", "NotBetween",
+            "IgnoreCase", "IgnoringCase",
+        })
+        {
+            t.RegisterKeyword(keyword);
+        }
         // v3.2 PR#11: multi-key OrderBy chaining keyword
         t.RegisterKeyword("ThenBy");
         return t;

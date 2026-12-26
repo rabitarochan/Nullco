@@ -2,6 +2,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
+using Nullco.Aggregates;
 using Nullco.Attributes;
 using Nullco.Dialects;
 using Nullco.Emit;
@@ -220,6 +221,51 @@ public class NullcoSourceGenerator : IIncrementalGenerator
                 : $"{repo.Namespace}.{repo.ClassName}.g.cs";
             spc.AddSource(hintName, SourceText.From(source, Encoding.UTF8));
         });
+
+        // v4: ICrudRepository / IAsyncCrudRepository を宣言した class に、 集約の永続化を実装する。
+        // 同じ class の [NullcoQuery] などは上の pipeline が従来どおり処理する。
+        var aggregateRepositories = context.SyntaxProvider
+            .CreateSyntaxProvider(
+                predicate: static (node, _) => AggregateRepositoryParser.IsCandidate(node),
+                transform: static (ctx, ct) => AggregateRepositoryParser.Parse(ctx, ct))
+            .Where(static m => m is not null)
+            .Combine(optionsProvider);
+
+        context.RegisterSourceOutput(aggregateRepositories, static (spc, pair) => EmitAggregateRepository(spc, pair.Left!, pair.Right));
+    }
+
+    private static void EmitAggregateRepository(SourceProductionContext context, AggregateRepositoryModel repository, NullcoBuildOptions options)
+    {
+        foreach (var diagnostic in repository.Diagnostics)
+        {
+            context.ReportDiagnostic(diagnostic.ToDiagnostic());
+        }
+        if (repository.Root is null)
+        {
+            return;
+        }
+        var dialectName = repository.DialectName ?? options.DefaultDialect;
+        var dialect = DialectRegistry.Resolve(dialectName);
+        if (dialect is null)
+        {
+            context.ReportDiagnostic(new DiagnosticInfo(
+                NullcoDiagnostics.Null011DialectNotRegistered,
+                Location: null,
+                new EquatableArray<string>(new[] { dialectName ?? string.Empty })).ToDiagnostic());
+            return;
+        }
+        if (AggregateRepositoryEmitter.FindUnsupportedSequence(repository.Root, dialect, dialectName) is { } reason)
+        {
+            context.ReportDiagnostic(new DiagnosticInfo(
+                NullcoDiagnostics.Null019AggregateMappingInvalid,
+                Location: null,
+                new EquatableArray<string>(new[] { repository.ClassName, reason })).ToDiagnostic());
+            return;
+        }
+        var prefix = repository.Namespace.Length == 0 ? string.Empty : repository.Namespace + ".";
+        context.AddSource(
+            prefix + repository.ClassName + ".Aggregate.g.cs",
+            SourceText.From(AggregateRepositoryEmitter.Emit(repository, dialect, dialectName, options), Encoding.UTF8));
     }
 
     private static RawQueryMethod ResolveQueryFileSql(
@@ -271,7 +317,7 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             return raw with { BindDiagnostics = merged, HasMethodLevelError = true };
         }
 
-        var expandedSql = raw.Method.Entity is { } shape && !string.IsNullOrWhiteSpace(resolvedSql)
+        var expandedSql = raw.Method.Entity is { } shape && !raw.Method.ReturnsAggregate && !string.IsNullOrWhiteSpace(resolvedSql)
             ? SelectProjectionAnalyzer.ExpandSelectStar(resolvedSql, shape)
             : resolvedSql;
         // N-4: AdditionalTexts 合流で SQL が確定したので tokens を作り直して持ち回す

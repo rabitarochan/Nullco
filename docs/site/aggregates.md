@@ -1,0 +1,153 @@
+# 集約リポジトリ
+
+Spring Data JDBC と同じ考え方で、 集約 (aggregate) を SQL を書かずに保存・取得します。 `partial class` に契約 interface を宣言すると、 Source Generator が実装を生成します。 リフレクションは使いません。
+
+```csharp
+using System.Data.Common;
+using Nullco;
+using Nullco.Abstractions;
+
+[NullcoTable("orders")]
+public class Order
+{
+    public long Id { get; set; }
+    public string Customer { get; set; } = "";
+    [NullcoVersion] public int? Version { get; set; }
+    [NullcoEmbedded(Prefix = "ship_")] public Address ShipTo { get; set; } = new("", "");
+    public List<OrderLine> Lines { get; set; } = new();
+}
+
+public sealed record Address(string Street, string City);
+
+[NullcoTable("order_lines")]
+public sealed record OrderLine(string Sku, int Quantity);
+
+public interface IOrderRepository : IAsyncPagingAndSortingRepository<Order, long>
+{
+    Task<IReadOnlyList<Order>> FindByShipToCityOrderByIdDescAsync(string city, CancellationToken cancellationToken = default);
+}
+
+public partial class OrderRepository(DbConnection connection) : IOrderRepository
+{
+    private readonly DbConnection _connection = connection;
+}
+```
+
+```sql
+CREATE TABLE orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, customer TEXT NOT NULL, version INTEGER NOT NULL,
+    ship_street TEXT NOT NULL, ship_city TEXT NOT NULL);
+CREATE TABLE order_lines (
+    orders INTEGER NOT NULL REFERENCES orders (id), orders_key INTEGER NOT NULL,
+    sku TEXT NOT NULL, quantity INTEGER NOT NULL);
+```
+
+動く例は `sandbox/NullcoGeneratorSandbox` にあります。
+
+## 契約 interface
+
+| 同期 | 非同期 | 内容 |
+|---|---|---|
+| `ICrudRepository<T, TId>` | `IAsyncCrudRepository<T, TId>` | Save / Find / Exists / Count / Delete |
+| `IPagingAndSortingRepository<T, TId>` | `IAsyncPagingAndSortingRepository<T, TId>` | 上記と `FindAll(Sort)`、 `FindAll(PageRequest)` |
+| `IQueryByExampleRepository<T>` | `IAsyncQueryByExampleRepository<T>` | `Example<T>` による検索 |
+
+`Save` は、 `IPersistable.IsNew`、 version、 ID の順に見て、 新規なら INSERT、 そうでなければ UPDATE します。 version は `int?` なら `null`、 `int` なら `0` が新規です。 version が無ければ、 ID が既定値 (`0`、 `null` など) のときに新規とみなします。
+
+**`Save` の戻り値を使ってください。** record など immutable な型では、 採番された ID を持つ新しいインスタンスが返ります。
+
+UPDATE では、 子の行をいったん削除して入れ直します。 子テーブルを集約の外から参照しないでください。
+
+## Mapping
+
+| 属性 | 意味 |
+|---|---|
+| `[NullcoTable("name", Schema = "s")]`、 `[NullcoColumn("name")]` | テーブル名と列名。 省略時は命名規則 (`NullcoNamingConvention`) で変換 |
+| `[NullcoId]` | 主キー。 省略時は `Id` という名前のプロパティ |
+| `[NullcoSequence("name")]` | ID を sequence から採番 (PostgreSQL / SQL Server / Oracle) |
+| `[NullcoVersion]` | 楽観ロック。 競合時は `OptimisticLockingException` |
+| `[NullcoEmbedded(Prefix = "p_")]` | 値オブジェクトを親の列に展開。 `[NullcoId]` と併用すると複合キー |
+| `[NullcoMappedCollection(IdColumn = "...", KeyColumn = "...")]` | 子テーブルの列名を指定 |
+| `[NullcoTransient]`、 `[NullcoReadOnly]`、 `[NullcoInsertOnly]` | 保存しない、 読むだけ、 INSERT 時だけ書く |
+| `[NullcoCreatedDate]`、 `[NullcoLastModifiedDate]`、 `[NullcoCreatedBy]`、 `[NullcoLastModifiedBy]` | 監査 (集約ルートのみ) |
+| `[NullcoPersistenceConstructor]` | 読み込みに使う constructor |
+
+関連は型で決まります。
+
+| プロパティの型 | 関連 | 子テーブルに必要な列 (親が `orders`) |
+|---|---|---|
+| class / record | 1-1 | `orders` |
+| `HashSet<T>`、 `ICollection<T>` など | 順序なしの 1-n | `orders` |
+| `List<T>`、 `T[]` など | 順序つきの 1-n | `orders`、 `orders_key` (0 からの番号) |
+| `Dictionary<TKey, T>` など | key つきの 1-n | `orders`、 `orders_key` (key) |
+
+子も自分の子を持てます。 子に ID が無い場合、 孫テーブルは親の列をすべて引き継ぎます (例: `orders`、 `orders_key`、 `order_lines_key`)。 複合キーの親は `親テーブル名_列名` で参照します。
+
+別の集約は `AggregateReference<Customer, int>` で ID だけを持ちます。 n-n は、 参照を 1 つ持つ子の `HashSet` で表します。
+
+## メソッド名クエリ
+
+契約 interface を拡張した自分の interface か、 class の `partial` メソッドに宣言します。
+
+- 動詞: `Find` / `Get` / `Read` / `Query` / `Search` / `Stream`、 `Count`、 `Exists`、 `Delete` / `Remove`
+- 述語: `And`、 `Or`、 `Between`、 `LessThan(Equal)`、 `GreaterThan(Equal)`、 `Before`、 `After`、 `IsNull`、 `IsNotNull`、 `Like`、 `StartingWith`、 `EndingWith`、 `Containing`、 `Not`、 `In`、 `NotIn`、 `True`、 `False`、 `IgnoreCase`、 `AllIgnoreCase`
+- 修飾: `Distinct`、 `First` / `Top<n>`、 `OrderBy...Asc/Desc`
+- 引数: 値は並び順で述語に対応します。 `Sort`、 `PageRequest`、 `Limit`、 `CancellationToken` はどこに置いても構いません
+- 戻り値: 集約、 `List<T>` など、 配列、 `Page<T>`、 `Slice<T>`、 `IAsyncEnumerable<T>`、 列の一部だけを持つ DTO
+
+等価比較の引数が `null` なら `IS NULL` になります。 解釈できない名前はビルド時に NULL013 になります。
+
+複雑な条件は、 生成される private プロパティ `Aggregates` で書けます。
+
+```csharp
+public Task<List<Order>> SearchAsync(string? customer, string city)
+{
+    var criteria = Criteria.Where("ShipTo.City").Is(city);
+    if (customer is not null) criteria = criteria.And(Criteria.Where("Customer").StartsWith(customer));
+    return Aggregates.FindListAsync(AggregateQuery.Where(criteria).OrderBy(Sort.By("Id")).Take(50));
+}
+```
+
+`[NullcoQuery]` も同じ class に書けます。 集約を返すメソッドでは、 子の行も読み込まれます。
+
+```csharp
+[NullcoQuery("SELECT * FROM orders WHERE customer = @customer")]
+public partial Task<List<Order>> FindRawAsync(string customer);
+```
+
+## Transaction
+
+集約 1 つの保存は、 それ自体が 1 つの transaction です。 複数の操作をまとめるには `NullcoTransaction` を使います。 同じ connection を使う repository と `[NullcoQuery]` メソッドは、 自動で参加します。
+
+```csharp
+await using var transaction = await NullcoTransaction.BeginAsync(connection);
+await orders.SaveAsync(order);
+await stocks.SaveAsync(stock);
+transaction.Commit(); // 呼ばずに抜けると rollback
+```
+
+既存の `DbTransaction` は `NullcoTransaction.Use(transaction)` で渡します。 `Func<DbConnection>` を使う repository は操作ごとに別の connection を開くため、 参加しません。
+
+## 監査、 callback、 event
+
+repository に `AggregateContext` 型の field かプロパティがあれば、 それを使います。 無ければ `AggregateContext.Default` です。
+
+```csharp
+var context = new AggregateContext { CurrentAuditor = () => currentUser.Name };
+context.AddCallback(new NormalizeCustomer());           // IBeforeConvertCallback<Order> など
+context.EventPublished += e => log.Add(e);              // BeforeSaveEvent<T>、 AfterSaveEvent<T> など
+context.DomainEventPublished += e => bus.Publish(e);    // IHasDomainEvents を実装した集約の event
+```
+
+## Spring Data JDBC との違い
+
+| Spring Data JDBC | Nullco |
+|---|---|
+| interface だけで proxy が作られる | interface を実装する `partial class` を 1 つ書く |
+| `@Modifying` | 不要。 SQL の種類から判断 |
+| `@Transactional` | `NullcoTransaction` |
+| `@Column` を constructor なしの private field に適用 | setter、 init、 または constructor 引数が必要 (無ければ NULL020) |
+| converter (`JdbcCustomConversions`) | `INullcoTypeHandler<T>` |
+| interface projection、 SpEL、 MyBatis 連携、 Liquibase の changeset 生成 | 対応しない |
+
+埋め込みオブジェクトの中に関連は置けません。 repository class は generic や入れ子にできません。

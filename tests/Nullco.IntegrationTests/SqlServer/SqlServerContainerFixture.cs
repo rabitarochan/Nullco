@@ -20,10 +20,19 @@ public sealed class SqlServerContainerFixture : IAsyncLifetime
     /// <summary>非 null なら個別テストは skip すべき (理由文字列)。</summary>
     public string? SkipReason { get; private set; }
 
-    public string? ConnectionString => _container?.GetConnectionString();
+    public string? ConnectionString => ExternalConnectionString ?? _container?.GetConnectionString();
+
+    /// <summary>Docker の代わりに使う、 テスト専用 DB の接続文字列。</summary>
+    private static string? ExternalConnectionString => Environment.GetEnvironmentVariable("NULLCO_TEST_SQLSERVER");
 
     public async Task InitializeAsync()
     {
+        if (ExternalConnectionString != null)
+        {
+            await InitializeSchemaAsync();
+            return;
+        }
+
         var explicitSkip = DockerAvailability.ExplicitSkipReason();
         if (explicitSkip != null)
         {
