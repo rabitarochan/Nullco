@@ -23,10 +23,10 @@ public class EnumUnderlyingNarrowingTests
             }));
 
     [Theory]
-    [InlineData("byte", "GetByte(o0)")]
-    [InlineData("short", "GetInt16(o0)")]
-    [InlineData("int", "GetInt32(o0)")]
-    [InlineData("long", "GetInt64(o0)")]
+    [InlineData("byte", "GetByte(statusColumn)")]
+    [InlineData("short", "GetInt16(statusColumn)")]
+    [InlineData("int", "GetInt32(statusColumn)")]
+    [InlineData("long", "GetInt64(statusColumn)")]
     public void Sqlite_reader_for_enum_picks_correct_Get_for_signed_underlying(string underlying, string expectedFragment)
     {
         var writer = new IndentedWriter();
@@ -39,10 +39,10 @@ public class EnumUnderlyingNarrowingTests
     }
 
     [Theory]
-    [InlineData("ushort", "GetFieldValue<ushort>(o0)")]
-    [InlineData("uint", "GetFieldValue<uint>(o0)")]
-    [InlineData("ulong", "GetFieldValue<ulong>(o0)")]
-    [InlineData("sbyte", "GetFieldValue<sbyte>(o0)")]
+    [InlineData("ushort", "GetFieldValue<ushort>(statusColumn)")]
+    [InlineData("uint", "GetFieldValue<uint>(statusColumn)")]
+    [InlineData("ulong", "GetFieldValue<ulong>(statusColumn)")]
+    [InlineData("sbyte", "GetFieldValue<sbyte>(statusColumn)")]
     public void Sqlite_reader_for_enum_uses_GetFieldValue_for_unsigned_or_sbyte_underlying(string underlying, string expectedFragment)
     {
         var writer = new IndentedWriter();
@@ -63,7 +63,7 @@ public class EnumUnderlyingNarrowingTests
 
         ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance);
 
-        Assert.Contains("(global::Sample.Status)reader.GetInt32(o0)", writer.ToString());
+        Assert.Contains("(global::Sample.Status)reader.GetInt32(statusColumn)", writer.ToString());
     }
 
     [Theory]
@@ -93,6 +93,6 @@ public class EnumUnderlyingNarrowingTests
 
         ParameterBindingEmitter.Emit(writer, parameters, SqliteDialect.Instance, "cmd");
 
-        Assert.Contains(".Value = (" + underlying + ")status;", writer.ToString());
+        Assert.Contains("cmd, \"@status\", (" + underlying + ")status);", writer.ToString());
     }
 }

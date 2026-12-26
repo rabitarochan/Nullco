@@ -49,15 +49,15 @@ public class DynamicWhereCustomNamingCoexistTests : GeneratorTestBase
         var text = generated.ToString();
 
         // Custom NamingConvention field
-        Assert.Contains("__nullcoNaming = new global::Sample.KebabCase()", text);
+        Assert.Contains("__nullcoNaming = new KebabCase()", text);
         // StringBuilder 経路
-        Assert.Contains("var __sb = new global::System.Text.StringBuilder();", text);
+        Assert.Contains("var sql = new StringBuilder();", text);
         // Dynamic WHERE if 文
         Assert.Contains("if (userName != null)", text);
         Assert.Contains("if (status != null)", text);
         // Parameter binding が条件 gate される
-        Assert.Contains("pUserName.ParameterName = \"@userName\";", text);
-        Assert.Contains("pStatus.ParameterName = \"@status\";", text);
+        Assert.Contains("NullcoDbParameter.Add(cmd, \"@userName\", ", text);
+        Assert.Contains("NullcoDbParameter.Add(cmd, \"@status\", ", text);
         // reader.GetOrdinal は runtime convert 経由 (Custom NamingConvention)
         Assert.Contains("reader.GetOrdinal(__nullcoNaming.Convert(\"Id\"))", text);
         Assert.Contains("reader.GetOrdinal(__nullcoNaming.Convert(\"UserName\"))", text);
@@ -78,7 +78,7 @@ public class DynamicWhereCustomNamingCoexistTests : GeneratorTestBase
             .First(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
         var text = generated.ToString();
 
-        Assert.Contains("cmd.CommandText = __sb.ToString();", text);
+        Assert.Contains("cmd.CommandText = sql.ToString();", text);
         // 元 SQL を literal で代入していない
         Assert.DoesNotContain("cmd.CommandText = \"SELECT id, user_name, status FROM users WHERE 1=1", text);
     }

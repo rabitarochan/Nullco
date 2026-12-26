@@ -215,10 +215,9 @@ public class BuildOptionsIntegrationTests : GeneratorTestBase
             .First(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"))
             .ToString();
 
-        Assert.DoesNotContain("SetTag(\"db.statement\"", text);
+        Assert.DoesNotContain("SetStatement(", text);
         // 他の Activity tag (db.system / db.operation 等) は残る
-        Assert.Contains("SetTag(\"db.system\"", text);
-        Assert.Contains("SetTag(\"nullco.method\"", text);
+        Assert.Contains("NullcoQueryScope.Start(\"UserRepository\", ", text);
     }
 
     private const string AsyncRepositorySource = """

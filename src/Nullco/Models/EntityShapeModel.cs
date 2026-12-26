@@ -17,7 +17,10 @@ internal readonly record struct EntityColumnBinding(
     // v3.0 N-1: enum の underlying 型名 (例: "byte" / "short" / "int" / "long" / "ushort" / "uint" / "ulong" / "sbyte")。
     // IsEnum=true の場合のみ有意。 Reader 経路で適切な GetByte/GetInt16/GetInt32/GetInt64 を選択するために使用。
     // IsEnum=false 時は空文字列 (default(string)) で意味なし。
-    string? EnumUnderlyingTypeFullName = null);
+    string? EnumUnderlyingTypeFullName = null,
+    // constructor で受け取る列の引数名。 名前付き引数で渡し、 生成コードで列と引数の対応を読めるようにする。
+    // null なら object initializer で設定する列か、 引数名が分からない列。
+    string? ConstructorParameterName = null);
 
 internal readonly record struct EntityShapeModel(
     string TypeFullName,

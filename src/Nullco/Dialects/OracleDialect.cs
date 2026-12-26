@@ -26,8 +26,8 @@ internal sealed class OracleDialect : IDialect
 
     public string QuoteIdentifier(string identifier) => "\"" + identifier + "\"";
 
-    public string FormatLimitClause(string limitExpression, string offsetExpression) =>
-        "\"OFFSET \" + " + offsetExpression + " + \" ROWS FETCH NEXT \" + " + limitExpression + " + \" ROWS ONLY\"";
+    public string FormatLimitClause(string limit, string offset) =>
+        "OFFSET " + offset + " ROWS FETCH NEXT " + limit + " ROWS ONLY";
 
     // v3.4 hotfix-A: Oracle は subquery (derived table) alias の前に AS を許容しない (ORA-03048)。
     // 例: SELECT COUNT(*) FROM (...) AS __nullco_count_q は invalid。

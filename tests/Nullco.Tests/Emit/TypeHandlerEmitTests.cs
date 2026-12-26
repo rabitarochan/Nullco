@@ -31,9 +31,9 @@ public class TypeHandlerEmitTests
         ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance, options: options);
 
         var output = writer.ToString();
-        Assert.Contains("__nullcoHandler_NodaTime_Instant.Get(reader, o1)", output);
+        Assert.Contains("__nullcoHandler_NodaTime_Instant.Get(reader, tokenColumn)", output);
         // 既存 4-storage fallback も維持: int は普通の GetInt32
-        Assert.Contains("reader.GetInt32(o0)", output);
+        Assert.Contains("reader.GetInt32(idColumn)", output);
     }
 
     [Fact]
@@ -52,8 +52,8 @@ public class TypeHandlerEmitTests
         ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance, options: options);
 
         var output = writer.ToString();
-        Assert.Contains("reader.IsDBNull(o0)", output);
-        Assert.Contains("__nullcoHandler_NodaTime_Instant.Get(reader, o0)", output);
+        Assert.Contains("reader.IsDBNull(tokenColumn)", output);
+        Assert.Contains("__nullcoHandler_NodaTime_Instant.Get(reader, tokenColumn)", output);
     }
 
     [Fact]
@@ -73,7 +73,7 @@ public class TypeHandlerEmitTests
         ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance, options: options);
 
         // ハンドラ未提供型 (Guid) は既存 TextStored 経路 (Guid.Parse(GetString))
-        Assert.Contains("global::System.Guid.Parse(reader.GetString(o0))", writer.ToString());
+        Assert.Contains("global::System.Guid.Parse(reader.GetString(gColumn))", writer.ToString());
         Assert.DoesNotContain("__nullcoHandler_System_Guid", writer.ToString());
     }
 
@@ -96,7 +96,7 @@ public class TypeHandlerEmitTests
         ParameterBindingEmitter.Emit(writer, parameters, SqliteDialect.Instance, "cmd", options);
 
         var output = writer.ToString();
-        Assert.Contains("__nullcoHandler_NodaTime_Instant.Set(", output);
+        Assert.Contains("NullcoDbParameter.Add(cmd, \"@token\", token, __nullcoHandler_NodaTime_Instant);", output);
     }
 
     [Fact]
@@ -119,7 +119,7 @@ public class TypeHandlerEmitTests
         ParameterBindingEmitter.Emit(writer, parameters, SqliteDialect.Instance, "cmd", options);
 
         var output = writer.ToString();
-        Assert.DoesNotContain("__nullcoHandler_NodaTime_Instant.Set(", output);
-        Assert.Contains(".Value = name;", output);
+        Assert.DoesNotContain("__nullcoHandler_NodaTime_Instant", output);
+        Assert.Contains("NullcoDbParameter.Add(cmd, \"@name\", name);", output);
     }
 }

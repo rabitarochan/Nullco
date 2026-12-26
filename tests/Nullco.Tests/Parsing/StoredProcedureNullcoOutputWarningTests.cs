@@ -88,6 +88,6 @@ public class StoredProcedureNullcoOutputWarningTests : GeneratorTestBase
 
         var tree = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs")).ToString();
         // v3.4 hotfix: SafeAdd 経由 emit
-        Assert.Contains("global::Nullco.Abstractions.NullcoDbParameter.SafeAdd(cmd, totalOut);", tree);
+        Assert.Contains("SafeAdd(cmd, totalOut);", tree);
     }
 }

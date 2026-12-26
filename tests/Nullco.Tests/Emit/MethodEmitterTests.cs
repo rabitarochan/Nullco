@@ -76,14 +76,14 @@ public class MethodEmitterTests
         Assert.Contains("public partial global::Sample.User? FindById(int id)", output);
         Assert.Contains("using var cmd = _connection.CreateCommand();", output);
         Assert.Contains("cmd.CommandText = \"SELECT id, name, email FROM users WHERE id = @id\";", output);
-        Assert.Contains("pId.ParameterName = \"@id\";", output);
+        Assert.Contains("NullcoDbParameter.Add(cmd, \"@id\", ", output);
         Assert.Contains("if (_connection.State != global::System.Data.ConnectionState.Open)", output);
         Assert.Contains("_connection.Open();", output);
         Assert.Contains("using var reader = cmd.ExecuteReader(global::System.Data.CommandBehavior.SingleRow);", output);
         Assert.Contains("if (!reader.Read()) return null;", output);
-        Assert.Contains("int o0 = reader.GetOrdinal(\"id\")", output);
-        Assert.Contains("o1 = reader.GetOrdinal(\"name\")", output);
-        Assert.Contains("o2 = reader.GetOrdinal(\"email\")", output);
+        Assert.Contains("var idColumn = reader.GetOrdinal(\"id\")", output);
+        Assert.Contains("nameColumn = reader.GetOrdinal(\"name\")", output);
+        Assert.Contains("emailColumn = reader.GetOrdinal(\"email\")", output);
         Assert.Contains("return new global::Sample.User(", output);
         Assert.DoesNotContain("await", output);
     }
@@ -195,10 +195,10 @@ public class MethodEmitterTests
 
         var output = writer.ToString();
         Assert.Contains("public partial global::System.Collections.Generic.List<global::Sample.User> All()", output);
-        Assert.Contains("var __result = new global::System.Collections.Generic.List<global::Sample.User>();", output);
+        Assert.Contains("var result = new global::System.Collections.Generic.List<global::Sample.User>();", output);
         Assert.Contains("while (reader.Read())", output);
-        Assert.Contains("__result.Add(", output);
-        Assert.Contains("return __result;", output);
+        Assert.Contains("result.Add(", output);
+        Assert.Contains("return result;", output);
         Assert.DoesNotContain("await", output);
     }
 
@@ -215,7 +215,7 @@ public class MethodEmitterTests
         Assert.Contains("await _connection.OpenAsync(ct).ConfigureAwait(false);", output);
         Assert.Contains("await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);", output);
         Assert.Contains("while (await reader.ReadAsync(ct).ConfigureAwait(false))", output);
-        Assert.Contains("return __result;", output);
+        Assert.Contains("return result;", output);
     }
 
     [Fact]
@@ -234,19 +234,18 @@ public class MethodEmitterTests
     }
 
     [Fact]
-    public void IN_clause_emits_StringBuilder_with_parameter_loop()
+    public void IN_clause_emits_interpolated_sql_with_list_parameters()
     {
         var writer = new IndentedWriter();
 
         MethodEmitter.Emit(writer, InClauseMethod(), DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("var __ids = ids as global::System.Collections.Generic.IReadOnlyList<int>", output);
-        Assert.Contains("new global::System.Text.StringBuilder(", output);
-        Assert.Contains("\"@ids_\"", output);
-        Assert.Contains("__sb.Append(','", output);
-        Assert.Contains("cmd.CommandText = __sb.ToString();", output);
-        Assert.Contains("p.ParameterName = \"@ids_\" + i;", output);
+        Assert.Contains("var idsList = ids as global::System.Collections.Generic.IReadOnlyList<int>", output);
+        Assert.Contains("var idsNames = global::Nullco.Abstractions.NullcoDbParameter.ListNames(\"@ids_\", idsList.Count);", output);
+        Assert.Contains("IN ({idsNames})", output);
+        Assert.DoesNotContain("StringBuilder", output);
+        Assert.Contains("NullcoDbParameter.AddList(cmd, \"@ids_\", idsList);", output);
     }
 
     [Fact]
@@ -377,9 +376,9 @@ public class MethodEmitterTests
         var output = writer.ToString();
         Assert.Contains("public partial int Count()", output);
         Assert.Contains("cmd.CommandText = \"SELECT COUNT(*) FROM users\";", output);
-        Assert.Contains("var __result = cmd.ExecuteScalar();", output);
-        Assert.Contains("if (__result is null or global::System.DBNull) throw new global::System.InvalidOperationException(", output);
-        Assert.Contains("return (int)global::System.Convert.ChangeType(__result, typeof(int), global::System.Globalization.CultureInfo.InvariantCulture);", output);
+        Assert.Contains("var result = cmd.ExecuteScalar();", output);
+        Assert.Contains("if (result is null or global::System.DBNull) throw new global::System.InvalidOperationException(", output);
+        Assert.Contains("return (int)global::System.Convert.ChangeType(result, typeof(int), global::System.Globalization.CultureInfo.InvariantCulture);", output);
     }
 
     [Fact]
@@ -405,10 +404,10 @@ public class MethodEmitterTests
 
         var output = writer.ToString();
         Assert.Contains("public partial string? FindName(int id)", output);
-        Assert.Contains("var __result = cmd.ExecuteScalar();", output);
-        Assert.Contains("if (__result is null or global::System.DBNull) return default(string?);", output);
-        Assert.Contains("return (string)__result;", output);
-        Assert.DoesNotContain("ChangeType(__result, typeof(string)", output);
+        Assert.Contains("var result = cmd.ExecuteScalar();", output);
+        Assert.Contains("if (result is null or global::System.DBNull) return default(string?);", output);
+        Assert.Contains("return (string)result;", output);
+        Assert.DoesNotContain("ChangeType(result, typeof(string)", output);
     }
 
     [Fact]
@@ -422,8 +421,8 @@ public class MethodEmitterTests
         Assert.Contains("cmd.CommandText = \"DELETE FROM users WHERE id = @id\";", output);
         // v3.3 PR#17 H-11: ExecuteNonQuery 結果は __nullcoActivity.SetTag("nullco.rows.affected", ...) に積むため
         // var __result = cmd.ExecuteNonQuery(); + return __result; の 2 段形に変わった。
-        Assert.Contains("var __result = cmd.ExecuteNonQuery();", output);
-        Assert.Contains("return __result;", output);
+        Assert.Contains("var result = cmd.ExecuteNonQuery();", output);
+        Assert.Contains("return result;", output);
         Assert.DoesNotContain("ExecuteScalar", output);
     }
 
@@ -447,12 +446,11 @@ public class MethodEmitterTests
 
         var output = writer.ToString();
         Assert.Contains("public partial int Insert(global::Sample.User user)", output);
-        Assert.Contains("pUser_Id.ParameterName = \"@id\";", output);
-        Assert.Contains("pUser_Id.Value = user.Id;", output);
-        Assert.Contains("pUser_Email.Value = (object?)user.Email ?? global::System.DBNull.Value;", output);
+        Assert.Contains("NullcoDbParameter.Add(cmd, \"@id\", user.Id);", output);
+        Assert.Contains(", user.Email);", output);
         // v3.3 PR#17 H-11: rows.affected tag emit のため 2 段化
-        Assert.Contains("var __result = cmd.ExecuteNonQuery();", output);
-        Assert.Contains("return __result;", output);
+        Assert.Contains("var result = cmd.ExecuteNonQuery();", output);
+        Assert.Contains("return result;", output);
     }
 
     // ---------- Structural placeholder ({@xxx}) ----------
@@ -487,16 +485,11 @@ public class MethodEmitterTests
         MethodEmitter.Emit(writer, SingleStructuralMethod(), DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        // SQL は動的構築されるため StringBuilder を使う
-        Assert.Contains("new global::System.Text.StringBuilder", output);
-        // 前段の prefix (静的)
-        Assert.Contains("\"SELECT id, name, email FROM users ORDER BY \"", output);
-        // structural fragment 部分は引数値が連結される (識別子そのもの)
-        Assert.Contains("__sb.Append(orderBy);", output);
-        // 構築結果が CommandText に
-        Assert.Contains("cmd.CommandText = __sb.ToString();", output);
+        // SQL の全体が 1 つの補間文字列で読め、 引数の位置だけが式になる
+        Assert.Contains("cmd.CommandText = $\"SELECT id, name, email FROM users ORDER BY {orderBy}\";", output);
+        Assert.DoesNotContain("StringBuilder", output);
         // 構造フラグメント引数は DbParameter として作られない
-        Assert.DoesNotContain("pOrderBy.ParameterName", output);
+        Assert.DoesNotContain("\"@orderBy\"", output);
         // {@orderBy} がリテラルに残らない
         Assert.DoesNotContain("{@orderBy}", output);
     }
@@ -534,14 +527,11 @@ public class MethodEmitterTests
 
         var output = writer.ToString();
         // 通常 @id は DbParameter としてバインドされる
-        Assert.Contains("pId.ParameterName = \"@id\";", output);
-        Assert.Contains("pId.Value = id;", output);
+        Assert.Contains("NullcoDbParameter.Add(cmd, \"@id\", id);", output);
         // {@orderBy} は識別子断片として連結される
-        Assert.Contains("__sb.Append(orderBy);", output);
+        Assert.Contains("ORDER BY {orderBy}\";", output);
         // orderBy は DbParameter にならない
-        Assert.DoesNotContain("pOrderBy.ParameterName", output);
-        // SQL の "ORDER BY " までは静的 prefix
-        Assert.Contains("ORDER BY \"", output);
+        Assert.DoesNotContain("\"@orderBy\"", output);
     }
 
     private static QueryMethodModel TwoStructuralMethod() =>
@@ -575,15 +565,13 @@ public class MethodEmitterTests
 
         var output = writer.ToString();
         // 両方の引数が連結される
-        Assert.Contains("__sb.Append(orderBy);", output);
-        Assert.Contains("__sb.Append(top);", output);
         // 順序: orderBy が先、 top が後
-        var pOrder = output.IndexOf("__sb.Append(orderBy);", System.StringComparison.Ordinal);
-        var pTop = output.IndexOf("__sb.Append(top);", System.StringComparison.Ordinal);
+        var pOrder = output.IndexOf("{orderBy}", System.StringComparison.Ordinal);
+        var pTop = output.IndexOf("{top}", System.StringComparison.Ordinal);
         Assert.True(pOrder >= 0 && pTop >= 0);
         Assert.True(pOrder < pTop);
         // 中間の " LIMIT " も append される
-        Assert.Contains("\" LIMIT \"", output);
+        Assert.Contains("ORDER BY {orderBy} LIMIT {top}\";", output);
         Assert.DoesNotContain("{@", output);
     }
 
@@ -617,17 +605,15 @@ public class MethodEmitterTests
 
         var output = writer.ToString();
         // IN 展開
-        Assert.Contains("var __ids = ids as global::System.Collections.Generic.IReadOnlyList<int>", output);
+        Assert.Contains("var idsList = ids as global::System.Collections.Generic.IReadOnlyList<int>", output);
         Assert.Contains("\"@ids_\"", output);
-        Assert.Contains("p.ParameterName = \"@ids_\" + i;", output);
-        // structural 連結
-        Assert.Contains("__sb.Append(orderBy);", output);
-        // 出力順: IN 展開 ループ → ORDER BY prefix → orderBy append
-        var pInLoop = output.IndexOf("\"@ids_\"", System.StringComparison.Ordinal);
-        var pStructAppend = output.IndexOf("__sb.Append(orderBy);", System.StringComparison.Ordinal);
-        Assert.True(pInLoop < pStructAppend);
+        Assert.Contains("NullcoDbParameter.AddList(cmd, \"@ids_\", idsList);", output);
+        // 出力順: IN 句、 orderBy の断片
+        var pInLoop = output.IndexOf("IN ({idsNames})", System.StringComparison.Ordinal);
+        var pStructAppend = output.IndexOf("{orderBy}", System.StringComparison.Ordinal);
+        Assert.True(pInLoop >= 0 && pInLoop < pStructAppend);
         // orderBy は DbParameter にならない
-        Assert.DoesNotContain("pOrderBy.ParameterName", output);
+        Assert.DoesNotContain("\"@orderBy\"", output);
         Assert.DoesNotContain("{@", output);
     }
 
@@ -664,7 +650,7 @@ public class MethodEmitterTests
         Assert.Contains("cmd.CommandText = \"sp_get_user\";", output);
         Assert.Contains("cmd.CommandType = global::System.Data.CommandType.StoredProcedure;", output);
         Assert.Contains("public partial global::Sample.User? GetUser(int id)", output);
-        Assert.Contains("pId.ParameterName = \"@id\";", output);
+        Assert.Contains("NullcoDbParameter.Add(cmd, \"@id\", ", output);
         Assert.Contains("using var reader = cmd.ExecuteReader(global::System.Data.CommandBehavior.SingleRow);", output);
     }
 
@@ -713,8 +699,8 @@ public class MethodEmitterTests
         Assert.Contains("cmd.CommandType = global::System.Data.CommandType.StoredProcedure;", output);
         Assert.Contains("public partial int InsertUser(string name)", output);
         // v3.3 PR#17 H-11: rows.affected tag emit のため 2 段化
-        Assert.Contains("var __result = cmd.ExecuteNonQuery();", output);
-        Assert.Contains("return __result;", output);
+        Assert.Contains("var result = cmd.ExecuteNonQuery();", output);
+        Assert.Contains("return result;", output);
     }
 
     [Fact]
@@ -741,7 +727,7 @@ public class MethodEmitterTests
         Assert.Contains("cmd.CommandText = \"sp_list_users\";", output);
         Assert.Contains("cmd.CommandType = global::System.Data.CommandType.StoredProcedure;", output);
         Assert.Contains("public partial global::System.Collections.Generic.List<global::Sample.User> ListUsers()", output);
-        Assert.Contains("var __result = new global::System.Collections.Generic.List<global::Sample.User>", output);
+        Assert.Contains("var result = new global::System.Collections.Generic.List<global::Sample.User>", output);
     }
 
     [Fact]
@@ -777,7 +763,7 @@ public class MethodEmitterTests
 
         var output = writer.ToString();
         // Scalar IN parameter は通常 binding
-        Assert.Contains("pId.ParameterName = \"@id\";", output);
+        Assert.Contains("NullcoDbParameter.Add(cmd, \"@id\", ", output);
         // v3.4 hotfix: DbParameter は NullcoDbParameter.SafeAdd 経由で bind
         Assert.Contains("global::Nullco.Abstractions.NullcoDbParameter.SafeAdd(cmd, totalOut);", output);
         // raw な cmd.Parameters.Add(totalOut) は emit されない
@@ -837,12 +823,12 @@ public class MethodEmitterTests
         Assert.Contains("cmd.CommandText = \"sp_get_user_and_orders\";", output);
         Assert.Contains("cmd.CommandType = global::System.Data.CommandType.StoredProcedure;", output);
         // 各 result set の List
-        Assert.Contains("var __r0 = new global::System.Collections.Generic.List<global::Sample.User>", output);
-        Assert.Contains("var __r1 = new global::System.Collections.Generic.List<global::Sample.Order>", output);
+        Assert.Contains("var result0 = new global::System.Collections.Generic.List<global::Sample.User>", output);
+        Assert.Contains("var result1 = new global::System.Collections.Generic.List<global::Sample.Order>", output);
         // NextResult (sync)
         Assert.Contains("reader.NextResult();", output);
         // tuple 戻り
-        Assert.Contains("return (__r0, __r1);", output);
+        Assert.Contains("return (result0, result1);", output);
     }
 
     [Fact]
@@ -876,7 +862,7 @@ public class MethodEmitterTests
         Assert.Contains("public async partial global::System.Threading.Tasks.Task<(global::System.Collections.Generic.IReadOnlyList<global::Sample.User>, global::System.Collections.Generic.IReadOnlyList<global::Sample.User>)> GetUserAndOrdersAsync(global::System.Threading.CancellationToken ct)", output);
         Assert.Contains("await reader.NextResultAsync(ct).ConfigureAwait(false);", output);
         Assert.Contains("await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);", output);
-        Assert.Contains("return (__r0, __r1);", output);
+        Assert.Contains("return (result0, result1);", output);
     }
 
     [Fact]
@@ -923,11 +909,11 @@ public class MethodEmitterTests
         var fourthNext = output.IndexOf("reader.NextResult();", thirdNext + 1, System.StringComparison.Ordinal);
         Assert.True(fourthNext < 0);
         // 4 個の list 初期化
-        Assert.Contains("var __r0 = new global::System.Collections.Generic.List<global::Sample.User>", output);
-        Assert.Contains("var __r1 = new global::System.Collections.Generic.List<global::Sample.User>", output);
-        Assert.Contains("var __r2 = new global::System.Collections.Generic.List<global::Sample.User>", output);
-        Assert.Contains("var __r3 = new global::System.Collections.Generic.List<global::Sample.User>", output);
-        Assert.Contains("return (__r0, __r1, __r2, __r3);", output);
+        Assert.Contains("var result0 = new global::System.Collections.Generic.List<global::Sample.User>", output);
+        Assert.Contains("var result1 = new global::System.Collections.Generic.List<global::Sample.User>", output);
+        Assert.Contains("var result2 = new global::System.Collections.Generic.List<global::Sample.User>", output);
+        Assert.Contains("var result3 = new global::System.Collections.Generic.List<global::Sample.User>", output);
+        Assert.Contains("return (result0, result1, result2, result3);", output);
     }
 
     // ---------------- v3.3 PR#16 H-10: named connection + Func<DbConnection> factory ----------------
@@ -946,7 +932,7 @@ public class MethodEmitterTests
         Assert.Contains("if (_read.State != global::System.Data.ConnectionState.Open)", output);
         Assert.Contains("_read.Open();", output);
         // factory preamble は出ない
-        Assert.DoesNotContain("__nullcoConn", output);
+        Assert.DoesNotContain("connection", output);
     }
 
     [Fact]
@@ -959,12 +945,12 @@ public class MethodEmitterTests
 
         var output = writer.ToString();
         // sync → using var
-        Assert.Contains("using var __nullcoConn = _factory();", output);
-        Assert.DoesNotContain("await using var __nullcoConn", output);
+        Assert.Contains("using var connection = _factory();", output);
+        Assert.DoesNotContain("await using var connection", output);
         // 以降 connection は __nullcoConn
-        Assert.Contains("using var cmd = __nullcoConn.CreateCommand();", output);
-        Assert.Contains("if (__nullcoConn.State != global::System.Data.ConnectionState.Open)", output);
-        Assert.Contains("__nullcoConn.Open();", output);
+        Assert.Contains("using var cmd = connection.CreateCommand();", output);
+        Assert.Contains("if (connection.State != global::System.Data.ConnectionState.Open)", output);
+        Assert.Contains("connection.Open();", output);
         // factory member 名そのものは command/Open には現れない
         Assert.DoesNotContain("_factory.CreateCommand", output);
         Assert.DoesNotContain("_factory.Open", output);
@@ -981,9 +967,9 @@ public class MethodEmitterTests
         var output = writer.ToString();
         // async → await using var (Func<DbConnection> の戻り値は sync DbConnection だが、 IAsyncDisposable で
         // dispose したいので await using を使う)
-        Assert.Contains("await using var __nullcoConn = _factory();", output);
-        Assert.Contains("await using var cmd = __nullcoConn.CreateCommand();", output);
-        Assert.Contains("await __nullcoConn.OpenAsync(ct).ConfigureAwait(false);", output);
+        Assert.Contains("await using var connection = _factory();", output);
+        Assert.Contains("await using var cmd = connection.CreateCommand();", output);
+        Assert.Contains("await connection.OpenAsync(ct).ConfigureAwait(false);", output);
     }
 
     [Fact]
@@ -995,8 +981,8 @@ public class MethodEmitterTests
         MethodEmitter.Emit(writer, SyncCollectionMethod(), DefaultDialect.Instance, binding, NullcoBuildOptions.Empty);
 
         var output = writer.ToString();
-        Assert.Contains("using var __nullcoConn = _factory();", output);
-        Assert.Contains("using var cmd = __nullcoConn.CreateCommand();", output);
+        Assert.Contains("using var connection = _factory();", output);
+        Assert.Contains("using var cmd = connection.CreateCommand();", output);
     }
 
     [Fact]
@@ -1008,8 +994,8 @@ public class MethodEmitterTests
         MethodEmitter.Emit(writer, ScalarCountMethod(), DefaultDialect.Instance, binding, NullcoBuildOptions.Empty);
 
         var output = writer.ToString();
-        Assert.Contains("using var __nullcoConn = _factory();", output);
-        Assert.Contains("using var cmd = __nullcoConn.CreateCommand();", output);
+        Assert.Contains("using var connection = _factory();", output);
+        Assert.Contains("using var cmd = connection.CreateCommand();", output);
         Assert.Contains("cmd.ExecuteScalar()", output);
     }
 
@@ -1046,11 +1032,11 @@ public class MethodEmitterTests
         Assert.Contains("public partial int InsertReturningId(string name)", output);
         Assert.Contains("cmd.CommandText = \"INSERT INTO users (name) VALUES (@name) RETURNING id\";", output);
         // RETURNING があるので Scalar 経路 (ExecuteScalar)
-        Assert.Contains("var __result = cmd.ExecuteScalar();", output);
+        Assert.Contains("var result = cmd.ExecuteScalar();", output);
         // NonQuery 経路は使わない (rowcount を返さない)
         Assert.DoesNotContain("ExecuteNonQuery", output);
         // Scalar の結果変換が出る
-        Assert.Contains("return (int)global::System.Convert.ChangeType(__result, typeof(int), global::System.Globalization.CultureInfo.InvariantCulture);", output);
+        Assert.Contains("return (int)global::System.Convert.ChangeType(result, typeof(int), global::System.Globalization.CultureInfo.InvariantCulture);", output);
     }
 
     [Fact]
@@ -1171,7 +1157,7 @@ public class MethodEmitterTests
 
         var output = writer.ToString();
         Assert.Contains("public partial int DeleteReturningId(int id)", output);
-        Assert.Contains("var __result = cmd.ExecuteScalar();", output);
+        Assert.Contains("var result = cmd.ExecuteScalar();", output);
         Assert.DoesNotContain("ExecuteNonQuery", output);
     }
 
@@ -1183,7 +1169,7 @@ public class MethodEmitterTests
         MethodEmitter.Emit(writer, NonQueryDeleteMethod(), DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("var __result = cmd.ExecuteNonQuery();", output);
+        Assert.Contains("var result = cmd.ExecuteNonQuery();", output);
         Assert.DoesNotContain("ExecuteScalar", output);
     }
 
@@ -1203,7 +1189,7 @@ public class MethodEmitterTests
         MethodEmitter.Emit(writer, method, DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("var __result = cmd.ExecuteNonQuery();", output);
+        Assert.Contains("var result = cmd.ExecuteNonQuery();", output);
         Assert.DoesNotContain("ExecuteScalar", output);
     }
 

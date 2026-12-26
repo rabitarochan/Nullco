@@ -62,7 +62,7 @@ public class DynamicWhereCompoundEmitTests
         var output = writer.ToString();
 
         Assert.Contains("if ((name != null) && (email != null))", output);
-        Assert.Contains("__sb.Append(\" AND name = @name AND email = @email \");", output);
+        Assert.Contains("sql.Append(\" AND name = @name AND email = @email \");", output);
     }
 
     [Fact]
@@ -132,9 +132,9 @@ public class DynamicWhereCompoundEmitTests
         var output = writer.ToString();
 
         Assert.Contains("if (name != null)", output);
-        Assert.Contains("__sb.Append(\" AND name = @name \");", output);
+        Assert.Contains("sql.Append(\" AND name = @name \");", output);
         Assert.Contains("else", output);
-        Assert.Contains("__sb.Append(\" AND name IS NULL \");", output);
+        Assert.Contains("sql.Append(\" AND name IS NULL \");", output);
     }
 
     [Fact]
@@ -173,7 +173,7 @@ public class DynamicWhereCompoundEmitTests
         // binding gate は (name != null) で実行 (then だけで参照されているため)
         // bind 用の if 構造を確認
         Assert.Contains("if ((name != null))", output);
-        Assert.Contains("pName.ParameterName = \"@name\";", output);
+        Assert.Contains("NullcoDbParameter.Add(cmd, \"@name\", ", output);
     }
 
     [Fact]
@@ -192,7 +192,7 @@ public class DynamicWhereCompoundEmitTests
 
         // gate = !(expr) where expr emit is "name != null" (Comparison は括弧なし emit)
         Assert.Contains("if (!(name != null))", output);
-        Assert.Contains("pFallback.ParameterName = \"@fallback\";", output);
+        Assert.Contains("NullcoDbParameter.Add(cmd, \"@fallback\", ", output);
     }
 
     [Fact]
@@ -209,19 +209,18 @@ public class DynamicWhereCompoundEmitTests
         MethodEmitter.Emit(writer, method, DefaultDialect.Instance, "_connection");
         var output = writer.ToString();
 
-        Assert.Contains("pX.ParameterName = \"@x\";", output);
+        Assert.Contains("NullcoDbParameter.Add(cmd, \"@x\", ", output);
         // @x の bind の周りに、 then/else の条件文 (name != null 等) を伴う if は無いはず。
         // ただし @name は then のみで使用 → if (name != null) が出る (それは @name 用)。
         // ここでは @x の bind 文の直前行が "if (...)" でないこと、 もしくは無条件であることをラフに確認。
-        // 簡易確認: __sb 展開とは別に pX. が if-block 内ではないライン位置。
-        // ここでは pX の bind の直前 5 行に "if (" が無いこと
+        // ここでは @x の bind の直前 5 行に "if (" が無いこと
         var lines = output.Split('\n');
-        var pxIdx = System.Array.FindIndex(lines, l => l.Contains("pX.ParameterName = \"@x\";"));
+        var pxIdx = System.Array.FindIndex(lines, l => l.Contains("NullcoDbParameter.Add(cmd, \"@x\", x);"));
         Assert.True(pxIdx > 0);
         var sawIfImmediatelyAbove = false;
         for (var i = pxIdx - 1; i >= System.Math.Max(0, pxIdx - 3); i--)
         {
-            // CreateParameter() より上に "if (" 行があるかチェック
+            // @x の bind より上に "if (" 行があるかチェック
             if (lines[i].TrimStart().StartsWith("if (", System.StringComparison.Ordinal))
             {
                 sawIfImmediatelyAbove = true;
@@ -248,7 +247,7 @@ public class DynamicWhereCompoundEmitTests
 
         // SB 展開 if と binding gate if の両方で同じ複合条件が emit される
         Assert.Contains("if ((a != null) && (b != null))", output);
-        Assert.Contains("pName.ParameterName = \"@name\";", output);
+        Assert.Contains("NullcoDbParameter.Add(cmd, \"@name\", ", output);
     }
 
     [Fact]

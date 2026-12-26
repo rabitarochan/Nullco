@@ -115,7 +115,7 @@ public class CustomNamingConventionTests : GeneratorTestBase
             .First(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
         var text = generated.ToString();
 
-        Assert.Contains("private static readonly global::Nullco.Abstractions.INullcoNamingConvention __nullcoNaming = new global::Sample.KebabCase();", text);
+        Assert.Contains("private static readonly INullcoNamingConvention __nullcoNaming = new KebabCase();", text);
         // dialect quote field
         Assert.Contains("private const string __nullcoQuoteOpen = \"[\";", text);
         Assert.Contains("private const string __nullcoQuoteClose = \"]\";", text);
@@ -159,18 +159,18 @@ public class CustomNamingConventionTests : GeneratorTestBase
             .First(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
         var text = generated.ToString();
 
-        // 派生 SQL (FindById → SELECT id, user_name FROM user WHERE id = :id) は runtime 構築。
+        // 派生 SQL (FindById → SELECT id, user_name FROM user WHERE id = :id) は 1 回だけ実行時に組み立てる。
         // column 名は runtime convert + quote (" )
         Assert.Contains("__nullcoQuoteOpen", text);
-        Assert.Contains("__nullcoNaming.Convert(\"Id\")", text);
-        Assert.Contains("__nullcoNaming.Convert(\"UserName\")", text);
-        Assert.Contains("__nullcoNaming.Convert(\"User\")", text);
+        Assert.Contains("{__NullcoName(\"Id\")}", text);
+        Assert.Contains("{__NullcoName(\"UserName\")}", text);
+        Assert.Contains("{__NullcoName(\"User\")}", text);
         // dialect quote は double quote
         Assert.Contains("private const string __nullcoQuoteOpen = \"\\\"\";", text);
     }
 
     [Fact]
-    public void Custom_naming_routes_through_StringBuilder_and_uses_runtime_convert()
+    public void Custom_naming_builds_the_sql_once_in_a_static_field_and_uses_runtime_convert()
     {
         var props = new Dictionary<string, string>
         {
@@ -184,11 +184,12 @@ public class CustomNamingConventionTests : GeneratorTestBase
             .First(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
         var text = generated.ToString();
 
-        // StringBuilder 経路に乗っている
-        Assert.Contains("var __sb = new global::System.Text.StringBuilder();", text);
+        // SQL は static field に 1 回だけ組み立てる
+        Assert.Contains("private static readonly string __Sql_", text);
+        Assert.DoesNotContain("StringBuilder", text);
         // column 名は runtime convert 経由
-        Assert.Contains("__nullcoNaming.Convert(\"Id\")", text);
-        Assert.Contains("__nullcoNaming.Convert(\"UserName\")", text);
+        Assert.Contains("{__NullcoName(\"Id\")}", text);
+        Assert.Contains("{__NullcoName(\"UserName\")}", text);
         // reader.GetOrdinal も runtime convert
         Assert.Contains("reader.GetOrdinal(__nullcoNaming.Convert(\"Id\"))", text);
         Assert.Contains("reader.GetOrdinal(__nullcoNaming.Convert(\"UserName\"))", text);

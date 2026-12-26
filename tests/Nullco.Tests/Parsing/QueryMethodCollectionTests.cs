@@ -148,8 +148,8 @@ public class QueryMethodCollectionTests : GeneratorTestBase
         var tree = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
         var text = tree.GetText().ToString();
         Assert.Contains("public partial int Count()", text);
-        Assert.Contains("var __result = cmd.ExecuteScalar();", text);
-        Assert.Contains("(int)global::System.Convert.ChangeType(__result", text);
+        Assert.Contains("var result = cmd.ExecuteScalar();", text);
+        Assert.Contains("(int)Convert.ChangeType(result", text);
 
         var errors = diagnostics.Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error && d.Id.StartsWith("CS")).ToList();
         Assert.True(errors.Count == 0, "CS errors: " + string.Join(" | ", errors.Select(e => e.Id + ":" + e.GetMessage())));
@@ -179,8 +179,8 @@ public class QueryMethodCollectionTests : GeneratorTestBase
         var text = tree.GetText().ToString();
         Assert.Contains("public partial int Delete(int id)", text);
         // v3.3 PR#17 H-11: rows.affected tag emit のため 2 段化
-        Assert.Contains("var __result = cmd.ExecuteNonQuery();", text);
-        Assert.Contains("return __result;", text);
+        Assert.Contains("var result = cmd.ExecuteNonQuery();", text);
+        Assert.Contains("return result;", text);
         Assert.DoesNotContain("ExecuteScalar", text);
 
         var errors = diagnostics.Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error && d.Id.StartsWith("CS")).ToList();
@@ -211,7 +211,7 @@ public class QueryMethodCollectionTests : GeneratorTestBase
 
         var tree = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
         var text = tree.GetText().ToString();
-        Assert.Contains("public async partial global::System.Threading.Tasks.Task UpdateNameAsync(int id, string name, global::System.Threading.CancellationToken ct)", text);
+        Assert.Contains("public async partial Task UpdateNameAsync(int id, string name, CancellationToken ct)", text);
         Assert.Contains("await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);", text);
 
         var errors = diagnostics.Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error && d.Id.StartsWith("CS")).ToList();
@@ -240,13 +240,12 @@ public class QueryMethodCollectionTests : GeneratorTestBase
 
         var tree = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
         var text = tree.GetText().ToString();
-        Assert.Contains("public partial int Insert(global::Sample.User user)", text);
-        Assert.Contains("pUser_Id.ParameterName = \"@id\";", text);
-        Assert.Contains("pUser_Id.Value = user.Id;", text);
-        Assert.Contains("pUser_Email.Value = (object?)user.Email ?? global::System.DBNull.Value;", text);
+        Assert.Contains("public partial int Insert(User user)", text);
+        Assert.Contains("NullcoDbParameter.Add(cmd, \"@id\", user.Id);", text);
+        Assert.Contains(", user.Email);", text);
         // v3.3 PR#17 H-11: rows.affected tag emit のため 2 段化
-        Assert.Contains("var __result = cmd.ExecuteNonQuery();", text);
-        Assert.Contains("return __result;", text);
+        Assert.Contains("var result = cmd.ExecuteNonQuery();", text);
+        Assert.Contains("return result;", text);
 
         var errors = diagnostics.Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error && d.Id.StartsWith("CS")).ToList();
         Assert.True(errors.Count == 0, "CS errors: " + string.Join(" | ", errors.Select(e => e.Id + ":" + e.GetMessage())));
@@ -300,8 +299,8 @@ public class QueryMethodCollectionTests : GeneratorTestBase
 
         var tree = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
         var text = tree.GetText().ToString();
-        Assert.Contains("public partial global::System.Collections.Generic.List<global::Sample.User> All()", text);
-        Assert.Contains("var __result = new global::System.Collections.Generic.List<global::Sample.User>();", text);
+        Assert.Contains("public partial List<User> All()", text);
+        Assert.Contains("var result = new List<User>();", text);
         Assert.Contains("while (reader.Read())", text);
 
         var errors = diagnostics.Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error && d.Id.StartsWith("CS")).ToList();
@@ -309,7 +308,7 @@ public class QueryMethodCollectionTests : GeneratorTestBase
     }
 
     [Fact]
-    public void IN_clause_with_IEnumerable_param_emits_StringBuilder_and_compiles()
+    public void IN_clause_with_IEnumerable_param_emits_interpolated_sql_and_compiles()
     {
         var source = $$"""
             using System.Collections.Generic;
@@ -331,8 +330,8 @@ public class QueryMethodCollectionTests : GeneratorTestBase
 
         var tree = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
         var text = tree.GetText().ToString();
-        Assert.Contains("new global::System.Text.StringBuilder()", text);
-        Assert.Contains("__sb.Append(\"@ids_\").Append(i);", text);
+        Assert.Contains("NullcoDbParameter.ListNames(\"@ids_\", idsList.Count)", text);
+        Assert.Contains("IN ({idsNames})", text);
 
         var errors = diagnostics.Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error && d.Id.StartsWith("CS")).ToList();
         Assert.True(errors.Count == 0, "CS errors: " + string.Join(" | ", errors.Select(e => e.Id + ":" + e.GetMessage())));
@@ -362,8 +361,8 @@ public class QueryMethodCollectionTests : GeneratorTestBase
 
         var tree = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
         var text = tree.GetText().ToString();
-        Assert.Contains("public async partial global::System.Collections.Generic.IAsyncEnumerable<global::Sample.User> StreamAll(", text);
-        Assert.Contains("yield return new global::Sample.User(", text);
+        Assert.Contains("public async partial IAsyncEnumerable<User> StreamAll(", text);
+        Assert.Contains("yield return new User(", text);
 
         var errors = diagnostics.Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error && d.Id.StartsWith("CS")).ToList();
         Assert.True(errors.Count == 0, "CS errors: " + string.Join(" | ", errors.Select(e => e.Id + ":" + e.GetMessage())));
@@ -449,10 +448,10 @@ public class QueryMethodCollectionTests : GeneratorTestBase
 
         var tree = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("UserRepository.g.cs"));
         var text = tree.GetText().ToString();
-        Assert.Contains("public partial global::Sample.User? Find(int id)", text);
+        Assert.Contains("public partial User? Find(int id)", text);
         // named connection "read" のメンバー (_read) が参照される
         Assert.Contains("_read.CreateCommand()", text);
-        Assert.Contains("if (_read.State != global::System.Data.ConnectionState.Open)", text);
+        Assert.Contains("if (_read.State != ConnectionState.Open)", text);
         // 他方の named (_write) は参照されない
         Assert.DoesNotContain("_write.CreateCommand()", text);
 

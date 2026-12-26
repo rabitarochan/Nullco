@@ -35,13 +35,13 @@ public class OracleDialectTests
     }
 
     [Fact]
-    public void Oracle_FormatLimitClause_emits_OFFSET_FETCH_NEXT_concat_expression()
+    public void Oracle_FormatLimitClause_emits_OFFSET_FETCH_NEXT_clause()
     {
         // Oracle 12c+ の OFFSET ... ROWS FETCH NEXT ... ROWS ONLY 構文 (SqlServer と同構造)。
-        var expression = OracleDialect.Instance.FormatLimitClause("__limit", "__offset");
+        var expression = OracleDialect.Instance.FormatLimitClause("@nullco_limit", "@nullco_offset");
 
         Assert.Equal(
-            "\"OFFSET \" + __offset + \" ROWS FETCH NEXT \" + __limit + \" ROWS ONLY\"",
+            "OFFSET @nullco_offset ROWS FETCH NEXT @nullco_limit ROWS ONLY",
             expression);
     }
 

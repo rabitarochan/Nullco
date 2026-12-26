@@ -23,15 +23,15 @@ public class SqliteDialectTests
     }
 
     [Fact]
-    public void Sqlite_FormatLimitClause_emits_LIMIT_OFFSET_concat_expression()
+    public void Sqlite_FormatLimitClause_emits_LIMIT_OFFSET_clause()
     {
         // v3.1 N-7: FormatLimitClause は emit 時に渡される runtime 変数名から
         // SQL fragment を組み立てる C# 式文字列を返す。
         var dialect = SqliteDialect.Instance;
 
-        var expression = dialect.FormatLimitClause("__limit", "__offset");
+        var expression = dialect.FormatLimitClause("@nullco_limit", "@nullco_offset");
 
-        Assert.Equal("\"LIMIT \" + __limit + \" OFFSET \" + __offset", expression);
+        Assert.Equal("LIMIT @nullco_limit OFFSET @nullco_offset", expression);
     }
 
     [Fact]

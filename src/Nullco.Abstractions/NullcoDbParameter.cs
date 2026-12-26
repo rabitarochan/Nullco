@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Data.Common;
+using System.Globalization;
 using System.Reflection;
+using System.Text;
 
 namespace Nullco.Abstractions;
 
@@ -25,7 +28,7 @@ namespace Nullco.Abstractions;
 /// <para>
 /// generator は <c>[NullcoOutput] DbParameter</c> 引数 (ユーザー提供の DbParameter) を bind する際に
 /// <see cref="SafeAdd(DbCommand, DbParameter)"/> を経由する emit を行う。 generator 自身が
-/// <c>cmd.CreateParameter()</c> で作る parameter は影響しない (常に新規 instance なので owning ref は null)。
+/// <see cref="Add"/> で作る parameter は影響しない (常に新規 instance なので owning ref は null)。
 /// </para>
 /// </summary>
 public static class NullcoDbParameter
@@ -60,6 +63,70 @@ public static class NullcoDbParameter
         }
 
         command.Parameters.Add(parameter);
+    }
+
+    /// <summary>名前と値を指定して parameter を追加する。 <c>null</c> は <see cref="DBNull"/> として渡す。</summary>
+    public static void Add(DbCommand command, string name, object? value)
+    {
+        if (command == null) throw new ArgumentNullException(nameof(command));
+
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = name;
+        parameter.Value = value ?? DBNull.Value;
+        command.Parameters.Add(parameter);
+    }
+
+    /// <summary>値の渡し方を <paramref name="handler"/> に任せて parameter を追加する。</summary>
+    public static void Add<T>(DbCommand command, string name, T? value, INullcoTypeHandler<T> handler)
+        where T : class
+    {
+        var parameter = Create(command, name, handler);
+        if (value is null) parameter.Value = DBNull.Value;
+        else handler.Set(parameter, value);
+        command.Parameters.Add(parameter);
+    }
+
+    /// <inheritdoc cref="Add{T}(DbCommand, string, T, INullcoTypeHandler{T})"/>
+    public static void Add<T>(DbCommand command, string name, T? value, INullcoTypeHandler<T> handler)
+        where T : struct
+    {
+        var parameter = Create(command, name, handler);
+        if (value is null) parameter.Value = DBNull.Value;
+        else handler.Set(parameter, value.Value);
+        command.Parameters.Add(parameter);
+    }
+
+    private static DbParameter Create<T>(DbCommand command, string name, INullcoTypeHandler<T> handler)
+    {
+        if (command == null) throw new ArgumentNullException(nameof(command));
+
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = name;
+        parameter.DbType = handler.TargetDbType;
+        return parameter;
+    }
+
+    /// <summary>IN 句の値を <c>{prefix}0</c>、 <c>{prefix}1</c> … という名前で追加する。 名前の並びは <see cref="ListNames"/> と揃う。</summary>
+    public static void AddList<T>(DbCommand command, string prefix, IReadOnlyList<T> values)
+    {
+        if (values == null) throw new ArgumentNullException(nameof(values));
+
+        for (var i = 0; i < values.Count; i++)
+        {
+            Add(command, prefix + i.ToString(CultureInfo.InvariantCulture), values[i]);
+        }
+    }
+
+    /// <summary>IN 句に書く parameter 名の並び (<c>@ids_0,@ids_1</c>) を返す。</summary>
+    public static string ListNames(string prefix, int count)
+    {
+        var names = new StringBuilder();
+        for (var i = 0; i < count; i++)
+        {
+            if (i > 0) names.Append(',');
+            names.Append(prefix).Append(i.ToString(CultureInfo.InvariantCulture));
+        }
+        return names.ToString();
     }
 
     /// <summary>

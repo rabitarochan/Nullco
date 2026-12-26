@@ -28,7 +28,7 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
         var result = RunGenerator(source);
 
         var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
-        var text = tree.GetText().ToString();
+        var text = GeneratedText.SingleLine(tree.GetText().ToString());
 
         Assert.Contains("FindByEmail", text);
         Assert.Contains("SELECT id, name, email FROM users WHERE email = @email", text);
@@ -56,7 +56,7 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
         var result = RunGenerator(source);
 
         var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
-        var text = tree.GetText().ToString();
+        var text = GeneratedText.SingleLine(tree.GetText().ToString());
 
         Assert.Contains("LIMIT 99", text); // inline SQL がそのまま使われる
     }
@@ -81,7 +81,7 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
         var result = RunGenerator(source);
 
         var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
-        var text = tree.GetText().ToString();
+        var text = GeneratedText.SingleLine(tree.GetText().ToString());
 
         // パラメータ binding が出ていること (具体の API は Emitter 依存だが、 email parameter が登場することは保証)
         Assert.Contains("email", text);
@@ -112,7 +112,7 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
         var result = RunGenerator(source);
 
         var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.AccountRepository.g.cs"));
-        var text = tree.GetText().ToString();
+        var text = GeneratedText.SingleLine(tree.GetText().ToString());
 
         Assert.Contains("FROM account WHERE id = @id", text);
     }
@@ -145,7 +145,7 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
             """;
         var result = RunGenerator(source);
         var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
-        var text = tree.GetText().ToString();
+        var text = GeneratedText.SingleLine(tree.GetText().ToString());
         Assert.Contains("WHERE age BETWEEN @low AND @high", text);
     }
 
@@ -166,7 +166,7 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
             """;
         var result = RunGenerator(source);
         var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
-        var text = tree.GetText().ToString();
+        var text = GeneratedText.SingleLine(tree.GetText().ToString());
         Assert.Contains("WHERE deleted_at IS NULL", text);
     }
 
@@ -187,7 +187,7 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
             """;
         var result = RunGenerator(source);
         var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
-        var text = tree.GetText().ToString();
+        var text = GeneratedText.SingleLine(tree.GetText().ToString());
         Assert.Contains("WHERE deleted_at IS NOT NULL", text);
     }
 
@@ -208,7 +208,7 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
             """;
         var result = RunGenerator(source);
         var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
-        var text = tree.GetText().ToString();
+        var text = GeneratedText.SingleLine(tree.GetText().ToString());
         Assert.Contains("WHERE name LIKE @name", text);
     }
 
@@ -229,7 +229,7 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
             """;
         var result = RunGenerator(source);
         var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
-        var text = tree.GetText().ToString();
+        var text = GeneratedText.SingleLine(tree.GetText().ToString());
         Assert.Contains("WHERE email != @email", text);
     }
 
@@ -250,13 +250,13 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
             """;
         var result = RunGenerator(source);
         var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
-        var text = tree.GetText().ToString();
+        var text = GeneratedText.SingleLine(tree.GetText().ToString());
         // IN expansion 経路: SQL は静的に "IN (@id)" を含まず、 動的 SQL builder が
         // "WHERE id IN (" + "@id_0, @id_1, ..." + ")" を組み立てる
         Assert.Contains("WHERE id IN (", text);
         // 動的 SQL 経路: __id の expansion + パラメータループが emit されていること
-        Assert.Contains("__id", text);
-        Assert.Contains("@id_", text);
+        Assert.Contains("IN ({idNames})", text);
+        Assert.Contains("AddList(cmd, \"@id_\", idList)", text);
     }
 
     [Fact]
@@ -276,7 +276,7 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
             """;
         var result = RunGenerator(source);
         var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
-        var text = tree.GetText().ToString();
+        var text = GeneratedText.SingleLine(tree.GetText().ToString());
         Assert.Contains("WHERE name LIKE @wrapNameStartsWith", text);
         // wrap 用 ローカル変数が冒頭で emit されていること (C# 側 wrap、 dialect 非依存)
         // v3.4 hotfix-B: letter 始まり ("wrap" prefix + PascalCase(src)) で Oracle bind 名規則準拠。
@@ -300,7 +300,7 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
             """;
         var result = RunGenerator(source);
         var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
-        var text = tree.GetText().ToString();
+        var text = GeneratedText.SingleLine(tree.GetText().ToString());
         Assert.Contains("WHERE name LIKE @wrapNameEndsWith", text);
         Assert.Contains("var wrapNameEndsWith = \"%\" + (name ?? \"\");", text);
     }
@@ -322,7 +322,7 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
             """;
         var result = RunGenerator(source);
         var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
-        var text = tree.GetText().ToString();
+        var text = GeneratedText.SingleLine(tree.GetText().ToString());
         Assert.Contains("WHERE name LIKE @wrapNameContains", text);
         Assert.Contains("var wrapNameContains = \"%\" + (name ?? \"\") + \"%\";", text);
     }
@@ -347,7 +347,7 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
             """;
         var result = RunGenerator(source);
         var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
-        var text = tree.GetText().ToString();
+        var text = GeneratedText.SingleLine(tree.GetText().ToString());
         Assert.Contains("SELECT COUNT(*) FROM users WHERE email IS NOT NULL", text);
     }
 
@@ -369,7 +369,7 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
             """;
         var result = RunGenerator(source);
         var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
-        var text = tree.GetText().ToString();
+        var text = GeneratedText.SingleLine(tree.GetText().ToString());
         Assert.Contains("DELETE FROM users WHERE deleted_at IS NOT NULL", text);
     }
 
@@ -395,7 +395,7 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
             """;
         var result = RunGenerator(source);
         var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
-        var text = tree.GetText().ToString();
+        var text = GeneratedText.SingleLine(tree.GetText().ToString());
         Assert.Contains("UPDATE users SET email = @email WHERE id = @id", text);
         // Update は ExecuteNonQuery 経路 (rowcount return)
         Assert.Contains("ExecuteNonQuery", text);
@@ -421,7 +421,7 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
             """;
         var result = RunGenerator(source);
         var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
-        var text = tree.GetText().ToString();
+        var text = GeneratedText.SingleLine(tree.GetText().ToString());
         Assert.Contains("UPDATE users SET email = @email WHERE id = @id", text);
         Assert.Contains("ExecuteNonQueryAsync", text);
     }
@@ -444,7 +444,7 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
             """;
         var result = RunGenerator(source);
         var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
-        var text = tree.GetText().ToString();
+        var text = GeneratedText.SingleLine(tree.GetText().ToString());
         Assert.Contains("ORDER BY id DESC, name ASC", text);
     }
 
@@ -471,13 +471,13 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
             """;
         var result = RunGenerator(source);
         var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
-        var text = tree.GetText().ToString();
+        var text = GeneratedText.SingleLine(tree.GetText().ToString());
         // COUNT クエリと SELECT クエリの両方が emit されること
         Assert.Contains("SELECT COUNT(*) FROM (SELECT", text);
         Assert.Contains("WHERE email = @email", text);
         // LIMIT/OFFSET の動的構築 (dialect 固有のメンバー)
-        Assert.Contains("__limit", text);
-        Assert.Contains("__offset", text);
+        Assert.Contains("@nullco_limit", text);
+        Assert.Contains("@nullco_offset", text);
         Assert.Contains("Page<", text);
     }
 
@@ -524,7 +524,7 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
             """;
         var result = RunGenerator(source);
         var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
-        var text = tree.GetText().ToString();
+        var text = GeneratedText.SingleLine(tree.GetText().ToString());
         // SqlServer は @ prefix、 column 名は [bracket] quote
         Assert.Contains("WHERE [email] = @email", text);
         Assert.Contains("ORDER BY [id] ASC", text);
@@ -553,10 +553,9 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
             """;
         var result = RunGenerator(source);
         var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
-        var text = tree.GetText().ToString();
+        var text = GeneratedText.SingleLine(tree.GetText().ToString());
         // PostgreSql は : prefix、 column 名は "double-quote" 形式。
-        // 生成された C# string literal 内では " が \" にエスケープされる。
-        Assert.Contains("WHERE \\\"email\\\" = :email", text);
+        Assert.Contains("WHERE \"email\" = :email", text);
     }
 
     [Fact]
@@ -577,7 +576,7 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
             """;
         var result = RunGenerator(source);
         var tree = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
-        var text = tree.GetText().ToString();
+        var text = GeneratedText.SingleLine(tree.GetText().ToString());
         Assert.Contains("ORDER BY id ASC", text);
     }
 

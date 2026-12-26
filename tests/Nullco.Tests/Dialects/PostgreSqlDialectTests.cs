@@ -36,13 +36,13 @@ public class PostgreSqlDialectTests
     }
 
     [Fact]
-    public void PostgreSql_FormatLimitClause_emits_LIMIT_OFFSET_concat_expression()
+    public void PostgreSql_FormatLimitClause_emits_LIMIT_OFFSET_clause()
     {
         // PostgreSql は LIMIT/OFFSET の順序 (Sqlite と同形式)。
-        var expression = PostgreSqlDialect.Instance.FormatLimitClause("__limit", "__offset");
+        var expression = PostgreSqlDialect.Instance.FormatLimitClause("@nullco_limit", "@nullco_offset");
 
         Assert.Equal(
-            "\"LIMIT \" + __limit + \" OFFSET \" + __offset",
+            "LIMIT @nullco_limit OFFSET @nullco_offset",
             expression);
     }
 

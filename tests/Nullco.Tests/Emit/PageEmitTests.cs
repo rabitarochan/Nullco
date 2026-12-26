@@ -97,7 +97,7 @@ public class PageEmitTests : GeneratorTestBase
             .FirstOrDefault(t => t.FilePath.EndsWith("UserRepository.g.cs"));
         Assert.NotNull(generated);
         var text = generated!.GetText().ToString();
-        Assert.Contains("global::Nullco.Abstractions.Page<global::Sample.User>", text);
+        Assert.Contains("Page<User>", text);
     }
 
     // ---------- Cycle 4: pageSize / pageIndex auto-detection from method parameters ----------
@@ -190,10 +190,10 @@ public class PageEmitTests : GeneratorTestBase
 
         var output = writer.ToString();
         // SELECT 側コマンドの CommandText は 元 SQL + " LIMIT N OFFSET M"
-        Assert.Contains("cmd.CommandText = \"SELECT id, name FROM users\" + \" \" + \"LIMIT \" + __limit + \" OFFSET \" + __offset;", output);
-        // 引数の値を __limit / __offset に展開
-        Assert.Contains("var __limit = pageSize;", output);
-        Assert.Contains("var __offset = pageIndex * pageSize;", output);
+        Assert.Contains("cmd.CommandText = \"\"\" SELECT id, name FROM users LIMIT @nullco_limit OFFSET @nullco_offset \"\"\";", GeneratedText.SingleLine(output));
+        // 件数と開始位置は parameter で渡し、 SQL を定数に保つ
+        Assert.Contains("NullcoDbParameter.Add(cmd, \"@nullco_limit\", pageSize);", output);
+        Assert.Contains("NullcoDbParameter.Add(cmd, \"@nullco_offset\", (long)pageIndex * pageSize);", output);
     }
 
     // ---------- Cycle 7: Page<T> record constructor passes items/total/pageSize/pageIndex ----------
@@ -205,7 +205,7 @@ public class PageEmitTests : GeneratorTestBase
         MethodEmitter.Emit(writer, SyncPageMethodWithPaging(), DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("return new global::Nullco.Abstractions.Page<global::Sample.User>(__items, __total, (int?)pageSize, (int?)pageIndex);", output);
+        Assert.Contains("return new global::Nullco.Abstractions.Page<global::Sample.User>(items, total, pageSize, pageIndex);", output);
     }
 
     [Fact]
@@ -217,7 +217,7 @@ public class PageEmitTests : GeneratorTestBase
 
         var output = writer.ToString();
         Assert.DoesNotContain("LIMIT", output);
-        Assert.Contains("return new global::Nullco.Abstractions.Page<global::Sample.User>(__items, __total, default(int?), default(int?));", output);
+        Assert.Contains("return new global::Nullco.Abstractions.Page<global::Sample.User>(items, total, null, null);", output);
     }
 
     // ---------- Cycle 8: snake_case (page_size / page_index) も自動検出 ----------
@@ -250,9 +250,9 @@ public class PageEmitTests : GeneratorTestBase
         MethodEmitter.Emit(writer, SyncPageMethodWithSnakeCaseArgs(), DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("var __limit = page_size;", output);
-        Assert.Contains("var __offset = page_index * page_size;", output);
-        Assert.Contains("return new global::Nullco.Abstractions.Page<global::Sample.User>(__items, __total, (int?)page_size, (int?)page_index);", output);
+        Assert.Contains("\"@nullco_limit\", page_size);", output);
+        Assert.Contains("\"@nullco_offset\", (long)page_index * page_size);", output);
+        Assert.Contains("return new global::Nullco.Abstractions.Page<global::Sample.User>(items, total, page_size, page_index);", output);
     }
 
     // ---------- Cycle 9: AutoSELECT (SELECT * → 展開済み列リスト) でも動作 ----------
@@ -336,7 +336,7 @@ public class PageEmitTests : GeneratorTestBase
 
         var output = writer.ToString();
         Assert.Contains("async partial global::System.Threading.Tasks.Task<global::Nullco.Abstractions.Page<global::Sample.User>> SearchAsync(int pageSize, int pageIndex, global::System.Threading.CancellationToken ct)", output);
-        Assert.Contains("await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false)", output);
+        Assert.Contains("await countCmd.ExecuteScalarAsync(ct).ConfigureAwait(false)", output);
         Assert.Contains("await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false)", output);
         Assert.Contains("await _connection.OpenAsync(ct).ConfigureAwait(false)", output);
     }
@@ -371,7 +371,7 @@ public class PageEmitTests : GeneratorTestBase
             .FirstOrDefault(t => t.FilePath.EndsWith("UserRepository.g.cs"));
         Assert.NotNull(generated);
         var text = generated!.GetText().ToString();
-        Assert.Contains("async partial global::System.Threading.Tasks.Task<global::Nullco.Abstractions.Page<global::Sample.User>> SearchAsync()", text);
+        Assert.Contains("async partial Task<Page<User>> SearchAsync()", text);
     }
 
     // ---------- Debt 1: Page<T> magic args are excluded from DbParameter binding ----------
@@ -395,10 +395,10 @@ public class PageEmitTests : GeneratorTestBase
 
         var output = writer.ToString();
         // 旧来は pPageSize.ParameterName = "@pageSize" が出ていた。 magic 扱いなら 出ないこと
-        Assert.DoesNotContain("pPageSize.ParameterName", output);
-        Assert.DoesNotContain("pPageIndex.ParameterName", output);
-        // でも __limit / __offset には使われている
-        Assert.Contains("var __limit = pageSize;", output);
+        Assert.DoesNotContain("\"@pageSize\"", output);
+        Assert.DoesNotContain("\"@pageIndex\"", output);
+        // でも件数と開始位置には使われている
+        Assert.Contains("\"@nullco_limit\", pageSize);", output);
     }
 
     // ---------- Debt 1: pipeline-level wire — Page<T> Search(pageSize, pageIndex) does not emit NULL005 ----------
@@ -456,36 +456,31 @@ public class PageEmitTests : GeneratorTestBase
             Location: default);
 
     [Fact]
-    public void Page_with_IN_clause_emits_StringBuilder_for_count_command()
+    public void Page_with_IN_clause_expands_names_in_count_command()
     {
         var writer = new IndentedWriter();
         MethodEmitter.Emit(writer, SyncPageMethodWithInClause(), DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        // COUNT subquery 部分にも StringBuilder 経由の動的 SQL が組み立てられている
         Assert.Contains("__nullco_count_q", output);
-        // IN ( + ループ + ) が COUNT 側に存在
         var idx = output.IndexOf("__nullco_count_q", System.StringComparison.Ordinal);
         var before = output.Substring(0, idx);
-        Assert.Contains("StringBuilder", before);
-        Assert.Contains("IN (", before);
+        Assert.Contains("IN ({statusesNames})", before);
+        Assert.DoesNotContain("StringBuilder", output);
     }
 
     [Fact]
-    public void Page_with_IN_clause_emits_StringBuilder_for_select_command()
+    public void Page_with_IN_clause_expands_names_in_select_command()
     {
         var writer = new IndentedWriter();
         MethodEmitter.Emit(writer, SyncPageMethodWithInClause(), DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        // SELECT 側 (// SELECT 以降) でも __sb + LIMIT/OFFSET 連結
         var idx = output.IndexOf("// SELECT", System.StringComparison.Ordinal);
         Assert.True(idx > 0, "// SELECT block not found");
         var after = output.Substring(idx);
-        Assert.Contains("__sb.ToString() + \" \" + \"LIMIT \" + __limit + \" OFFSET \" + __offset", after);
-        Assert.Contains("IN (", after);
-        // SELECT 側にも IN 句展開のパラメータループ
-        Assert.Contains("p.ParameterName = \"@statuses_\"", after);
+        Assert.Contains("IN ({statusesNames}) LIMIT @nullco_limit OFFSET @nullco_offset", GeneratedText.SingleLine(after));
+        Assert.Contains("NullcoDbParameter.AddList(cmd, \"@statuses_\", statusesList);", after);
     }
 
     private static QueryMethodModel SyncPageMethodWithStructural() =>
@@ -512,7 +507,7 @@ public class PageEmitTests : GeneratorTestBase
             Location: default);
 
     [Fact]
-    public void Page_with_structural_placeholder_concatenates_in_count_command()
+    public void Page_with_structural_placeholder_drops_ORDER_BY_in_count_command()
     {
         var writer = new IndentedWriter();
         MethodEmitter.Emit(writer, SyncPageMethodWithStructural(), DefaultDialect.Instance, "_connection");
@@ -521,8 +516,8 @@ public class PageEmitTests : GeneratorTestBase
         var idx = output.IndexOf("__nullco_count_q", System.StringComparison.Ordinal);
         Assert.True(idx > 0, "COUNT block not found");
         var before = output.Substring(0, idx);
-        // structural は __sb.Append(orderBy) で連結される
-        Assert.Contains("__sb.Append(orderBy)", before);
+        // 件数に並び順は要らないため、 末尾の ORDER BY は断片ごと除く
+        Assert.DoesNotContain("ORDER BY", before);
     }
 
     [Fact]
@@ -535,23 +530,21 @@ public class PageEmitTests : GeneratorTestBase
         var idx = output.IndexOf("// SELECT", System.StringComparison.Ordinal);
         Assert.True(idx > 0, "// SELECT block not found");
         var after = output.Substring(idx);
-        Assert.Contains("__sb.Append(orderBy)", after);
         // SELECT 側は LIMIT/OFFSET も付加
-        Assert.Contains("\"LIMIT \" + __limit + \" OFFSET \" + __offset", after);
+        Assert.Contains("ORDER BY {orderBy} LIMIT @nullco_limit OFFSET @nullco_offset", GeneratedText.SingleLine(after));
     }
 
     [Fact]
     public void Page_with_IN_clause_does_not_double_bind_DbParameters_in_each_block()
     {
-        // SELECT/COUNT それぞれの BeginBlock 内で IN 句 expansion ループが 1 度ずつ emit され、
-        // SELECT 側に余分な COUNT 用ループが混入しないことを確認 (`__statuses` ローカル衝突回避は BeginBlock 任せ)。
+        // list は 1 回だけ作り、 COUNT と SELECT のそれぞれに 1 回ずつ渡す
         var writer = new IndentedWriter();
         MethodEmitter.Emit(writer, SyncPageMethodWithInClause(), DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        // var __statuses = ... が COUNT と SELECT で 1 回ずつ = 合計 2 回
-        var matches = System.Text.RegularExpressions.Regex.Matches(output, @"var __statuses\s*=");
-        Assert.Equal(2, matches.Count);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(output, @"var statusesList\s*="));
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(output, @"AddList\(countCmd, "));
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(output, @"AddList\(cmd, "));
     }
 
     // ---------- N-5: COUNT wrap で末尾 ORDER BY を除去 ----------
@@ -610,8 +603,8 @@ public class PageEmitTests : GeneratorTestBase
         Assert.True(selectIdx > 0);
         var selectPart = output.Substring(selectIdx);
         Assert.Contains(
-            "cmd.CommandText = \"SELECT id, name FROM users ORDER BY name ASC, id DESC\" + \" \" + \"LIMIT \" + __limit + \" OFFSET \" + __offset;",
-            selectPart);
+            "SELECT id, name FROM users ORDER BY name ASC, id DESC LIMIT @nullco_limit OFFSET @nullco_offset",
+            GeneratedText.SingleLine(selectPart));
     }
 
     // ---------- v3.4 hotfix-A: Oracle dialect は subquery alias の AS keyword を省略 ----------
@@ -628,9 +621,9 @@ public class PageEmitTests : GeneratorTestBase
         MethodEmitter.Emit(writer, SyncPageMethod(), OracleDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("SELECT COUNT(*) FROM (SELECT id, name FROM users) \\\"__nullco_count_q\\\"", output);
+        Assert.Contains("SELECT COUNT(*) FROM (SELECT id, name FROM users) \"__nullco_count_q\"", output);
         Assert.DoesNotContain("AS __nullco_count_q", output);
-        Assert.DoesNotContain("AS \\\"__nullco_count_q\\\"", output);
+        Assert.DoesNotContain("AS \"__nullco_count_q\"", output);
     }
 
     [Fact]
@@ -641,10 +634,9 @@ public class PageEmitTests : GeneratorTestBase
         MethodEmitter.Emit(writer, SyncPageMethodWithInClause(), OracleDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        // 動的 SQL では __sb.ToString() を subquery として COUNT-wrap する
-        Assert.Contains("\"SELECT COUNT(*) FROM (\" + __sb.ToString() + \") \\\"__nullco_count_q\\\"\"", output);
-        Assert.DoesNotContain("\") AS __nullco_count_q\"", output);
-        Assert.DoesNotContain("\") AS \\\"__nullco_count_q\\\"\"", output);
+        Assert.Contains("SELECT COUNT(*) FROM (SELECT id, name FROM users WHERE status IN ({statusesNames})) \"__nullco_count_q\"", output);
+        Assert.DoesNotContain("AS __nullco_count_q", output);
+        Assert.DoesNotContain("AS \"__nullco_count_q\"", output);
     }
 
     [Fact]

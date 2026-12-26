@@ -44,7 +44,8 @@ internal static class EntityShapeAnalyzer
                         IsNullable: IsNullableMember(p.Type),
                         ExplicitColumnName: explicitColumn,
                         IsEnum: IsEnumType(p.Type),
-                        EnumUnderlyingTypeFullName: GetEnumUnderlyingTypeName(p.Type));
+                        EnumUnderlyingTypeFullName: GetEnumUnderlyingTypeName(p.Type),
+                        ConstructorParameterName: p.Name);
                 })
                 .ToArray();
             return new EntityShapeModel(typeFullName, EntityConstructionMode.PositionalRecord, new EquatableArray<EntityColumnBinding>(columns), tableName);
@@ -90,7 +91,8 @@ internal static class EntityShapeAnalyzer
                         IsNullable: IsNullableMember(p.Type),
                         ExplicitColumnName: explicitColumn,
                         IsEnum: IsEnumType(p.Type),
-                        EnumUnderlyingTypeFullName: GetEnumUnderlyingTypeName(p.Type));
+                        EnumUnderlyingTypeFullName: GetEnumUnderlyingTypeName(p.Type),
+                        ConstructorParameterName: ctor.Parameters.FirstOrDefault(x => string.Equals(x.Name, p.Name, System.StringComparison.OrdinalIgnoreCase))?.Name);
                 })
                 .ToArray();
             return new EntityShapeModel(typeFullName, EntityConstructionMode.CtorAndProps, new EquatableArray<EntityColumnBinding>(columns), tableName);

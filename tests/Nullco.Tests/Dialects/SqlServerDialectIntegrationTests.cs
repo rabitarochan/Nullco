@@ -42,10 +42,10 @@ public class SqlServerDialectIntegrationTests : GeneratorTestBase
             .ToString();
 
         Assert.Contains(
-            "\"OFFSET \" + __offset + \" ROWS FETCH NEXT \" + __limit + \" ROWS ONLY\"",
+            "OFFSET @nullco_offset ROWS FETCH NEXT @nullco_limit ROWS ONLY",
             generated);
         // Sqlite の LIMIT/OFFSET 連結が紛れ込んでいないことを担保。
-        Assert.DoesNotContain("\"LIMIT \" + __limit + \" OFFSET \" + __offset", generated);
+        Assert.DoesNotContain("LIMIT @nullco_limit OFFSET @nullco_offset", generated);
     }
 
     [Fact]
@@ -64,7 +64,7 @@ public class SqlServerDialectIntegrationTests : GeneratorTestBase
             .ToString();
 
         Assert.Contains(
-            "\"LIMIT \" + __limit + \" OFFSET \" + __offset",
+            "LIMIT @nullco_limit OFFSET @nullco_offset",
             generated);
         Assert.DoesNotContain("ROWS FETCH NEXT", generated);
     }

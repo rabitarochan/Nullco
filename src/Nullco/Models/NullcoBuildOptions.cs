@@ -19,7 +19,9 @@ internal readonly record struct NullcoBuildOptions(
     // v3.3 PR#17 H-11: Activity の <c>db.statement</c> タグに SQL を emit するかどうか。
     // default = true (= 含める)。 機密情報を含む SQL を tracer に露出したくない場合は MSBuild
     // NullcoEmitSqlInActivity=false で false にできる。 他の tag (db.system / db.operation 等) は影響を受けない。
-    bool EmitSqlInActivity = true)
+    bool EmitSqlInActivity = true,
+    // 生成先の C# が raw string literal ("""...""") を使えるか。 C# 10 以前では verbatim string で SQL を出力する。
+    bool UseRawStrings = true)
 {
     public static NullcoBuildOptions Empty => new(null, null);
 

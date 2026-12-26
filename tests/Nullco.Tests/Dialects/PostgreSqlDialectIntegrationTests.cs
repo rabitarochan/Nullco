@@ -42,7 +42,7 @@ public class PostgreSqlDialectIntegrationTests : GeneratorTestBase
             .ToString();
 
         Assert.Contains(
-            "\"LIMIT \" + __limit + \" OFFSET \" + __offset",
+            "LIMIT :nullco_limit OFFSET :nullco_offset",
             generated);
         // SqlServer の OFFSET/FETCH 連結が紛れ込んでいないことを担保。
         Assert.DoesNotContain("ROWS FETCH NEXT", generated);
@@ -64,7 +64,7 @@ public class PostgreSqlDialectIntegrationTests : GeneratorTestBase
             .ToString();
 
         Assert.Contains(
-            "\"LIMIT \" + __limit + \" OFFSET \" + __offset",
+            "LIMIT :nullco_limit OFFSET :nullco_offset",
             generated);
         Assert.DoesNotContain("ROWS FETCH NEXT", generated);
     }
@@ -122,9 +122,9 @@ public class PostgreSqlDialectIntegrationTests : GeneratorTestBase
             .ToString();
 
         // SELECT list / FROM / WHERE 句に "double-quote" 形式の identifier が出ること。
-        // 生成された C# string literal 内では " が \" にエスケープされる。
-        Assert.Contains("\\\"id\\\", \\\"user_name\\\"", generated);
-        Assert.Contains("FROM \\\"user\\\"", generated);
-        Assert.Contains("WHERE \\\"user_name\\\" = :userName", generated);
+        // 引用符を含む SQL は raw string literal で出力され、 エスケープされない。
+        Assert.Contains("\"id\", \"user_name\"", generated);
+        Assert.Contains("FROM \"user\"", generated);
+        Assert.Contains("WHERE \"user_name\" = :userName", generated);
     }
 }

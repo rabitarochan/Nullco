@@ -33,13 +33,13 @@ public class SqlServerDialectTests
     }
 
     [Fact]
-    public void SqlServer_FormatLimitClause_emits_OFFSET_FETCH_NEXT_concat_expression()
+    public void SqlServer_FormatLimitClause_emits_OFFSET_FETCH_NEXT_clause()
     {
         // SQL Server 2012+: OFFSET {n} ROWS FETCH NEXT {n} ROWS ONLY (ORDER BY 必須)。
-        var expression = SqlServerDialect.Instance.FormatLimitClause("__limit", "__offset");
+        var expression = SqlServerDialect.Instance.FormatLimitClause("@nullco_limit", "@nullco_offset");
 
         Assert.Equal(
-            "\"OFFSET \" + __offset + \" ROWS FETCH NEXT \" + __limit + \" ROWS ONLY\"",
+            "OFFSET @nullco_offset ROWS FETCH NEXT @nullco_limit ROWS ONLY",
             expression);
     }
 
