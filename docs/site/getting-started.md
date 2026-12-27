@@ -86,6 +86,7 @@ Console.WriteLine($"Found: {user?.Name}");
 
 ## 次のステップ
 
+- [SQL の中の C# の式](expressions.md) で、 `@(…)` と `{{if}}` の書き方を確認
 - [API Reference](api/) で `[NullcoQuery]` / `[NullcoQueryFile]` / `[NullcoLogger]` などの属性一覧を確認
 - `NullcoDialect` を `Postgres` / `SqlServer` / `MySql` / `Oracle` に切り替えて他 RDBMS で試す
 - `NullcoEmitObservability=true` を設定して OpenTelemetry / Metrics を有効化

@@ -263,6 +263,7 @@ domain event は、 保存の書き込みが確定してから発行します。
 | `@Transactional` | `NullcoTransaction` |
 | `@Column` を constructor なしの private field に適用 | setter、 init、 または constructor 引数が必要 (無ければ NLC020) |
 | converter (`JdbcCustomConversions`) | `INullcoTypeHandler<T>` |
-| interface projection、 SpEL、 MyBatis 連携、 Liquibase の changeset 生成 | 対応しない |
+| SpEL (`:#{…}`) | `[NullcoQuery]` に C# の式を `@(…)` で書く ([SQL の中の C# の式](expressions.md)) |
+| interface projection、 MyBatis 連携、 Liquibase の changeset 生成 | 対応しない |
 
 埋め込みオブジェクトの中に関連は置けません。 repository class は generic や入れ子にできません。

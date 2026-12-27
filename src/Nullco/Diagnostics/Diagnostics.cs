@@ -161,6 +161,15 @@ internal static class Diagnostics
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
 
+    // SQL の @(…) に書かれた C# の式が正しくない。
+    public static readonly DiagnosticDescriptor Nlc024ExpressionInvalid = new(
+        id: "NLC024",
+        title: "Expression in SQL is not valid",
+        messageFormat: "Expression '{0}' cannot be used in SQL: {1}",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
     // v4: 値が DB に保存されないことに気づけるよう、 書き込めない auto-property を知らせる。
     public static readonly DiagnosticDescriptor Nlc020PropertyNotMapped = new(
         id: "NLC020",

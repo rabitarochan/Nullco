@@ -446,4 +446,18 @@ INSERT INTO articles (id, title, status, category) VALUES
         Assert.NotNull(act);
         Assert.Equal("postgresql", act!.GetTagItem("db.system"));
     }
+
+    // ----- SQL の中の C# の式 -----
+
+    [SkippableFact]
+    public async Task Expressions_are_sent_as_parameters()
+    {
+        RequireDocker();
+        await using var conn = await OpenSeededAsync();
+        var repo = new PgArticleRepository(conn);
+
+        Assert.Equal(new[] { 1, 4 }, repo.FindNext(" Published ", "tech", null).Select(a => a.Id));
+        Assert.Equal(new[] { 4 }, repo.FindNext(" Published ", "tech", new[] { 1, 3 }).Select(a => a.Id));
+        Assert.Empty(repo.FindNext("x' OR 1=1 --", "tech", null));
+    }
 }

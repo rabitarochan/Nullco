@@ -76,6 +76,13 @@ internal static class QueryMethodParser
                 : string.Empty;
         }
 
+        // SQL の中の C# の式を先に parameter と条件の名前へ置き換え、 以降は式の無い SQL と同じに扱う
+        var expressions = fromQueryFileAttribute ? null : SqlExpressionBinder.Bind(method, methodNode, context.SemanticModel, cancellationToken);
+        if (expressions is not null)
+        {
+            sql = expressions.Sql;
+        }
+
         var location = LocationInfo.CreateFrom(methodNode) ?? default;
 
         var compilation = context.SemanticModel.Compilation;
@@ -125,7 +132,11 @@ internal static class QueryMethodParser
             ? System.Array.Empty<SqlToken>()
             : SqlTokenizer.Tokenize(sql);
 
-        var bind = ParameterBinder.Bind(method, sql, sqlTokens, compilation, cancellationToken, isPageReturnShape: returnShape.Kind == ReturnShapeKind.PageOfEntity);
+        var bind = ParameterBinder.Bind(method, sql, sqlTokens, compilation, cancellationToken, isPageReturnShape: returnShape.Kind == ReturnShapeKind.PageOfEntity, expressions);
+        if (expressions is not null)
+        {
+            preDiagnostics.AddRange(expressions.Diagnostics);
+        }
 
         EntityShapeModel? entity = null;
         var returnsAggregate = false;
@@ -178,7 +189,8 @@ internal static class QueryMethodParser
             Location: location,
             SqlTokens: sqlTokensCache,
             UseConnectionName: useConnectionName,
-            ReturnsAggregate: returnsAggregate);
+            ReturnsAggregate: returnsAggregate,
+            Expressions: expressions?.Expressions);
 
         var ns = containingType.ContainingNamespace is { IsGlobalNamespace: false } nsSym
             ? nsSym.ToDisplayString()

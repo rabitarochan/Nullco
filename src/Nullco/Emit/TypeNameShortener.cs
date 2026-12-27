@@ -33,7 +33,8 @@ internal static class TypeNameShortener
     /// <param name="source"><c>namespace {ns}</c> を 1 つだけ持つ生成コード。</param>
     /// <param name="ns">repository の namespace。</param>
     /// <param name="reserved">短くできない名前。 null なら <paramref name="source"/> をそのまま返す。</param>
-    public static string Shorten(string source, string ns, ReservedNames? reserved)
+    /// <param name="expressionTypes">SQL の中の式が参照する型の完全名。 型名とその後ろの static メンバーの境目を見分けるために使う。</param>
+    public static string Shorten(string source, string ns, ReservedNames? reserved, IReadOnlyCollection<string>? expressionTypes = null)
     {
         if (reserved is not { } names || ns.Length == 0)
         {
@@ -42,6 +43,12 @@ internal static class TypeNameShortener
         var members = new HashSet<string>(names.Members, StringComparer.Ordinal);
         var types = new HashSet<string>(names.Types, StringComparer.Ordinal);
         var references = FindReferences(source);
+        if (expressionTypes is { Count: > 0 })
+        {
+            references = references.ConvertAll(r => expressionTypes.Where(t => r.Path.StartsWith(t + ".", StringComparison.Ordinal)).OrderByDescending(static t => t.Length).FirstOrDefault() is { } type
+                ? new Reference(r.Start, type, IsGeneric: false)
+                : r);
+        }
 
         // 同じ短い名前になる型が 2 つあれば、 標準の型、 同じ namespace の型、 その他の順に 1 つだけ短くする
         var owners = new Dictionary<string, string>(StringComparer.Ordinal);

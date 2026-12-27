@@ -17,6 +17,7 @@ internal sealed class LocalNames(HashSet<string> reserved)
         => new(new HashSet<string>(
             method.SignatureParameters.Select(static p => p.Name)
                 .Concat(method.Parameters.Select(static p => p.Name))
+                .Concat(method.Expressions is { } expressions ? expressions.CapturedNames.Concat(expressions.Items.Select(static e => e.Name)) : [])
                 .Concat(members.OfType<string>()),
             StringComparer.Ordinal));
 }

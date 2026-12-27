@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Linq;
 using Nullco;
 using Nullco.Abstractions;
 
@@ -60,4 +61,13 @@ public partial class PgArticleRepository
     // v3.4 PR#23 で SqlTokenizer が ":" / "$" / "::cast" 等を正しく扱うようになり解消。
     // v3.4 PR (本): inline と method 名衝突を回避するため、 derived 専用の sample は
     // 別 class <see cref="PgArticleDerivedRepository"/> に分離。
+
+    // C# の式 (mixed prefix と cast、 IN 句の展開)
+    [NullcoQuery("""
+        SELECT id, title, status, category FROM articles
+        WHERE status = @(status.Trim())::text AND category = :category
+        {{if ids is { Count: > 0 }}} AND id IN (@(ids.Select(id => id + 1))) {{/if}}
+        ORDER BY id
+        """)]
+    public partial List<PgArticle> FindNext(string status, string category, IReadOnlyList<int>? ids);
 }

@@ -93,6 +93,13 @@ internal sealed class BoolExprComparison : BoolExpr
     public DynamicCondition Condition { get; }
 }
 
+/// <summary>C# の式で書かれた条件。 生成コードでは、 先に評価して <see cref="Name"/> の local 変数に入れてある。</summary>
+internal sealed class BoolExprNamed : BoolExpr
+{
+    public BoolExprNamed(string name) { Name = name; }
+    public string Name { get; }
+}
+
 internal sealed class BoolExprNot : BoolExpr
 {
     public BoolExprNot(BoolExpr operand) { Operand = operand; }
@@ -186,6 +193,12 @@ internal sealed class DynamicSqlTemplate
 
 internal static class DynamicSqlParser
 {
+    /// <summary>C# の式で書かれた条件を、 この文字と名前に置き換えて渡す (<see cref="SqlExpressionBinder"/>)。</summary>
+    internal const char NamedConditionMarker = '\uE010';
+
+    /// <summary>引数と定数の比較だけの条件か。 それ以外の条件は C# の式として扱う。</summary>
+    public static bool IsSimpleCondition(string text) => TryParseBoolExpression(text) is not null;
+
     /// <summary>
     /// SQL 内に <c>{{</c> が出現するかで動的構文の有無を判定する (高速判定)。
     /// </summary>
@@ -474,6 +487,12 @@ internal static class DynamicSqlParser
                 if (_pos >= _text.Length || _text[_pos] != ')') return null;
                 _pos++; // consume ')'
                 return new BoolExprGroup(inner);
+            }
+            if (_text[_pos] == NamedConditionMarker)
+            {
+                var start = ++_pos;
+                while (_pos < _text.Length && IsIdentChar(_text[_pos], firstChar: false)) _pos++;
+                return new BoolExprNamed(_text.Substring(start, _pos - start));
             }
             // 比較 atom: ident op literal
             var cmp = TryParseComparisonAtCursor();

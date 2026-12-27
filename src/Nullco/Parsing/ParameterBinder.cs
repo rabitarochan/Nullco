@@ -31,7 +31,7 @@ internal static class ParameterBinder
 
     // N-4: tokenize 済の token 列を直接受けるオーバーロード。 caller (QueryMethodParser) が
     // SQL を 1 回 tokenize し、 下流 helper にキャッシュ列を持ち回すために使う。
-    public static BindResult Bind(IMethodSymbol method, string sql, IReadOnlyList<SqlToken> sqlTokens, Compilation compilation, CancellationToken cancellationToken, bool isPageReturnShape = false)
+    public static BindResult Bind(IMethodSymbol method, string sql, IReadOnlyList<SqlToken> sqlTokens, Compilation compilation, CancellationToken cancellationToken, bool isPageReturnShape = false, SqlExpressionResult? expressions = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -93,16 +93,25 @@ internal static class ParameterBinder
                 && kind == ParameterKind.Scalar
                 && p.Type.SpecialType == SpecialType.System_Int32
                 && IsPageMagicArgName(p.Name);
-            resultParams.Add(new ParameterModel(
-                Name: p.Name,
-                TypeFullName: typeFullName,
-                Kind: kind,
-                IsNullable: isNullable,
-                ExpandedProperties: expandedProps,
-                IsEnum: isEnum,
-                IsStructuralFragment: isStructural,
-                IsPageMagicArg: isPageMagic,
-                EnumUnderlyingTypeFullName: isEnum ? GetEnumUnderlyingTypeName(p.Type) : null));
+            // 式の中だけで使う引数は、 それ自体を parameter として渡さない
+            var isUsedOnlyInExpression = expressions is not null
+                && expressions.UsedArguments.Contains(p.Name)
+                && !placeholders.Contains(p.Name)
+                && expandedProps.Length == 0
+                && !isPageMagic;
+            if (!isUsedOnlyInExpression)
+            {
+                resultParams.Add(new ParameterModel(
+                    Name: p.Name,
+                    TypeFullName: typeFullName,
+                    Kind: kind,
+                    IsNullable: isNullable,
+                    ExpandedProperties: expandedProps,
+                    IsEnum: isEnum,
+                    IsStructuralFragment: isStructural,
+                    IsPageMagicArg: isPageMagic,
+                    EnumUnderlyingTypeFullName: isEnum ? GetEnumUnderlyingTypeName(p.Type) : null));
+            }
             signatureParams.Add(new MethodSignatureParameter(
                 Name: p.Name,
                 TypeFullName: typeFullName,
@@ -110,6 +119,11 @@ internal static class ParameterBinder
                 Role: MethodSignatureParameterRole.Data,
                 HasEnumeratorCancellation: false,
                 DefaultValueLiteral: defaultValueLiteral));
+        }
+
+        if (expressions is not null)
+        {
+            resultParams.AddRange(expressions.Parameters);
         }
 
         if (txCount > 1)
@@ -132,6 +146,65 @@ internal static class ParameterBinder
             Diagnostics: diagnostics.Count == 0
                 ? EquatableArray<DiagnosticInfo>.Empty
                 : new EquatableArray<DiagnosticInfo>(diagnostics.ToArray()));
+    }
+
+    /// <summary>SQL の <c>@(…)</c> の値を渡す parameter。 値は同じ名前の local 変数に入っている。</summary>
+    /// <param name="type">式の型。 式に誤りがあれば null。</param>
+    public static ParameterModel CreateExpressionParameter(string name, ITypeSymbol? type, bool isInList)
+    {
+        if (type is null)
+        {
+            return new ParameterModel(name, "object", ParameterKind.Scalar, IsNullable: true);
+        }
+        if (isInList && FindElementType(type) is { } element)
+        {
+            return new ParameterModel(name, "System.Collections.Generic.IEnumerable<" + element.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + ">", ParameterKind.InClauseCollection, IsNullable: false);
+        }
+        var isEnum = IsEnumType(type);
+        return new ParameterModel(
+            name,
+            FormatType(type),
+            ParameterKind.Scalar,
+            IsNullableParameter(type),
+            EquatableArray<PocoPropertyBinding>.Empty,
+            IsEnum: isEnum,
+            EnumUnderlyingTypeFullName: isEnum ? GetEnumUnderlyingTypeName(type) : null);
+    }
+
+    /// <summary>
+    /// 型 handler が無ければ DB に渡せないと分かっている型か。 driver が独自に対応する型 (<c>IPAddress</c> など) もあるため、
+    /// 参照先の assembly の class は対象にしない。
+    /// </summary>
+    public static bool RequiresTypeHandler(ITypeSymbol type, bool isInList)
+    {
+        var element = isInList && FindElementType(type) is { } item ? item : type;
+        if (element is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
+        {
+            element = nullable.TypeArguments[0];
+        }
+        if (element is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Byte })
+        {
+            return false;
+        }
+        return element.IsRefLikeType
+            || element.IsAnonymousType
+            || element.TypeKind is TypeKind.Delegate or TypeKind.Pointer
+            || FindElementType(element) is not null
+            || (element.TypeKind is TypeKind.Class or TypeKind.Struct or TypeKind.Interface && element.DeclaringSyntaxReferences.Length > 0);
+    }
+
+    /// <summary>IN 句に渡せる collection の要素の型。 collection でなければ null。</summary>
+    private static ITypeSymbol? FindElementType(ITypeSymbol type)
+    {
+        if (type.SpecialType == SpecialType.System_String)
+        {
+            return null;
+        }
+        if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Collections_Generic_IEnumerable_T } sequence)
+        {
+            return sequence.TypeArguments[0];
+        }
+        return type.AllInterfaces.FirstOrDefault(static i => i.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T)?.TypeArguments[0];
     }
 
     private static bool HasEnumeratorCancellation(IParameterSymbol parameter, INamedTypeSymbol? enumeratorCancellationSymbol)
@@ -556,7 +629,7 @@ internal static class ParameterBinder
         return type.NullableAnnotation == NullableAnnotation.Annotated && type.IsReferenceType;
     }
 
-    private static string FormatType(ITypeSymbol type)
+    internal static string FormatType(ITypeSymbol type)
     {
         if (type is INamedTypeSymbol named && named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
         {
