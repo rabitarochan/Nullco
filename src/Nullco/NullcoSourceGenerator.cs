@@ -153,16 +153,13 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             .Combine(connectionsCollected)
             .SelectMany(static (pair, _) => GroupIntoRepositories(pair.Left, pair.Right));
 
+        ReportDiagnostics(context, repositories.Select(static (repo, _) => repo.Diagnostics));
+
         var repositoriesWithOptions = repositories.Combine(optionsProvider);
 
         context.RegisterSourceOutput(repositoriesWithOptions, static (spc, pair) =>
         {
             var (repo, options) = pair;
-
-            foreach (var diag in repo.Diagnostics)
-            {
-                spc.ReportDiagnostic(diag.ToDiagnostic());
-            }
 
             // 接続解決に失敗 (NLC003 / 接続メンバ未確定) の場合は生成しない
             // v3.3 PR#16 H-10: default 接続が無くても named connection が 1 件以上あれば
@@ -230,18 +227,36 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             .CreateSyntaxProvider(
                 predicate: static (node, _) => AggregateRepositoryParser.IsCandidate(node),
                 transform: static (ctx, ct) => AggregateRepositoryParser.Parse(ctx, ct))
-            .Where(static m => m is not null)
-            .Combine(optionsProvider);
+            .Where(static m => m is not null);
 
-        context.RegisterSourceOutput(aggregateRepositories, static (spc, pair) => EmitAggregateRepository(spc, pair.Left!, pair.Right));
+        ReportDiagnostics(context, aggregateRepositories.Select(static (repo, _) => repo!.Diagnostics));
+
+        context.RegisterSourceOutput(
+            aggregateRepositories.Combine(optionsProvider),
+            static (spc, pair) => EmitAggregateRepository(spc, pair.Left!, pair.Right));
+    }
+
+    /// <summary>
+    /// 診断を、 今の compilation の構文木に結び付けて報告する。 compilation は編集のたびに変わるため、
+    /// コードの出力とは分け、 診断があるときだけ合流させる (コードの出力の cache を保つ)。
+    /// </summary>
+    private static void ReportDiagnostics(
+        IncrementalGeneratorInitializationContext context,
+        IncrementalValuesProvider<EquatableArray<DiagnosticInfo>> diagnostics)
+    {
+        context.RegisterSourceOutput(
+            diagnostics.Where(static d => d.Length > 0).Combine(context.CompilationProvider),
+            static (spc, pair) =>
+            {
+                foreach (var diagnostic in pair.Left)
+                {
+                    spc.ReportDiagnostic(diagnostic.ToDiagnostic(pair.Right));
+                }
+            });
     }
 
     private static void EmitAggregateRepository(SourceProductionContext context, AggregateRepositoryModel repository, NullcoBuildOptions options)
     {
-        foreach (var diagnostic in repository.Diagnostics)
-        {
-            context.ReportDiagnostic(diagnostic.ToDiagnostic());
-        }
         if (repository.Root is null)
         {
             return;
