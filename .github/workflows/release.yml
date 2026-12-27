@@ -19,33 +19,58 @@ jobs:
       contents: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
+      # A tag decides the package version: v0.2.0-preview.1 publishes 0.2.0-preview.1.
+      # Runs from a branch never publish, and use a version that cannot be mistaken for a release.
+      - name: Decide version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          if [ "$REF_TYPE" = tag ]; then
+            version="${REF_NAME#v}"
+          else
+            version="0.0.0-dryrun.$RUN_NUMBER"
+          fi
+          num='(0|[1-9][0-9]*)'
+          id='(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)'
+          if ! [[ "$version" =~ ^$num\.$num\.$num(-$id(\.$id)*)?$ ]]; then
+            echo "::error::'$REF_NAME' is not a version tag. Use vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-PRERELEASE."
+            exit 1
+          fi
+          echo "PACKAGE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "Version: $version" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: '9.0.x'
+          # 9.0 builds, 8.0 runs the tests (net8.0)
+          dotnet-version: |
+            8.0.x
+            9.0.x
 
       - name: Restore
-        run: dotnet restore Nullco.sln
+        run: dotnet restore Nullco.sln -p:Version="$PACKAGE_VERSION"
 
       - name: Build packable projects
         run: |
-          dotnet build src/Nullco/Nullco.csproj -c Release --no-restore
-          dotnet build src/Nullco.Abstractions/Nullco.Abstractions.csproj -c Release --no-restore
+          dotnet build src/Nullco/Nullco.csproj -c Release --no-restore -p:Version="$PACKAGE_VERSION"
+          dotnet build src/Nullco.Abstractions/Nullco.Abstractions.csproj -c Release --no-restore -p:Version="$PACKAGE_VERSION"
 
       - name: Run unit tests
-        run: dotnet test tests/Nullco.Tests/Nullco.Tests.csproj -c Release --no-build --logger "console;verbosity=normal"
+        run: dotnet test tests/Nullco.Tests/Nullco.Tests.csproj -c Release --no-restore -p:Version="$PACKAGE_VERSION" --logger "console;verbosity=normal"
 
       - name: Pack
         run: |
-          dotnet pack src/Nullco/Nullco.csproj -c Release --no-build -o ./nupkgs
-          dotnet pack src/Nullco.Abstractions/Nullco.Abstractions.csproj -c Release --no-build -o ./nupkgs
+          dotnet pack src/Nullco/Nullco.csproj -c Release --no-build -p:Version="$PACKAGE_VERSION" -o ./nupkgs
+          dotnet pack src/Nullco.Abstractions/Nullco.Abstractions.csproj -c Release --no-build -p:Version="$PACKAGE_VERSION" -o ./nupkgs
 
       - name: Upload packages as artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: nupkgs
           path: ./nupkgs/*.*nupkg
@@ -56,7 +81,7 @@ jobs:
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: ./nupkgs/*.*nupkg
           generate_release_notes: true

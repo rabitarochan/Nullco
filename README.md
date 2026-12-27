@@ -117,7 +117,7 @@ public partial class OrderRepository(DbConnection connection) : IOrderRepository
 
 ## Status
 
-v0.1.0-preview.1 — public preview. The API is still gathering feedback before stabilization. Please reach out before adopting in production.
+Public preview. The API is still gathering feedback before stabilization. Please reach out before adopting in production.
 
 ## License
 

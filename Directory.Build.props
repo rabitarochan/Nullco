@@ -1,7 +1,8 @@
 <Project>
 
   <PropertyGroup>
-    <Version>0.1.0-preview.1</Version>
+    <!-- Local builds only. Released versions come from the Git tag (docs/releasing.md). -->
+    <Version>0.0.0-dev</Version>
 
     <Authors>rabitarochan</Authors>
     <Company>rabitarochan</Company>

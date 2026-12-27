@@ -1,0 +1,28 @@
+# リリース手順
+
+`v` で始まるタグを push すると、GitHub Actions ([release.yml](../.github/workflows/release.yml)) がビルド、単体テスト、NuGet への公開、GitHub Release の作成まで行う。
+
+パッケージのバージョンは、タグ名から `v` を除いた値になる。バージョンを書き換えるコミットは要らない。
+
+```bash
+git switch main && git pull
+git tag v0.2.0-preview.1
+git push origin v0.2.0-preview.1
+```
+
+GitHub の Releases 画面で新しいタグを作って公開しても同じように動く。
+
+- タグは `vMAJOR.MINOR.PATCH` か `vMAJOR.MINOR.PATCH-PRERELEASE` の形にする。`v0.2.0.1` や `v01.2.0` のように形が違うものは、ビルドの前にエラーで止まる。
+- `-` を含むバージョンはプレリリースになる。
+- テストが失敗したら公開されない。
+- NuGet に公開したバージョンは上書きも削除もできない (一覧から隠すことだけできる)。直すときは次のバージョンのタグを打つ。
+- 公開の前に `CHANGELOG.md` の `[Unreleased]` をそのバージョンの見出しに移しておく。これは自動化していない。
+- DB の統合テスト (`tests/Nullco.IntegrationTests`) はこのワークフローでは実行されない。
+
+## 公開せずに試す
+
+Actions の Release で「Run workflow」を選び、ブランチを指定する。パッケージの作成まで行い、公開はしない。できたパッケージは実行結果の Artifacts から取得できる。
+
+## 必要な設定
+
+リポジトリの Actions secrets に、nuget.org の API キーを `NUGET_API_KEY` として登録しておく。キーには有効期限がある。
