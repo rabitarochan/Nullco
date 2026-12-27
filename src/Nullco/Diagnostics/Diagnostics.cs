@@ -161,6 +161,14 @@ internal static class Diagnostics
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
 
+    public static readonly DiagnosticDescriptor Nlc023ProjectionInterfaceInvalid = new(
+        id: "NLC023",
+        title: "Projection interface cannot be implemented",
+        messageFormat: "Projection interface '{0}' cannot be implemented: {1}",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
     // v4: 値が DB に保存されないことに気づけるよう、 書き込めない auto-property を知らせる。
     public static readonly DiagnosticDescriptor Nlc020PropertyNotMapped = new(
         id: "NLC020",

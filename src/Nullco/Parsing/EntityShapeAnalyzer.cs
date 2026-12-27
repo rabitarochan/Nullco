@@ -25,6 +25,17 @@ internal static class EntityShapeAnalyzer
             return new EntityShapeModel(typeFullName, EntityConstructionMode.InitProperties, EquatableArray<EntityColumnBinding>.Empty, TableName: null);
         }
 
+        if (named.TypeKind == TypeKind.Interface)
+        {
+            // 実装できない interface の診断は QueryMethodParser が出す
+            var readable = ProjectionInterfaceAnalyzer.GetProperties(named, out _) ?? new List<IPropertySymbol>();
+            return new EntityShapeModel(
+                typeFullName,
+                EntityConstructionMode.PositionalRecord,
+                new EquatableArray<EntityColumnBinding>(readable.Select(p => ToColumn(p, namingKind, p.Name)).ToArray()),
+                Implementation: readable.Count == 0 ? null : ProjectionInterfaceAnalyzer.CreateImplementation(named, readable));
+        }
+
         var tableName = TryGetExplicitTableName(named);
 
         // 1) positional record: primary constructor parameters drive columns
@@ -117,6 +128,20 @@ internal static class EntityShapeAnalyzer
                 .ToArray();
             return new EntityShapeModel(typeFullName, EntityConstructionMode.InitProperties, new EquatableArray<EntityColumnBinding>(columns), tableName);
         }
+    }
+
+    private static EntityColumnBinding ToColumn(IPropertySymbol property, NamingConventionKind namingKind, string? constructorParameterName)
+    {
+        var explicitColumn = TryGetExplicitColumnName(property);
+        return new EntityColumnBinding(
+            ColumnName: explicitColumn ?? NamingConvention.Convert(namingKind, property.Name),
+            MemberName: property.Name,
+            MemberTypeFullName: FormatType(property.Type),
+            IsNullable: IsNullableMember(property.Type),
+            ExplicitColumnName: explicitColumn,
+            IsEnum: IsEnumType(property.Type),
+            EnumUnderlyingTypeFullName: GetEnumUnderlyingTypeName(property.Type),
+            ConstructorParameterName: constructorParameterName);
     }
 
     private static string? TryGetExplicitTableName(INamedTypeSymbol type)

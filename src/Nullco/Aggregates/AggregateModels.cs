@@ -165,12 +165,26 @@ internal sealed record DerivedMethodModel(
     // DTO に読む場合
     ProjectionModel? Projection = null);
 
-internal sealed record ProjectionModel(
+/// <param name="Paths">SELECT する列。 <see cref="ProjectionMemberModel.Column"/> はこの並びの番号を指す。</param>
+internal sealed record ProjectionModel(EquatableArray<string> Paths, ProjectionTypeModel Root);
+
+/// <summary>projection で組み立てる型。 埋め込みを入れ子で読む場合は、 メンバーが別の <see cref="ProjectionTypeModel"/> を持つ。</summary>
+/// <param name="Implementation">型が interface のとき、 代わりに生成する record。</param>
+internal sealed record ProjectionTypeModel(
     string TypeFullName,
-    EquatableArray<string> Paths,
-    EquatableArray<ValueTypeModel> Values,
     int ConstructorArgumentCount,
-    EquatableArray<string> MemberNames);
+    EquatableArray<ProjectionMemberModel> Members,
+    ProjectionImplementationModel? Implementation = null);
+
+/// <summary>1 つの列を読むメンバー、 または埋め込みを入れ子で読むメンバー。</summary>
+/// <param name="NullColumns">埋め込みが null になりうるとき、 すべて NULL なら null とみなす列。</param>
+internal sealed record ProjectionMemberModel(
+    string Name,
+    string TypeName,
+    int Column = -1,
+    ValueTypeModel? Value = null,
+    ProjectionTypeModel? Nested = null,
+    EquatableArray<int> NullColumns = default);
 
 internal sealed record AggregateRepositoryModel(
     string Namespace,

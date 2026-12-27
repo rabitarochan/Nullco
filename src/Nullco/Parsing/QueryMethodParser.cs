@@ -138,6 +138,10 @@ internal static class QueryMethodParser
             if (entityType is not null)
             {
                 entity = EntityShapeAnalyzer.Analyze(entityType, compilation);
+                if (AppendProjectionInterfaceDiagnostics(entityType, location, preDiagnostics))
+                {
+                    entity = null;
+                }
                 returnsAggregate = AggregateSymbols.TryGetAggregate(containingType) is { } contract
                     && SymbolEqualityComparer.Default.Equals(contract.Aggregate, entityType);
             }
@@ -270,6 +274,10 @@ internal static class QueryMethodParser
             if (entityType is not null)
             {
                 entity = EntityShapeAnalyzer.Analyze(entityType, compilation);
+                if (AppendProjectionInterfaceDiagnostics(entityType, location, preDiagnostics))
+                {
+                    entity = null;
+                }
                 returnsAggregate = AggregateSymbols.TryGetAggregate(containingType) is { } contract
                     && SymbolEqualityComparer.Default.Equals(contract.Aggregate, entityType);
             }
@@ -292,6 +300,7 @@ internal static class QueryMethodParser
                 else
                 {
                     entities[i] = EntityShapeAnalyzer.Analyze(t, compilation);
+                    AppendProjectionInterfaceDiagnostics(t, location, preDiagnostics);
                 }
             }
             multiResultEntities = new EquatableArray<EntityShapeModel>(entities);
@@ -556,6 +565,21 @@ internal static class QueryMethodParser
             new EquatableArray<string>(new[] { methodName, template.ParseErrorMessage ?? string.Empty })));
     }
 
+    /// <summary>戻り値の interface を実装できなければ診断を足し、 <c>true</c> を返す。</summary>
+    private static bool AppendProjectionInterfaceDiagnostics(ITypeSymbol type, LocationInfo? location, List<DiagnosticInfo> diagnostics)
+    {
+        if (type is not INamedTypeSymbol { TypeKind: TypeKind.Interface } projection
+            || ProjectionInterfaceAnalyzer.GetProperties(projection, out var failure) is not null)
+        {
+            return false;
+        }
+        diagnostics.Add(new DiagnosticInfo(
+            NullcoDiagnostics.Nlc023ProjectionInterfaceInvalid,
+            location,
+            new EquatableArray<string>(new[] { projection.ToDisplayString(), failure ?? string.Empty })));
+        return true;
+    }
+
     private static void AppendSelectProjectionDiagnostics(
         EntityShapeModel entity,
         IReadOnlyList<SqlToken> sqlTokens,
@@ -653,7 +677,7 @@ internal static class QueryMethodParser
         {
             var id = diags[i].Descriptor.Id;
             // Method-level fatal errors that should prevent code generation for this method
-            if (id is "NLC001" or "NLC002" or "NLC006" or "NLC009")
+            if (id is "NLC001" or "NLC002" or "NLC006" or "NLC009" or "NLC023")
             {
                 return true;
             }

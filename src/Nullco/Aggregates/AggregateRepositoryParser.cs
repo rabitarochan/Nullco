@@ -117,7 +117,7 @@ internal static class AggregateRepositoryParser
         }
 
         var forwarded = ForwardContractMembers(type);
-        var derived = DeriveMethods(type, compilation, new DerivedMethodBuilder(compilation, contract.Aggregate, builder.RootColumns), diagnostics);
+        var derived = DeriveMethods(type, compilation, new DerivedMethodBuilder(compilation, contract.Aggregate, builder.RootColumns, builder.RootEmbeddeds), diagnostics);
         return Result(root, forwarded, derived, connection);
     }
 

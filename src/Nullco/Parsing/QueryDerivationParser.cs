@@ -87,6 +87,7 @@ internal static class QueryDerivationParser
         // Scalar は Count のみ (戻り値 int/long が SELECT COUNT に対応) を許容するため、entity が無くても許可。
         EntityShapeModel? entity = null;
         string? entityClassName = null;
+        string? interfaceName = null;
         if (returnShape.Kind is ReturnShapeKind.SingleEntity
             or ReturnShapeKind.Collection
             or ReturnShapeKind.AsyncEnumerable
@@ -99,6 +100,11 @@ internal static class QueryDerivationParser
             }
             entity = EntityShapeAnalyzer.Analyze(entityType, compilation, namingKind);
             entityClassName = entityType.Name;
+            if (entityType.TypeKind == TypeKind.Interface)
+            {
+                interfaceName = entityType.Name;
+                entity = entity.Value with { Implementation = null };
+            }
         }
 
         // 戻り値が Scalar / Void / Task の場合は、 同じ Repository class が他の SingleEntity 系メソッドを持っているなら
@@ -129,6 +135,11 @@ internal static class QueryDerivationParser
             entityClassName: entityClassName ?? string.Empty,
             out var failureReason,
             out var hasRecognizedVerb);
+        if (interfaceName is not null)
+        {
+            derived = null;
+            failureReason = "the interface '" + interfaceName + "' does not name a table; use an aggregate repository, or write the SQL with [NullcoQuery]";
+        }
         if (derived is null)
         {
             if (hasRecognizedVerb && failureReason is not null)
@@ -247,7 +258,7 @@ internal static class QueryDerivationParser
                 or ReturnShapeKind.PageOfEntity)
             {
                 var et = UnwrapEntityType(m.ReturnType, shape, compilation);
-                if (et is not null)
+                if (et is not null && et.TypeKind != TypeKind.Interface)
                 {
                     entityClassName = et.Name;
                     return EntityShapeAnalyzer.Analyze(et, compilation, namingKind);

@@ -150,6 +150,40 @@ public sealed class Document : IPersistable
     public bool IsNew { get; set; }
 }
 
+/// <summary>集約の一部だけを見せる interface。 実装は生成される。</summary>
+public interface IOrderHeadline
+{
+    long Id { get; }
+
+    string Customer { get; }
+
+    string? CreatedBy { get; }
+
+    string Label => Id > 0 ? Customer + "/" + CreatedBy : "";
+}
+
+public interface IOrderView : IOrderHeadline
+{
+    OrderStatus Status { get; }
+
+    DateOnly? DueOn { get; }
+
+    AggregateReference<Member, int>? ApprovedBy { get; }
+
+    ICityView ShipTo { get; }
+
+    ICityView? BillTo { get; }
+
+    string Describe(string prefix) => prefix + ShipTo.City + (BillTo is null ? "" : "/" + BillTo.City);
+
+    public interface ICityView
+    {
+        string City { get; }
+    }
+}
+
+public sealed record OrderDestination(long Id, Address ShipTo, Address? BillTo);
+
 public interface IOrderRepository : IAsyncPagingAndSortingRepository<PurchaseOrder, long>, IPagingAndSortingRepository<PurchaseOrder, long>
 {
     Task<IReadOnlyList<PurchaseOrder>> FindByCustomerOrderByIdDescAsync(string customer, CancellationToken cancellationToken = default);
@@ -169,6 +203,16 @@ public interface IOrderRepository : IAsyncPagingAndSortingRepository<PurchaseOrd
     Task<List<PurchaseOrder>> FindRawAsync(string customer, CancellationToken cancellationToken = default);
 
     PurchaseOrder? FindRaw(long id);
+
+    IOrderHeadline? FindHeadline(long id);
+
+    Task<List<IOrderView>> FindViewsByCustomerOrderByIdAsync(string customer);
+
+    Task<List<OrderDestination>> FindDestinationsByCustomerAsync(string customer);
+
+    Page<IOrderHeadline> FindHeadlinesByStatus(OrderStatus status, PageRequest page);
+
+    IAsyncEnumerable<IOrderHeadline> StreamHeadlinesByCustomer(string customer, CancellationToken cancellationToken = default);
 
     Task<bool> RenameAsync(long id, string customer);
 

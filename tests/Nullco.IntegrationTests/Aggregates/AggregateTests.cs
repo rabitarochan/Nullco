@@ -519,6 +519,48 @@ public abstract class AggregateTests : IAsyncLifetime
     }
 
     [SkippableFact]
+    public async Task Interface_projections_read_columns_embedded_objects_and_computed_members()
+    {
+        SkipIfUnavailable();
+        var approver = _db.Members.Save(NewMember("boss", 50));
+        var first = NewOrder();
+        first.ApprovedBy = new AggregateReference<Member, int>(approver.Id);
+        var second = NewOrder(city: "Osaka");
+        second.DueOn = null;
+        second.BillTo = new Address("2-2", "Kyoto");
+        await _db.Orders.SaveAllAsync(new[] { first, second });
+
+        var views = await _db.Orders.FindViewsByCustomerOrderByIdAsync("acme");
+        Assert.Equal(2, views.Count);
+        Assert.Equal(OrderStatus.Placed, views[0].Status);
+        Assert.Equal(new DateOnly(2026, 2, 1), views[0].DueOn);
+        Assert.Equal(approver.Id, views[0].ApprovedBy!.Value.Id);
+        Assert.Equal("Tokyo", views[0].ShipTo.City);
+        Assert.Null(views[0].BillTo);
+        Assert.Equal("acme/alice", views[0].Label);
+        Assert.Equal("to Tokyo", views[0].Describe("to "));
+        Assert.Null(views[1].DueOn);
+        Assert.Null(views[1].ApprovedBy);
+        Assert.Equal("to Osaka/Kyoto", views[1].Describe("to "));
+        Assert.Equal(views, await _db.Orders.FindViewsByCustomerOrderByIdAsync("acme"));
+
+        var destinations = (await _db.Orders.FindDestinationsByCustomerAsync("acme")).OrderBy(d => d.Id).ToList();
+        Assert.Equal(new OrderDestination(views[0].Id, new Address("1-1", "Tokyo"), null), destinations[0]);
+        Assert.Equal(new OrderDestination(views[1].Id, new Address("1-1", "Osaka"), new Address("2-2", "Kyoto")), destinations[1]);
+
+        var page = _db.Orders.FindHeadlinesByStatus(OrderStatus.Placed, PageRequest.Of(1, 1, Sort.By("Id")));
+        Assert.Equal(2, page.TotalCount);
+        Assert.Equal(views[1].Id, Assert.Single(page.Items).Id);
+
+        var streamed = new List<long>();
+        await foreach (var headline in _db.Orders.StreamHeadlinesByCustomer("acme")) streamed.Add(headline.Id);
+        Assert.Equal(views.Select(v => v.Id), streamed.Order());
+
+        Assert.Equal("acme/alice", _db.Orders.FindHeadline(views[0].Id)!.Label);
+        Assert.Null(_db.Orders.FindHeadline(-1));
+    }
+
+    [SkippableFact]
     public void Paging_and_sorting()
     {
         SkipIfUnavailable();

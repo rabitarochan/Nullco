@@ -15,14 +15,14 @@ v3 までの Nullco は「SQL を属性で書く」ことに集中し、 汎用 
 | `@Embedded`、 複合 ID、 `AggregateReference`、 `@Sequence` | なし | 対応 |
 | `@Version`、 `Persistable` | なし | 対応 |
 | 監査、 entity callback、 lifecycle event、 domain event | なし | `AggregateContext` |
-| Query derivation | 等価、 Between、 Like、 In など | Spring の keyword と、 埋め込みの path、 Limit、 Slice、 Stream、 projection、 lock |
+| Query derivation | 等価、 Between、 Like、 In など | Spring の keyword と、 埋め込みの path、 Limit、 Slice、 Stream、 DTO と interface の projection、 lock |
 | `@Query` / `@Modifying` | `[NullcoQuery]` | 集約の子まで読み込む。 更新系は `bool` も返せる |
 | Query by Example、 `JdbcAggregateTemplate` の Criteria | なし | `Example<T>`、 `Criteria` / `AggregateQuery` |
 | `@Transactional` | `DbTransaction` 引数 | `NullcoTransaction` |
 | `@Lock` | なし | `[NullcoLock]`、 `LockMode` |
 | `JdbcCustomConversions` | `INullcoTypeHandler<T>` | 集約でも同じものを使う |
 
-対応しないもの: interface projection、 SpEL、 MyBatis 連携、 Liquibase の changeset 生成、 埋め込みの中の関連、 generic / 入れ子の repository class。
+対応しないもの: 子テーブルの projection、 dynamic projection、 SpEL、 MyBatis 連携、 Liquibase の changeset 生成、 埋め込みの中の関連、 generic / 入れ子の repository class。
 
 ## B. 決定事項
 
@@ -46,6 +46,8 @@ v3 までの Nullco は「SQL を属性で書く」ことに集中し、 汎用 
 | D-16 | 子の INSERT は 1 文に複数行をまとめ、 parameter は 400 個までにする。 Oracle は `INSERT ALL` を使う | 5 つの DB で計測した。 2000 個では SQLite と SQL Server が SQL の解析に時間を取られて遅くなる。 netstandard2.0 では `DbBatch` を使えない |
 | D-17 | ID を DB が採番する行、 ルートの UPDATE、 version のあるルートの DELETE は 1 件ずつ実行する | 採番された ID と行の対応を保証できない DB がある。 楽観ロックの競合を集約ごとに判定する |
 | D-18 | 複数件の保存と削除では、 保存後と削除後の callback と event を、 まとめた書き込みがすべて終わってから呼ぶ | 子を書き終える前に、 保存済みと通知しない |
+| D-19 | projection の interface は、 generator が private な record で実装する。 実装のないプロパティだけを列とし、 式の属性は設けない | proxy もリフレクションも要らない。 計算する値は C# の実装つきメンバーで書け、 使う列もコンパイル時に決まる |
+| D-20 | null になりうる埋め込みを projection で読むときは、 埋め込みの全列を SELECT する | 選んだ列だけで判断すると、 集約では null でない埋め込みが null になることがある |
 
 netstandard2.0 だけを対象とする方針 (ADR 001) は変えていない。 このため、 非同期メソッドでも transaction の開始と commit は同期 API を呼ぶ。
 
