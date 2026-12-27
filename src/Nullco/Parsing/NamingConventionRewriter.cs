@@ -99,7 +99,7 @@ internal static class NamingConventionRewriter
             SqlTokens = newTokens,
         };
 
-        // 命名規約変更により NULL004/NULL005 のマッチング結果が変わるため再計算
+        // 命名規約変更により NLC004/NLC005 のマッチング結果が変わるため再計算
         var newDiagnostics = RecomputePlaceholderDiagnostics(newMethod, raw.BindDiagnostics);
 
         return raw with { Method = newMethod, BindDiagnostics = newDiagnostics };
@@ -277,8 +277,8 @@ internal static class NamingConventionRewriter
 
     private static EquatableArray<DiagnosticInfo> RecomputePlaceholderDiagnostics(QueryMethodModel method, EquatableArray<DiagnosticInfo> existing)
     {
-        // SnakeCase 以外で再計算する: 元の diagnostics から NULL004/NULL005 のみ除去し、
-        // 新しい SqlName ベースで生成し直して連結する。 NULL007/NULL010 等は SqlName に依存しない
+        // SnakeCase 以外で再計算する: 元の diagnostics から NLC004/NLC005 のみ除去し、
+        // 新しい SqlName ベースで生成し直して連結する。 NLC007/NLC010 等は SqlName に依存しない
         if (string.IsNullOrWhiteSpace(method.Sql))
         {
             return existing;
@@ -288,7 +288,7 @@ internal static class NamingConventionRewriter
         for (var i = 0; i < existing.Length; i++)
         {
             var id = existing[i].Descriptor.Id;
-            if (id == "NULL004" || id == "NULL005")
+            if (id == "NLC004" || id == "NLC005")
             {
                 continue;
             }
@@ -322,7 +322,7 @@ internal static class NamingConventionRewriter
             }
         }
 
-        // NULL004: 未一致の placeholder
+        // NLC004: 未一致の placeholder
         foreach (var ph in placeholders)
         {
             if (matched.Contains(ph))
@@ -330,12 +330,12 @@ internal static class NamingConventionRewriter
                 continue;
             }
             preserved.Add(new DiagnosticInfo(
-                NullcoDiagnostics.Null004PlaceholderUnmatched,
+                NullcoDiagnostics.Nlc004PlaceholderUnmatched,
                 method.Location,
                 new EquatableArray<string>(new[] { ph })));
         }
 
-        // NULL005: 未使用のパラメータ (Scalar / Poco)
+        // NLC005: 未使用のパラメータ (Scalar / Poco)
         foreach (var p in method.Parameters)
         {
             switch (p.Kind)
@@ -344,7 +344,7 @@ internal static class NamingConventionRewriter
                     if (!placeholders.Contains(p.Name))
                     {
                         preserved.Add(new DiagnosticInfo(
-                            NullcoDiagnostics.Null005ParameterUnused,
+                            NullcoDiagnostics.Nlc005ParameterUnused,
                             method.Location,
                             new EquatableArray<string>(new[] { p.Name })));
                     }
@@ -353,7 +353,7 @@ internal static class NamingConventionRewriter
                     if (p.ExpandedProperties.Length == 0)
                     {
                         preserved.Add(new DiagnosticInfo(
-                            NullcoDiagnostics.Null005ParameterUnused,
+                            NullcoDiagnostics.Nlc005ParameterUnused,
                             method.Location,
                             new EquatableArray<string>(new[] { p.Name })));
                     }

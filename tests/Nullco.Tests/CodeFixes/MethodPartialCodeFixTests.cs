@@ -28,7 +28,7 @@ public class MethodPartialCodeFixTests
             """;
 
         var fixedSource = await CodeFixTestBase.ApplyCodeFixAsync(
-            source, "NULL001", new MethodPartialCodeFixProvider());
+            source, "NLC001", new MethodPartialCodeFixProvider());
 
         Assert.Contains("public partial User? Find(int id) => null;", fixedSource);
     }
@@ -53,7 +53,7 @@ public class MethodPartialCodeFixTests
             """;
 
         var fixedSource = await CodeFixTestBase.ApplyCodeFixAsync(
-            source, "NULL001", new MethodPartialCodeFixProvider());
+            source, "NLC001", new MethodPartialCodeFixProvider());
 
         // partial の挿入位置は実装詳細だが、 partial と async / Task<User?> がいずれも残ること。
         Assert.Contains("partial", fixedSource);
@@ -82,16 +82,16 @@ public class MethodPartialCodeFixTests
             """;
 
         var fixedSource = await CodeFixTestBase.ApplyCodeFixAsync(
-            source, "NULL001", new MethodPartialCodeFixProvider());
+            source, "NLC001", new MethodPartialCodeFixProvider());
 
         Assert.Contains("public static partial User? Find(int id) => null;", fixedSource);
     }
 
     [Fact]
-    public void FixableDiagnosticIds_only_contains_NULL001()
+    public void FixableDiagnosticIds_only_contains_NLC001()
     {
         var fix = new MethodPartialCodeFixProvider();
-        Assert.Equal(new[] { "NULL001" }, fix.FixableDiagnosticIds.ToArray());
+        Assert.Equal(new[] { "NLC001" }, fix.FixableDiagnosticIds.ToArray());
     }
 
     [Fact]

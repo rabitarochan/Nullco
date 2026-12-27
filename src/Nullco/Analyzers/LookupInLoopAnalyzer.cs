@@ -9,13 +9,13 @@ using NullcoDiagnostics = Nullco.Diagnostics.Diagnostics;
 namespace Nullco.Analyzers;
 
 /// <summary>
-/// NULL022: ループの要素ごとに集約を 1 件ずつ読む呼び出し (N+1) を知らせる。
+/// NLC022: ループの要素ごとに集約を 1 件ずつ読む呼び出し (N+1) を知らせる。
 /// 再試行のループなどを誤って警告しないよう、 ID がループの変数から作られている場合だけを対象にする。
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class LookupInLoopAnalyzer : DiagnosticAnalyzer
 {
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(NullcoDiagnostics.Null022LookupInLoop);
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(NullcoDiagnostics.Nlc022LookupInLoop);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -50,7 +50,7 @@ public sealed class LookupInLoopAnalyzer : DiagnosticAnalyzer
             }
             if (DependsOn(id.Value, variables, current))
             {
-                context.ReportDiagnostic(Diagnostic.Create(NullcoDiagnostics.Null022LookupInLoop, invocation.Syntax.GetLocation(), invocation.TargetMethod.Name));
+                context.ReportDiagnostic(Diagnostic.Create(NullcoDiagnostics.Nlc022LookupInLoop, invocation.Syntax.GetLocation(), invocation.TargetMethod.Name));
                 return;
             }
         }

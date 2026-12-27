@@ -28,7 +28,7 @@ public class ClassPartialCodeFixTests
             """;
 
         var fixedSource = await CodeFixTestBase.ApplyCodeFixAsync(
-            source, "NULL002", new ClassPartialCodeFixProvider());
+            source, "NLC002", new ClassPartialCodeFixProvider());
 
         Assert.Contains("public partial class UserRepository", fixedSource);
     }
@@ -52,7 +52,7 @@ public class ClassPartialCodeFixTests
             """;
 
         var fixedSource = await CodeFixTestBase.ApplyCodeFixAsync(
-            source, "NULL002", new ClassPartialCodeFixProvider());
+            source, "NLC002", new ClassPartialCodeFixProvider());
 
         Assert.Contains("internal partial class UserRepository", fixedSource);
     }
@@ -77,7 +77,7 @@ public class ClassPartialCodeFixTests
             """;
 
         var fixedSource = await CodeFixTestBase.ApplyCodeFixAsync(
-            source, "NULL002", new ClassPartialCodeFixProvider());
+            source, "NLC002", new ClassPartialCodeFixProvider());
 
         // Modifiers が空の場合は partial だけが追加される。 SyntaxFactory.Token は
         // 既存の class キーワードに対する leading trivia を保持しない可能性があるため、
@@ -86,10 +86,10 @@ public class ClassPartialCodeFixTests
     }
 
     [Fact]
-    public void FixableDiagnosticIds_only_contains_NULL002()
+    public void FixableDiagnosticIds_only_contains_NLC002()
     {
         var fix = new ClassPartialCodeFixProvider();
-        Assert.Equal(new[] { "NULL002" }, fix.FixableDiagnosticIds.ToArray());
+        Assert.Equal(new[] { "NLC002" }, fix.FixableDiagnosticIds.ToArray());
     }
 
     [Fact]
@@ -104,9 +104,9 @@ public class ClassPartialCodeFixTests
     }
 
     [Fact]
-    public async Task NULL001_and_NULL002_can_be_fixed_independently_on_same_source()
+    public async Task NLC001_and_NLC002_can_be_fixed_independently_on_same_source()
     {
-        // class も method も両方 non-partial → NULL001 と NULL002 が両方発火する。
+        // class も method も両方 non-partial → NLC001 と NLC002 が両方発火する。
         // それぞれの CodeFix が独立に動くことを確認 (連動 fix は IDE 側の責務)。
         var source = $$"""
             using System.Data.Common;
@@ -125,13 +125,13 @@ public class ClassPartialCodeFixTests
 
         // class CodeFix
         var classFixed = await CodeFixTestBase.ApplyCodeFixAsync(
-            source, "NULL002", new ClassPartialCodeFixProvider());
+            source, "NLC002", new ClassPartialCodeFixProvider());
         Assert.Contains("public partial class UserRepository", classFixed);
         Assert.Contains("public User? Find(int id)", classFixed); // method は触らない
 
         // method CodeFix
         var methodFixed = await CodeFixTestBase.ApplyCodeFixAsync(
-            source, "NULL001", new MethodPartialCodeFixProvider());
+            source, "NLC001", new MethodPartialCodeFixProvider());
         Assert.Contains("public partial User? Find(int id)", methodFixed);
         Assert.Contains("public class UserRepository", methodFixed); // class は触らない
     }

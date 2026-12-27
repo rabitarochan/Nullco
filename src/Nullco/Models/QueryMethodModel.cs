@@ -31,7 +31,7 @@ internal readonly record struct QueryMethodModel(
     // v3.3 PR#16 H-10: method 側 [NullcoUseConnection("name")] で指定された接続名。
     // null → default 接続 (引数なし [NullcoConnection]) を使う。
     // 値あり → Repository の NamedConnections から名前一致するメンバーを引いて emit する。
-    // 該当 name が見つからない場合は pipeline 側で NULL003 を発火し、 該当メソッドは emit スキップ。
+    // 該当 name が見つからない場合は pipeline 側で NLC003 を発火し、 該当メソッドは emit スキップ。
     string? UseConnectionName = null,
     // v4: 集約 repository で集約ルートを返す query。 行の読み取りと関連の読み込みを実行時の Aggregates に任せる。
     bool ReturnsAggregate = false);

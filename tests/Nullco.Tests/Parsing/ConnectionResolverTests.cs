@@ -118,7 +118,7 @@ public class ConnectionResolverTests
     }
 
     [Fact]
-    public void Zero_candidates_returns_NULL003_diagnostic()
+    public void Zero_candidates_returns_NLC003_diagnostic()
     {
         var source = """
             namespace Sample;
@@ -133,11 +133,11 @@ public class ConnectionResolverTests
         var result = ConnectionResolver.Resolve(symbol, compilation);
 
         Assert.NotNull(result.Diagnostic);
-        Assert.Equal("NULL003", result.Diagnostic!.Value.Descriptor.Id);
+        Assert.Equal("NLC003", result.Diagnostic!.Value.Descriptor.Id);
     }
 
     [Fact]
-    public void Multiple_candidates_without_attribute_returns_NULL003_diagnostic()
+    public void Multiple_candidates_without_attribute_returns_NLC003_diagnostic()
     {
         var source = """
             using System.Data.Common;
@@ -154,7 +154,7 @@ public class ConnectionResolverTests
         var result = ConnectionResolver.Resolve(symbol, compilation);
 
         Assert.NotNull(result.Diagnostic);
-        Assert.Equal("NULL003", result.Diagnostic!.Value.Descriptor.Id);
+        Assert.Equal("NLC003", result.Diagnostic!.Value.Descriptor.Id);
     }
 
     [Fact]
@@ -182,7 +182,7 @@ public class ConnectionResolverTests
     }
 
     [Fact]
-    public void Multiple_NullcoConnection_attributes_returns_NULL003_diagnostic()
+    public void Multiple_NullcoConnection_attributes_returns_NLC003_diagnostic()
     {
         var source = """
             using System.Data.Common;
@@ -202,7 +202,7 @@ public class ConnectionResolverTests
         var result = ConnectionResolver.Resolve(symbol, compilation);
 
         Assert.NotNull(result.Diagnostic);
-        Assert.Equal("NULL003", result.Diagnostic!.Value.Descriptor.Id);
+        Assert.Equal("NLC003", result.Diagnostic!.Value.Descriptor.Id);
     }
 
     // ---------------- v3.3 PR#16 H-10: 名前付き接続 + Func<DbConnection> ----------------
@@ -227,7 +227,7 @@ public class ConnectionResolverTests
 
         var result = ConnectionResolver.Resolve(symbol, compilation);
 
-        // 名前付き 2 件しかない (default = 無し) → 既存挙動互換 MemberName/MemberKind は空、 ただし NULL003 を出さない
+        // 名前付き 2 件しかない (default = 無し) → 既存挙動互換 MemberName/MemberKind は空、 ただし NLC003 を出さない
         // (default が必要かどうかは pipeline 側 method routing 段階の責務)
         Assert.Null(result.Diagnostic);
         Assert.Equal(string.Empty, result.MemberName);
@@ -267,7 +267,7 @@ public class ConnectionResolverTests
     }
 
     [Fact]
-    public void Duplicate_named_connection_returns_NULL003_diagnostic()
+    public void Duplicate_named_connection_returns_NLC003_diagnostic()
     {
         var source = """
             using System.Data.Common;
@@ -287,11 +287,11 @@ public class ConnectionResolverTests
         var result = ConnectionResolver.Resolve(symbol, compilation);
 
         Assert.NotNull(result.Diagnostic);
-        Assert.Equal("NULL003", result.Diagnostic!.Value.Descriptor.Id);
+        Assert.Equal("NLC003", result.Diagnostic!.Value.Descriptor.Id);
     }
 
     [Fact]
-    public void Multiple_default_NullcoConnection_returns_NULL003_diagnostic_even_when_named_exist()
+    public void Multiple_default_NullcoConnection_returns_NLC003_diagnostic_even_when_named_exist()
     {
         var source = """
             using System.Data.Common;
@@ -313,7 +313,7 @@ public class ConnectionResolverTests
         var result = ConnectionResolver.Resolve(symbol, compilation);
 
         Assert.NotNull(result.Diagnostic);
-        Assert.Equal("NULL003", result.Diagnostic!.Value.Descriptor.Id);
+        Assert.Equal("NLC003", result.Diagnostic!.Value.Descriptor.Id);
     }
 
     [Fact]

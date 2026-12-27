@@ -11,7 +11,7 @@ using Microsoft.CodeAnalysis.Editing;
 
 namespace Nullco.CodeFixes;
 
-// v3.3 H-16: NULL002 (containing class must be partial) に対する quick fix。
+// v3.3 H-16: NLC002 (containing class must be partial) に対する quick fix。
 // Method 側 (MethodPartialCodeFixProvider) と共に IDE 体験を整備する CodeFix。
 [ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(ClassPartialCodeFixProvider))]
 [Shared]
@@ -21,7 +21,7 @@ public sealed class ClassPartialCodeFixProvider : CodeFixProvider
     private const string EquivalenceKey = "MakePartialClass";
 
     public override ImmutableArray<string> FixableDiagnosticIds { get; } =
-        ImmutableArray.Create("NULL002");
+        ImmutableArray.Create("NLC002");
 
     public override FixAllProvider GetFixAllProvider() => WellKnownFixAllProviders.BatchFixer;
 

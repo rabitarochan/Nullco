@@ -37,12 +37,12 @@ v3 までの Nullco は「SQL を属性で書く」ことに集中し、 汎用 
 | D-7 | 1 集約の書き込みは、 外側の transaction が無ければ自前で開始する | 子の書き込みに失敗しても集約が壊れない |
 | D-8 | `DateTimeOffset` は PostgreSQL では UTC に変換して保存する | `timestamptz` は offset を持たず、 Npgsql が UTC 以外を拒否する |
 | D-9 | `DateOnly` / `TimeOnly` は SQLite 以外で driver の型変換に任せる。 Oracle だけは `DATE` と `INTERVAL DAY TO SECOND` に合わせて `DateTime` / `TimeSpan` で渡す | date 型の列に文字列を渡せない DB がある。 ODP.NET は `DateOnly` / `TimeOnly` を受け付けない |
-| D-10 | `ORDER BY {@name}` の列の不一致は警告にとどめ、 SQL は止めない (NULL021 と logger) | entity に無い列や式での並べ替えも正しい使い方で、 列の一覧だけでは誤りと断定できない |
+| D-10 | `ORDER BY {@name}` の列の不一致は警告にとどめ、 SQL は止めない (NLC021 と logger) | entity に無い列や式での並べ替えも正しい使い方で、 列の一覧だけでは誤りと断定できない |
 | D-11 | Oracle で行 lock と件数制限を併用するときは、 `ROWID IN (…)` の subquery で対象を選ぶ | Oracle は `FOR UPDATE` と `OFFSET` / `FETCH` を同じ SELECT に書けない |
 | D-12 | 実行時に SQL を足すのは、 引数でしか決まらない部分だけにする。 `Sort` / `PageRequest` / `Limit` の並び順と件数、 IN 句の parameter の並び、 複数行 INSERT の行の繰り返し、 `null` を渡せる引数の `IS NULL`、 `Criteria` と Example、 `Aggregates` で lock を指定する読み込み | 形がコンパイル時に決まる SQL を実行時に組み立てない |
 | D-13 | DB ごとの SQL の違いは `RelationalDialect` に書き、 generator と実行時の両方が同じ source を使う | 生成した SQL と実行時に足す部分の書き方がずれない |
 | D-14 | parameter 名はプロパティ名または引数名から付ける。 Oracle では `p_` を前に付ける | 値と列の対応を SQL だけで読める。 Oracle は `:date` のような予約語を parameter 名に使えない |
-| D-15 | 参照先の集約は自動で読まない。 `FindReferenced` / `FindMapById` で明示的にまとめて読み、 ループの中の `FindById` は NULL022 で警告する | 集約の境界を越える読み込みがいつ起きるかを、 コードで分かるようにする。 遅延読み込みは N+1 を見えなくする |
+| D-15 | 参照先の集約は自動で読まない。 `FindReferenced` / `FindMapById` で明示的にまとめて読み、 ループの中の `FindById` は NLC022 で警告する | 集約の境界を越える読み込みがいつ起きるかを、 コードで分かるようにする。 遅延読み込みは N+1 を見えなくする |
 | D-16 | 子の INSERT は 1 文に複数行をまとめ、 parameter は 400 個までにする。 Oracle は `INSERT ALL` を使う | 5 つの DB で計測した。 2000 個では SQLite と SQL Server が SQL の解析に時間を取られて遅くなる。 netstandard2.0 では `DbBatch` を使えない |
 | D-17 | ID を DB が採番する行、 ルートの UPDATE、 version のあるルートの DELETE は 1 件ずつ実行する | 採番された ID と行の対応を保証できない DB がある。 楽観ロックの競合を集約ごとに判定する |
 | D-18 | 複数件の保存と削除では、 保存後と削除後の callback と event を、 まとめた書き込みがすべて終わってから呼ぶ | 子を書き終える前に、 保存済みと通知しない |

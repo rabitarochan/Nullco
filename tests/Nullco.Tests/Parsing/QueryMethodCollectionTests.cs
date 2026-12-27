@@ -398,7 +398,7 @@ public class QueryMethodCollectionTests : GeneratorTestBase
     }
 
     [Fact]
-    public void Multiple_DbTransaction_emits_NULL007_diagnostic()
+    public void Multiple_DbTransaction_emits_NLC007_diagnostic()
     {
         var source = $$"""
             using System.Data.Common;
@@ -417,7 +417,7 @@ public class QueryMethodCollectionTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source);
 
-        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL007");
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NLC007");
     }
 
     // v3.3 PR#16 H-10: [NullcoUseConnection("name")] が QueryMethodModel に伝搬されることを保証する
@@ -492,9 +492,9 @@ public class QueryMethodCollectionTests : GeneratorTestBase
         Assert.True(errors.Count == 0, "CS errors: " + string.Join(" | ", errors.Select(e => e.Id + ":" + e.GetMessage())));
     }
 
-    // v3.3 PR#16 H-10: named 接続のみで default が無く、 method 側 attribute も無い → NULL003 で error。
+    // v3.3 PR#16 H-10: named 接続のみで default が無く、 method 側 attribute も無い → NLC003 で error。
     [Fact]
-    public void Method_without_UseConnection_when_no_default_connection_emits_NULL003()
+    public void Method_without_UseConnection_when_no_default_connection_emits_NLC003()
     {
         var source = $$"""
             using System.Data.Common;
@@ -516,7 +516,7 @@ public class QueryMethodCollectionTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source);
 
-        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL003");
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NLC003");
         // 該当 Repository は生成スキップ (or 当該 method スキップ) → Find のシグネチャが含まれないこと
         var tree = driver.GeneratedTrees.SingleOrDefault(t => t.FilePath.EndsWith("UserRepository.g.cs"));
         if (tree is not null)
@@ -526,9 +526,9 @@ public class QueryMethodCollectionTests : GeneratorTestBase
         }
     }
 
-    // v3.3 PR#16 H-10: [NullcoUseConnection("unknown")] が指定されたが該当 named が存在しない → NULL003。
+    // v3.3 PR#16 H-10: [NullcoUseConnection("unknown")] が指定されたが該当 named が存在しない → NLC003。
     [Fact]
-    public void Method_with_UseConnection_pointing_unknown_name_emits_NULL003()
+    public void Method_with_UseConnection_pointing_unknown_name_emits_NLC003()
     {
         var source = $$"""
             using System.Data.Common;
@@ -549,7 +549,7 @@ public class QueryMethodCollectionTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source);
 
-        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL003");
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NLC003");
     }
 
     [Fact]

@@ -110,7 +110,7 @@ internal static class MethodNameQueryParser
         => NamingSentinelOpen + TableSentinelTag + className + NamingSentinelClose;
 
     /// <summary>
-    /// 失敗時の理由 (NULL013 用) と verb の認識可否を返すオーバーロード。
+    /// 失敗時の理由 (NLC013 用) と verb の認識可否を返すオーバーロード。
     /// hasRecognizedVerb=false の場合は「derivation 対象外」として silently 扱う。
     /// isCustomNaming = true の場合は column / table 名を sentinel に置換し、 emit 段で
     /// runtime <c>__nullcoNaming.Convert(...)</c> へ置き換える (v3.2 PR#13)。

@@ -5,7 +5,7 @@ namespace Nullco.Tests.Parsing;
 /// <summary>
 /// v3.4 PR#26: 動的 WHERE 拡張 — 複合条件 (&amp;&amp;/||/!/括弧) と {{else}} 分岐の parser テスト。
 /// 演算子優先順位は C# 準拠 (! &gt; &amp;&amp; &gt; ||)。
-/// ネスト ({{if}} 内 {{if}}) と {{elseif}} は v3.4 範囲外 (NULL017 で reject)。
+/// ネスト ({{if}} 内 {{if}}) と {{elseif}} は v3.4 範囲外 (NLC017 で reject)。
 /// </summary>
 public class DynamicSqlParserBoolExprTests
 {

@@ -1,4 +1,4 @@
-// v3.2 PR#15: NULL018 (DbParameter + [NullcoOutput] 未付与 warning) 専用テスト。
+// v3.2 PR#15: NLC018 (DbParameter + [NullcoOutput] 未付与 warning) 専用テスト。
 // 既存挙動 (Raw bind) は維持しつつ、 attribute を付けない使い方に対して教育目的 warning を発火する。
 
 namespace Nullco.Tests.Parsing;
@@ -11,7 +11,7 @@ public class StoredProcedureNullcoOutputWarningTests : GeneratorTestBase
         """;
 
     [Fact]
-    public void NULL018_emits_when_DbParameter_has_no_NullcoOutput_attribute()
+    public void NLC018_emits_when_DbParameter_has_no_NullcoOutput_attribute()
     {
         var source = $$"""
             using System.Data.Common;
@@ -30,14 +30,14 @@ public class StoredProcedureNullcoOutputWarningTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source);
 
-        var diag = driver.Diagnostics.FirstOrDefault(d => d.Id == "NULL018");
+        var diag = driver.Diagnostics.FirstOrDefault(d => d.Id == "NLC018");
         Assert.NotNull(diag);
         Assert.Equal(Microsoft.CodeAnalysis.DiagnosticSeverity.Warning, diag!.Severity);
         Assert.Contains("totalOut", diag.GetMessage());
     }
 
     [Fact]
-    public void NULL018_does_not_emit_when_NullcoOutput_attribute_is_present()
+    public void NLC018_does_not_emit_when_NullcoOutput_attribute_is_present()
     {
         var source = $$"""
             using System.Data.Common;
@@ -56,11 +56,11 @@ public class StoredProcedureNullcoOutputWarningTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source);
 
-        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NULL018");
+        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NLC018");
     }
 
     [Fact]
-    public void NULL018_does_not_block_existing_DbParameter_raw_bind_behavior()
+    public void NLC018_does_not_block_existing_DbParameter_raw_bind_behavior()
     {
         // 既存挙動 (DbParameter を bind して SP 発火) は warning 発火後も維持される。
         // v3.4 hotfix: provider 固有 DbParameter の Parent collision 回避のため、
@@ -83,7 +83,7 @@ public class StoredProcedureNullcoOutputWarningTests : GeneratorTestBase
         var (driver, _) = RunGeneratorWithDiagnostics(source);
 
         // warning は出るが error にはならない
-        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL018");
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NLC018");
         Assert.DoesNotContain(driver.Diagnostics, d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
 
         var tree = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs")).ToString();

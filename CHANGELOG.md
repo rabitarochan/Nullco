@@ -20,13 +20,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Derived queries on existing repositories accept `LessThan`, `GreaterThan`, `Before`, `After`, `True`, `False` and other Spring keywords.
 - `[NullcoQuery]` methods that modify rows can return `bool` (whether any row changed).
 - `Page<T>` has `TotalPages`, `HasNext`, `HasPrevious` and `Map`.
-- Diagnostics NULL019 (aggregate cannot be mapped) and NULL020 (property is not persisted).
-- Diagnostic NULL021 warns when a constant passed to `ORDER BY {@name}` is not a known column of the query. With `[NullcoLogger]`, values known only at run time are checked too and logged as warnings.
+- Diagnostics NLC019 (aggregate cannot be mapped) and NLC020 (property is not persisted).
+- Diagnostic NLC021 warns when a constant passed to `ORDER BY {@name}` is not a known column of the query. With `[NullcoLogger]`, values known only at run time are checked too and logged as warnings.
 - `FindReferenced` / `FindReferencedAsync` read the aggregates behind `AggregateReference` properties together, and `FindMapById` / `FindMapByIdAsync` return aggregates keyed by ID. Both avoid one query per element (N+1).
-- Diagnostic NULL022 warns when `FindById` is called for each element of a loop.
+- Diagnostic NLC022 warns when `FindById` is called for each element of a loop.
 
 ### Changed
 
+- **Diagnostic IDs now start with `NLC` instead of `NULL`.** The numbers are the same, so `NULL005` is now `NLC005`. Replace the old IDs wherever you use them, such as `NoWarn`, `WarningsAsErrors`, `.globalconfig`, `.editorconfig` and `#pragma warning`. The old IDs no longer have any effect.
 - **Generated code is written to be read and reviewed.** SQL appears as raw string literals with one clause per line (verbatim strings below C# 11), type names are short, and parameters, columns and constructor arguments are on separate lines. Tracing, metrics and logging moved into `NullcoQueryScope`.
 - Aggregate repositories contain all their fixed SQL as constants, and those constants are what is executed. Only sorting, paging, the repeated rows of a multi-row `INSERT`, `IN` lists, `IS NULL` for nullable arguments, `Criteria` and `Example` are added at run time.
 - `[NullcoQuery]` methods with a `bool` return type that run `INSERT`, `UPDATE`, `DELETE` or `MERGE` now execute as a modification. Previously the result was read as a scalar.

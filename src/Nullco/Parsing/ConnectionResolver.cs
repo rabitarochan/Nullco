@@ -68,7 +68,7 @@ internal static class ConnectionResolver
             candidates.Add(new Candidate(member.Name, kind, hasAttribute, name, isFactory));
         }
 
-        // v3.3 PR#16 H-10: 名前付き候補を Named map に集約する (重複名は NULL003)。
+        // v3.3 PR#16 H-10: 名前付き候補を Named map に集約する (重複名は NLC003)。
         var named = new List<ConnectionMember>();
         var seenNames = new HashSet<string>(System.StringComparer.Ordinal);
         foreach (var c in candidates)
@@ -102,7 +102,7 @@ internal static class ConnectionResolver
             return AmbiguousDiagnostic(type, defaultAttributed.Count);
         }
 
-        // attribute 付き default が無く、 named のみが存在する場合 → MemberName 空、 NULL003 は出さず Named だけ返す
+        // attribute 付き default が無く、 named のみが存在する場合 → MemberName 空、 NLC003 は出さず Named だけ返す
         // (default 不在の判定は pipeline 後段の method routing 段階で行う)
         if (namedArray.Length > 0)
         {
@@ -137,7 +137,7 @@ internal static class ConnectionResolver
         var location = type.Locations.FirstOrDefault();
         var locationInfo = location is null ? (LocationInfo?)null : LocationInfo.CreateFrom(location);
         var diag = new DiagnosticInfo(
-            Diagnostics.Diagnostics.Null003ConnectionUnresolved,
+            Diagnostics.Diagnostics.Nlc003ConnectionUnresolved,
             locationInfo,
             new EquatableArray<string>(new[] { type.ToDisplayString(), count.ToString(System.Globalization.CultureInfo.InvariantCulture) }));
         return new ConnectionResolution(string.Empty, string.Empty, diag);

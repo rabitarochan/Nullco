@@ -51,7 +51,7 @@ public partial class MsArticleRepository
     // 重要 confirmation (CTO 報告事項):
     //   QueryDerivationParser.TryConsumeVerb は "Find"/"Get"/"Count"/"Delete"/"Update" などの先頭 verb
     //   しか剥がさないため、 method 名末尾の "Async" は predicate 解析に流れる (= verb parse を壊す)。
-    //   sandbox の FindByNameLikeAsync が実際に NULL013 "no predicates parsed" を出していることで確認済。
+    //   sandbox の FindByNameLikeAsync が実際に NLC013 "no predicates parsed" を出していることで確認済。
     //   したがって本 sample の async 版は "~Async" suffix を付けず、 戻り型のみ Task<T> にする
     //   (既存 unit test QueryDerivationGeneratorTests:404 と同様の慣習)。
     //   sync 版と method 名が同じになるため、 CancellationToken 引数を加えて C# 上の overload を形成する。

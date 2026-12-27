@@ -826,14 +826,14 @@ public class MethodNameQueryParserTests
         Assert.EndsWith("WHERE likely = @likely", result!.Value.Sql);
     }
 
-    // ---- パラメータ過不足 (NULL013 stub fallback) ----
+    // ---- パラメータ過不足 (NLC013 stub fallback) ----
 
     [Fact]
     public void Parse_FindByDeletedAtIsNull_with_extra_param_returns_null()
     {
         // IsNull は 0-param。 余分な引数があれば「未使用引数」だが、 derivation は SQL 生成自体は成功する。
         // 「余剰パラメータ」を derivation 失敗とするかは仕様判断: 既存 spec では Equal 述語と method param が
-        // 1 対 1 で対応する。 IsNull 系は引数を消費しない。 余剰は ParameterBinder の NULL005 で警告される。
+        // 1 対 1 で対応する。 IsNull 系は引数を消費しない。 余剰は ParameterBinder の NLC005 で警告される。
         // よって SQL 生成自体は成功するように振る舞う。
         var result = MethodNameQueryParser.TryParse(
             methodName: "FindByDeletedAtIsNull",
@@ -1119,7 +1119,7 @@ public class MethodNameQueryParserTests
     [Fact]
     public void Parse_FindByNameLikeAsync_strips_Async_suffix_and_parses_like()
     {
-        // Red: 既存挙動では NULL013 "no predicates parsed"。 fallback 実装後は LIKE 述語として成功すること。
+        // Red: 既存挙動では NLC013 "no predicates parsed"。 fallback 実装後は LIKE 述語として成功すること。
         var result = MethodNameQueryParser.TryParse(
             methodName: "FindByNameLikeAsync",
             parameters: new[] { P("name") },
@@ -1336,10 +1336,10 @@ public class MethodNameQueryParserTests
     }
 
     [Fact]
-    public void Parse_FindAsync_alone_returns_null_with_NULL013_reason()
+    public void Parse_FindAsync_alone_returns_null_with_NLC013_reason()
     {
         // 第 1 試行 (FindAsync) → "Async" の後に "By" が無く derivation 失敗。
-        // 第 2 試行 (Find のみ) → "By" も "All" も無く derivation 失敗 → NULL013 stub fallback。
+        // 第 2 試行 (Find のみ) → "By" も "All" も無く derivation 失敗 → NLC013 stub fallback。
         // hasRecognizedVerb は true で返り、 caller (QueryDerivationParser) が stub を emit する。
         var result = MethodNameQueryParser.TryParse(
             methodName: "FindAsync",
@@ -1357,7 +1357,7 @@ public class MethodNameQueryParserTests
     }
 
     [Fact]
-    public void Parse_FindByAsync_returns_null_with_NULL013_reason()
+    public void Parse_FindByAsync_returns_null_with_NLC013_reason()
     {
         // 第 1 試行: "FindByAsync" → "Async" property を entity に求めるが無し → 失敗
         // 第 2 試行: "FindBy" → "By" の後に predicate prop が無い → 失敗
@@ -1423,7 +1423,7 @@ public class MethodNameQueryParserTests
     public void Parse_ThenBy_in_predicate_position_does_not_trigger_multikey()
     {
         // "FindByStatusThenByName" → ThenBy は connector ではないため、 SplitPredicates は
-        // "StatusThenByName" を properly split できず、 derivation 失敗 (NULL013 stub fallback) する想定。
+        // "StatusThenByName" を properly split できず、 derivation 失敗 (NLC013 stub fallback) する想定。
         var result = MethodNameQueryParser.TryParse(
             methodName: "FindByStatusThenByName",
             parameters: new[] { P("status"), P("name") },

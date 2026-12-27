@@ -497,7 +497,7 @@ internal sealed class EntityModelBuilder(Compilation compilation, INamedTypeSymb
         }
         var location = property.Locations.FirstOrDefault();
         Warnings.Add(new DiagnosticInfo(
-            NullcoDiagnostics.Null020PropertyNotMapped,
+            NullcoDiagnostics.Nlc020PropertyNotMapped,
             location is null ? null : LocationInfo.CreateFrom(location),
             new EquatableArray<string>(new[] { name })));
     }

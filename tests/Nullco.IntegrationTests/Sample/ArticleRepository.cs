@@ -23,7 +23,7 @@ public partial class ArticleRepository
     public partial System.Collections.Generic.List<Article> ListOrdered(string orderBy);
 
     // --- v2.3-D: Page<T> 二段クエリ ---
-    // pageSize / pageIndex は magic args として ParameterBinder が認識 (NULL005 非発火)。
+    // pageSize / pageIndex は magic args として ParameterBinder が認識 (NLC005 非発火)。
     [NullcoQuery("SELECT id, title, status, category FROM articles ORDER BY id")]
     public partial Page<Article> Search(int pageSize, int pageIndex);
 

@@ -73,14 +73,14 @@ public class ParameterBinderTests
     }
 
     [Fact]
-    public void Multiple_DbTransaction_emits_NULL007_diagnostic()
+    public void Multiple_DbTransaction_emits_NLC007_diagnostic()
     {
         var (m, c) = Compile("public void M(DbTransaction? a, DbTransaction? b) {}");
 
         var result = ParameterBinder.Bind(m, "SELECT 1", c, default);
 
         Assert.Single(result.Diagnostics);
-        Assert.Equal("NULL007", result.Diagnostics[0].Descriptor.Id);
+        Assert.Equal("NLC007", result.Diagnostics[0].Descriptor.Id);
     }
 
     [Fact]
@@ -281,23 +281,23 @@ public class ParameterBinderTests
     }
 
     [Fact]
-    public void Structural_fragment_does_not_trigger_NULL005_unused_diagnostic()
+    public void Structural_fragment_does_not_trigger_NLC005_unused_diagnostic()
     {
         // orderBy は通常 @placeholder では出現しないので、 IsStructuralFragment 扱いなら
-        // NULL005 (param unused) を出してはならない
+        // NLC005 (param unused) を出してはならない
         var (m, c) = Compile("public void M(string orderBy) {}");
         var sql = "SELECT * FROM users ORDER BY {@orderBy}";
 
         var result = ParameterBinder.Bind(m, sql, c, default);
 
-        Assert.DoesNotContain(result.Diagnostics.ToArray(), d => d.Descriptor.Id == "NULL005");
+        Assert.DoesNotContain(result.Diagnostics.ToArray(), d => d.Descriptor.Id == "NLC005");
     }
 
     [Fact]
-    public void Structural_fragment_does_not_trigger_NULL004_or_NULL005_when_only_structural()
+    public void Structural_fragment_does_not_trigger_NLC004_or_NLC005_when_only_structural()
     {
         // 1 つの structural placeholder + matching 引数のみのケース。
-        // NULL004 (placeholder unmatched) も NULL005 (param unused) も発生してはいけない。
+        // NLC004 (placeholder unmatched) も NLC005 (param unused) も発生してはいけない。
         var (m, c) = Compile("public void M(string orderBy) {}");
         var sql = "SELECT * FROM users ORDER BY {@orderBy}";
 
@@ -355,32 +355,32 @@ public class ParameterBinderTests
     }
 
     [Fact]
-    public void Page_magic_args_do_not_trigger_NULL005_diagnostic()
+    public void Page_magic_args_do_not_trigger_NLC005_diagnostic()
     {
         var (m, c) = Compile("public void M(int pageSize, int pageIndex) {}");
         var sql = "SELECT id FROM users";
 
         var result = ParameterBinder.Bind(m, sql, c, default, isPageReturnShape: true);
 
-        Assert.DoesNotContain(result.Diagnostics.ToArray(), d => d.Descriptor.Id == "NULL005");
+        Assert.DoesNotContain(result.Diagnostics.ToArray(), d => d.Descriptor.Id == "NLC005");
     }
 
     [Fact]
-    public void Page_magic_args_keep_NULL005_when_isPageReturnShape_false()
+    public void Page_magic_args_keep_NLC005_when_isPageReturnShape_false()
     {
-        // 三角測量: isPageReturnShape=false ならば NULL005 が出る (既存挙動)
+        // 三角測量: isPageReturnShape=false ならば NLC005 が出る (既存挙動)
         var (m, c) = Compile("public void M(int pageSize, int pageIndex) {}");
         var sql = "SELECT id FROM users";
 
         var result = ParameterBinder.Bind(m, sql, c, default);
 
-        Assert.Equal(2, result.Diagnostics.ToArray().Count(d => d.Descriptor.Id == "NULL005"));
+        Assert.Equal(2, result.Diagnostics.ToArray().Count(d => d.Descriptor.Id == "NLC005"));
     }
 
     // ---------- v3.4 PR#23 Bug 2: PostgreSql / Oracle ":" prefix placeholder false-positive ----------
 
     [Fact]
-    public void Colon_prefix_placeholder_matches_scalar_param_and_does_not_emit_NULL005()
+    public void Colon_prefix_placeholder_matches_scalar_param_and_does_not_emit_NLC005()
     {
         // PostgreSql / Oracle 慣習の `:email` prefix SQL でも、 email 引数を unused 扱いしてはいけない
         var (m, c) = Compile("public void M(string email) {}");
@@ -390,12 +390,12 @@ public class ParameterBinderTests
 
         Assert.Single(result.Parameters);
         Assert.Equal(ParameterKind.Scalar, result.Parameters[0].Kind);
-        Assert.DoesNotContain(result.Diagnostics.ToArray(), d => d.Descriptor.Id == "NULL005");
-        Assert.DoesNotContain(result.Diagnostics.ToArray(), d => d.Descriptor.Id == "NULL004");
+        Assert.DoesNotContain(result.Diagnostics.ToArray(), d => d.Descriptor.Id == "NLC005");
+        Assert.DoesNotContain(result.Diagnostics.ToArray(), d => d.Descriptor.Id == "NLC004");
     }
 
     [Fact]
-    public void Colon_prefix_in_clause_collection_does_not_emit_NULL010()
+    public void Colon_prefix_in_clause_collection_does_not_emit_NLC010()
     {
         // IN (:ids) も IN (@ids) 同様に InClauseCollection と判定したい
         var (m, c) = Compile("public void M(IEnumerable<int> ids) {}");
@@ -405,7 +405,7 @@ public class ParameterBinderTests
 
         Assert.Single(result.Parameters);
         Assert.Equal(ParameterKind.InClauseCollection, result.Parameters[0].Kind);
-        Assert.DoesNotContain(result.Diagnostics.ToArray(), d => d.Descriptor.Id == "NULL010");
+        Assert.DoesNotContain(result.Diagnostics.ToArray(), d => d.Descriptor.Id == "NLC010");
     }
 
     [Fact]
@@ -418,7 +418,7 @@ public class ParameterBinderTests
         var result = ParameterBinder.Bind(m, sql, c, default);
 
         Assert.Single(result.Parameters);
-        Assert.DoesNotContain(result.Diagnostics.ToArray(), d => d.Descriptor.Id == "NULL005");
-        Assert.DoesNotContain(result.Diagnostics.ToArray(), d => d.Descriptor.Id == "NULL004");
+        Assert.DoesNotContain(result.Diagnostics.ToArray(), d => d.Descriptor.Id == "NLC005");
+        Assert.DoesNotContain(result.Diagnostics.ToArray(), d => d.Descriptor.Id == "NLC004");
     }
 }

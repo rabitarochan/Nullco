@@ -46,7 +46,7 @@ public class LookupInLoopWarningTests : GeneratorTestBase
     [InlineData("var found = orders.Select(async o => { return await repo.FindByIdAsync(o.Customer.Id); }).ToList();")]
     [InlineData("orders.ForEach(o => repo.FindById(o.Customer.Id));")]
     public async Task Lookup_per_element_is_reported(string code)
-        => Assert.Equal("NULL022", Assert.Single(await Analyze(code)).Id);
+        => Assert.Equal("NLC022", Assert.Single(await Analyze(code)).Id);
 
     [Theory]
     [InlineData("await repo.FindByIdAsync(fixedId);")]

@@ -11,7 +11,7 @@ using Microsoft.CodeAnalysis.Editing;
 
 namespace Nullco.CodeFixes;
 
-// v3.3 H-16: NULL001 (method must be partial) に対する quick fix。
+// v3.3 H-16: NLC001 (method must be partial) に対する quick fix。
 // IDE (VS / Rider) で lightbulb から `partial` 修飾子を自動付与する導入導線として配布。
 // Roslyn 標準パターン: [ExportCodeFixProvider] + [Shared] で MEF 経由でホスト側に発見させる。
 [ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(MethodPartialCodeFixProvider))]
@@ -22,7 +22,7 @@ public sealed class MethodPartialCodeFixProvider : CodeFixProvider
     private const string EquivalenceKey = "MakePartialMethod";
 
     public override ImmutableArray<string> FixableDiagnosticIds { get; } =
-        ImmutableArray.Create("NULL001");
+        ImmutableArray.Create("NLC001");
 
     public override FixAllProvider GetFixAllProvider() => WellKnownFixAllProviders.BatchFixer;
 
@@ -43,7 +43,7 @@ public sealed class MethodPartialCodeFixProvider : CodeFixProvider
                 continue;
             }
 
-            // 既に partial が付いていれば fix 不要 (NULL001 が出ていれば通常無いはずだが防御)
+            // 既に partial が付いていれば fix 不要 (NLC001 が出ていれば通常無いはずだが防御)
             if (methodDecl.Modifiers.Any(SyntaxKind.PartialKeyword))
             {
                 continue;

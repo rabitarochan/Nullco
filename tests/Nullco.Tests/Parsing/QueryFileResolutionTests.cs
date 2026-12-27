@@ -33,17 +33,17 @@ public class QueryFileResolutionTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source, props, files);
 
-        // NULL009 (empty SQL) must NOT fire because the SQL was loaded from the file.
-        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NULL009");
+        // NLC009 (empty SQL) must NOT fire because the SQL was loaded from the file.
+        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NLC009");
         var generated = driver.GeneratedTrees.SingleOrDefault(t => t.FilePath.EndsWith("Sample.FakeRepository.g.cs"));
         Assert.NotNull(generated);
         Assert.Contains("SELECT 1", generated!.ToString());
     }
 
     [Fact]
-    public void QueryFile_attribute_with_missing_file_emits_NULL016_not_NULL009()
+    public void QueryFile_attribute_with_missing_file_emits_NLC016_not_NLC009()
     {
-        // v3.2 PR#15: NULL016 (ファイル未発見専用) に分離。 NULL009 (empty SQL) は発火しない。
+        // v3.2 PR#15: NLC016 (ファイル未発見専用) に分離。 NLC009 (empty SQL) は発火しない。
         var source = """
             using System.Data.Common;
             using Nullco;
@@ -70,12 +70,12 @@ public class QueryFileResolutionTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source, props, files);
 
-        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL016");
-        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NULL009");
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NLC016");
+        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NLC009");
     }
 
     [Fact]
-    public void NULL016_message_includes_attribute_path()
+    public void NLC016_message_includes_attribute_path()
     {
         var source = """
             using System.Data.Common;
@@ -94,13 +94,13 @@ public class QueryFileResolutionTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source);
 
-        var diag = driver.Diagnostics.FirstOrDefault(d => d.Id == "NULL016");
+        var diag = driver.Diagnostics.FirstOrDefault(d => d.Id == "NLC016");
         Assert.NotNull(diag);
         Assert.Contains("Queries/NotThere.sql", diag!.GetMessage());
     }
 
     [Fact]
-    public void NULL016_is_error_severity()
+    public void NLC016_is_error_severity()
     {
         var source = """
             using System.Data.Common;
@@ -119,15 +119,15 @@ public class QueryFileResolutionTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source);
 
-        var diag = driver.Diagnostics.FirstOrDefault(d => d.Id == "NULL016");
+        var diag = driver.Diagnostics.FirstOrDefault(d => d.Id == "NLC016");
         Assert.NotNull(diag);
         Assert.Equal(Microsoft.CodeAnalysis.DiagnosticSeverity.Error, diag!.Severity);
     }
 
     [Fact]
-    public void NULL009_still_fires_when_file_is_found_but_empty()
+    public void NLC009_still_fires_when_file_is_found_but_empty()
     {
-        // 排他性: ファイル自体は存在するが SQL が空 → NULL009 (NULL016 ではない)
+        // 排他性: ファイル自体は存在するが SQL が空 → NLC009 (NLC016 ではない)
         var source = """
             using System.Data.Common;
             using Nullco;
@@ -154,8 +154,8 @@ public class QueryFileResolutionTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source, props, files);
 
-        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL009");
-        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NULL016");
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NLC009");
+        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NLC016");
     }
 
     [Fact]
@@ -223,7 +223,7 @@ public class QueryFileResolutionTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source, props, files);
 
-        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NULL009");
+        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NLC009");
         var text = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.FakeRepository.g.cs")).ToString();
         Assert.Contains("suffix_marker", text);
     }
@@ -257,7 +257,7 @@ public class QueryFileResolutionTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source, props, files);
 
-        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NULL009");
+        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NLC009");
         var text = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.FakeRepository.g.cs")).ToString();
         Assert.Contains("case_marker", text);
     }
@@ -300,7 +300,7 @@ public class QueryFileResolutionTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source, props, files);
 
-        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NULL009");
+        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NLC009");
         var generated = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs")).ToString();
         Assert.Contains("SELECT id, user_name FROM users", generated);
         Assert.Contains("GetOrdinal(\"id\")", generated);

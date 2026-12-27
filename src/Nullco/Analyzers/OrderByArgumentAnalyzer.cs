@@ -16,13 +16,13 @@ using NullcoDiagnostics = Nullco.Diagnostics.Diagnostics;
 namespace Nullco.Analyzers;
 
 /// <summary>
-/// NULL021: <c>ORDER BY {@name}</c> の引数にコンパイル時定数を渡している呼び出しで、 対応する列があるかを調べる。
+/// NLC021: <c>ORDER BY {@name}</c> の引数にコンパイル時定数を渡している呼び出しで、 対応する列があるかを調べる。
 /// repository の interface 経由の呼び出しは、 同じプロジェクトにある実装 class から SQL を引く。
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class OrderByArgumentAnalyzer : DiagnosticAnalyzer
 {
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(NullcoDiagnostics.Null021OrderByColumnUnknown);
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(NullcoDiagnostics.Nlc021OrderByColumnUnknown);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -61,7 +61,7 @@ public sealed class OrderByArgumentAnalyzer : DiagnosticAnalyzer
                 // 式は列名として照合できないが、 定数なら外部の入力は混ざらないので知らせない
                 foreach (var name in OrderByText.FindUnknown((string)value.ConstantValue.Value!, target.Columns, out _))
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(NullcoDiagnostics.Null021OrderByColumnUnknown, value.Syntax.GetLocation(), name, method.Name));
+                    context.ReportDiagnostic(Diagnostic.Create(NullcoDiagnostics.Nlc021OrderByColumnUnknown, value.Syntax.GetLocation(), name, method.Name));
                 }
             }
         }

@@ -482,9 +482,9 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
     }
 
     [Fact]
-    public void Generator_derives_PageFindByStatus_no_NULL005_for_pageSize_pageIndex()
+    public void Generator_derives_PageFindByStatus_no_NLC005_for_pageSize_pageIndex()
     {
-        // pageSize / pageIndex は magic args として認識され、 NULL005 (unused parameter) が出ないこと
+        // pageSize / pageIndex は magic args として認識され、 NLC005 (unused parameter) が出ないこと
         var source = $$"""
             using System.Data.Common;
             using Nullco;
@@ -499,7 +499,7 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
             }
             """;
         var result = RunGenerator(source);
-        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "NULL005");
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "NLC005");
     }
 
     [Fact]
@@ -581,10 +581,10 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
     }
 
     [Fact]
-    public void Generator_no_NULL005_on_StartsWith_source_param()
+    public void Generator_no_NLC005_on_StartsWith_source_param()
     {
         // wrap source パラメータ (name) は SQL に出現しないが、 wrap parameter として消費される。
-        // NULL005 (parameter unused) を発火させないこと。
+        // NLC005 (parameter unused) を発火させないこと。
         var source = $$"""
             using System.Data.Common;
             using Nullco;
@@ -598,8 +598,8 @@ public class QueryDerivationGeneratorTests : GeneratorTestBase
             }
             """;
         var result = RunGenerator(source);
-        // 診断にNULL005 が含まれないこと
-        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "NULL005");
-        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "NULL004");
+        // 診断にNLC005 が含まれないこと
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "NLC005");
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "NLC004");
     }
 }
