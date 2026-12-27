@@ -101,7 +101,7 @@ foreach (var order in orders)
 
 参照先が存在しない場合、 辞書に含まれません。 ID の一覧から辞書を作るには `FindMapByIdAsync(ids)` を使います。 どちらも 400 件ごとに 1 回の SQL で読みます。 同期版は `FindReferenced` と `FindMapById` です。
 
-`foreach` や `Select` の中で、 要素から取り出した ID を `FindById` に渡すと、 ビルド時に NULL022 で警告します。
+`foreach` や `Select` の中で、 要素から取り出した ID を `FindById` に渡すと、 ビルド時に NLC022 で警告します。
 
 ## 複数件の保存と削除
 
@@ -127,7 +127,7 @@ foreach (var order in orders)
 - 引数: 値は並び順で述語に対応します。 `Sort`、 `PageRequest`、 `Limit`、 `CancellationToken` はどこに置いても構いません
 - 戻り値: 集約、 `List<T>` など、 配列、 `Page<T>`、 `Slice<T>`、 `IAsyncEnumerable<T>`、 列の一部だけを持つ DTO
 
-等価比較の引数が `null` なら `IS NULL` になります。 解釈できない名前はビルド時に NULL013 になります。
+等価比較の引数が `null` なら `IS NULL` になります。 解釈できない名前はビルド時に NLC013 になります。
 
 複雑な条件は、 生成される private プロパティ `Aggregates` で書けます。
 
@@ -204,10 +204,10 @@ public async Task<List<Order>> FindByCustomerAsync(string customer)
 
 | いつ | 対象 | 警告 |
 |---|---|---|
-| ビルド時 | 引数が定数の呼び出し (条件演算子、 `??`、 switch 式の分岐も含む) | NULL021 |
+| ビルド時 | 引数が定数の呼び出し (条件演算子、 `??`、 switch 式の分岐も含む) | NLC021 |
 | 実行時 | `[NullcoLogger]` を付けた class のすべての呼び出し | logger に Warning。 列名以外の式も対象 |
 
-戻り値の型の列と、 SQL に書かれている名前 (別名や JOIN 先の列) を対応する列とみなします。 型に無い列をテーブルの列として並べ替えに使う場合も警告になるため、 不要なら NULL021 を抑制してください。
+戻り値の型の列と、 SQL に書かれている名前 (別名や JOIN 先の列) を対応する列とみなします。 型に無い列をテーブルの列として並べ替えに使う場合も警告になるため、 不要なら NLC021 を抑制してください。
 
 次の場合は警告しません。
 
@@ -261,7 +261,7 @@ domain event は、 保存の書き込みが確定してから発行します。
 | enum は文字列で保存 | 整数で保存 |
 | `@Modifying` | 不要。 SQL の種類から判断 |
 | `@Transactional` | `NullcoTransaction` |
-| `@Column` を constructor なしの private field に適用 | setter、 init、 または constructor 引数が必要 (無ければ NULL020) |
+| `@Column` を constructor なしの private field に適用 | setter、 init、 または constructor 引数が必要 (無ければ NLC020) |
 | converter (`JdbcCustomConversions`) | `INullcoTypeHandler<T>` |
 | interface projection、 SpEL、 MyBatis 連携、 Liquibase の changeset 生成 | 対応しない |
 

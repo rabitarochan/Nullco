@@ -201,7 +201,7 @@ INSERT INTO articles (id, title, status, category) VALUES
     // ----- 2-b. Query Derivation (v3.4 対称化、 ":" prefix dialect で実 DB 動作確認) -----
     //
     // PR#23 で SqlTokenizer の ":" / "$" / "::cast" 対応が入り、 Postgres dialect でも
-    // derived methods が NULL005 false-positive 無しで動作するようになった。
+    // derived methods が NLC005 false-positive 無しで動作するようになった。
     // SqlServer 既存 6 件と対称な derived テスト群を Postgres でも検証する。
     //
     // sample は <see cref="PgArticleDerivedRepository"/> に分離 (既存 inline と method 名衝突を避けるため)。

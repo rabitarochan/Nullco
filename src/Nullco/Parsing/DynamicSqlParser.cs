@@ -7,7 +7,7 @@ namespace Nullco.Parsing;
 /// v3.2 PR#13: 動的 WHERE DSL (MyBatis 風) parser。
 /// v3.4 PR#26 拡張: 複合条件 (<c>&amp;&amp;</c>/<c>||</c>/<c>!</c>/括弧) と <c>{{else}}</c> 分岐をサポート。
 /// 文法は <c>{{if &lt;bool-expr&gt;}} then [{{else}} else] {{/if}}</c> のフラット構造のみ。
-/// ネスト ({{if}} 内 {{if}}) と {{elseif}} は v3.4 範囲外 (NULL017 で reject)。
+/// ネスト ({{if}} 内 {{if}}) と {{elseif}} は v3.4 範囲外 (NLC017 で reject)。
 /// 比較 atom の左辺は method parameter (scalar)、 右辺は null/int/string/bool literal 1 個。
 /// </summary>
 internal enum DynamicBlockKind
@@ -154,7 +154,7 @@ internal sealed class DynamicSqlTemplate
 
     /// <summary>
     /// 動的 SQL 全体 (Static + If then + If else) から SqlTokenizer 経由で <c>@name</c> 形式の placeholder を収集する。
-    /// {{if}} ブロック内の placeholder も含まれるため、 ParameterBinder の NULL004/005 判定で
+    /// {{if}} ブロック内の placeholder も含まれるため、 ParameterBinder の NLC004/005 判定で
     /// 「動的 SQL を考慮した placeholder 集合」を作るために用いる。
     /// </summary>
     public IReadOnlyList<string> GetAllPlaceholderNames()

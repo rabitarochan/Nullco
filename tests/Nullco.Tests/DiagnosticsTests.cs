@@ -10,17 +10,17 @@ public class DiagnosticsTests : GeneratorTestBase
         """;
 
     [Fact]
-    public void All_NULL_descriptors_are_defined()
+    public void All_NLC_descriptors_are_defined()
     {
-        // v3.0 で NULL012 を deprecate (Removed)。 v3.2 PR#15 で NULL016/017/018 を追加。
+        // v3.0 で NLC012 を deprecate (Removed)。 v3.2 PR#15 で NLC016/017/018 を追加。
         // 現存する descriptor 全件と一致することを確認。
         var d = typeof(Nullco.Diagnostics.Diagnostics);
         var expected = new[]
         {
-            "NULL001", "NULL002", "NULL003", "NULL004", "NULL005", "NULL006",
-            "NULL007", "NULL008", "NULL009", "NULL010", "NULL011",
-            "NULL013",
-            "NULL016", "NULL017", "NULL018", "NULL019", "NULL020", "NULL021", "NULL022",
+            "NLC001", "NLC002", "NLC003", "NLC004", "NLC005", "NLC006",
+            "NLC007", "NLC008", "NLC009", "NLC010", "NLC011",
+            "NLC013",
+            "NLC016", "NLC017", "NLC018", "NLC019", "NLC020", "NLC021", "NLC022",
         };
         var actual = d.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
             .Where(f => f.FieldType == typeof(DiagnosticDescriptor))
@@ -32,11 +32,11 @@ public class DiagnosticsTests : GeneratorTestBase
             Assert.Contains(id, actual);
         }
         Assert.Equal(expected.Length, actual.Length);
-        Assert.DoesNotContain("NULL012", actual);
+        Assert.DoesNotContain("NLC012", actual);
     }
 
     [Fact]
-    public void NULL001_method_not_partial_emits_diagnostic()
+    public void NLC001_method_not_partial_emits_diagnostic()
     {
         var source = $$"""
             using System.Data.Common;
@@ -55,11 +55,11 @@ public class DiagnosticsTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source);
 
-        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL001");
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NLC001");
     }
 
     [Fact]
-    public void NULL002_class_not_partial_emits_diagnostic()
+    public void NLC002_class_not_partial_emits_diagnostic()
     {
         var source = $$"""
             using System.Data.Common;
@@ -78,11 +78,11 @@ public class DiagnosticsTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source);
 
-        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL002");
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NLC002");
     }
 
     [Fact]
-    public void NULL003_unresolved_connection_emits_diagnostic()
+    public void NLC003_unresolved_connection_emits_diagnostic()
     {
         var source = $$"""
             using Nullco;
@@ -98,11 +98,11 @@ public class DiagnosticsTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source);
 
-        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL003");
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NLC003");
     }
 
     [Fact]
-    public void NULL004_placeholder_unmatched_emits_diagnostic()
+    public void NLC004_placeholder_unmatched_emits_diagnostic()
     {
         var source = $$"""
             using System.Data.Common;
@@ -121,11 +121,11 @@ public class DiagnosticsTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source);
 
-        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL004");
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NLC004");
     }
 
     [Fact]
-    public void NULL005_unused_parameter_emits_warning()
+    public void NLC005_unused_parameter_emits_warning()
     {
         var source = $$"""
             using System.Data.Common;
@@ -144,13 +144,13 @@ public class DiagnosticsTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source);
 
-        var d = driver.Diagnostics.FirstOrDefault(d => d.Id == "NULL005");
+        var d = driver.Diagnostics.FirstOrDefault(d => d.Id == "NLC005");
         Assert.NotNull(d);
         Assert.Equal(DiagnosticSeverity.Warning, d!.Severity);
     }
 
     [Fact]
-    public void NULL006_unsupported_return_type_emits_diagnostic()
+    public void NLC006_unsupported_return_type_emits_diagnostic()
     {
         var source = """
             using System.Collections.Generic;
@@ -170,11 +170,11 @@ public class DiagnosticsTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source);
 
-        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL006");
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NLC006");
     }
 
     [Fact]
-    public void NULL007_multiple_transactions_emits_diagnostic()
+    public void NLC007_multiple_transactions_emits_diagnostic()
     {
         var source = $$"""
             using System.Data.Common;
@@ -193,11 +193,11 @@ public class DiagnosticsTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source);
 
-        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL007");
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NLC007");
     }
 
     [Fact]
-    public void NULL009_empty_query_emits_diagnostic()
+    public void NLC009_empty_query_emits_diagnostic()
     {
         var source = $$"""
             using System.Data.Common;
@@ -216,11 +216,11 @@ public class DiagnosticsTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source);
 
-        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL009");
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NLC009");
     }
 
     [Fact]
-    public void NULL010_collection_outside_in_clause_emits_diagnostic()
+    public void NLC010_collection_outside_in_clause_emits_diagnostic()
     {
         var source = $$"""
             using System.Collections.Generic;
@@ -240,27 +240,27 @@ public class DiagnosticsTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source);
 
-        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL010");
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NLC010");
     }
 
     [Fact]
-    public void NULL011_unknown_dialect_is_reported_via_DialectRegistry()
+    public void NLC011_unknown_dialect_is_reported_via_DialectRegistry()
     {
         var resolved = Nullco.Dialects.DialectRegistry.Resolve("NotARealDialect");
         Assert.Null(resolved);
     }
 
     [Fact]
-    public void NULL008_descriptor_is_defined_even_if_not_currently_fired()
+    public void NLC008_descriptor_is_defined_even_if_not_currently_fired()
     {
-        Assert.Equal("NULL008", Nullco.Diagnostics.Diagnostics.Null008EntityColumnUnresolved.Id);
-        Assert.Equal(DiagnosticSeverity.Error, Nullco.Diagnostics.Diagnostics.Null008EntityColumnUnresolved.DefaultSeverity);
+        Assert.Equal("NLC008", Nullco.Diagnostics.Diagnostics.Nlc008EntityColumnUnresolved.Id);
+        Assert.Equal(DiagnosticSeverity.Error, Nullco.Diagnostics.Diagnostics.Nlc008EntityColumnUnresolved.DefaultSeverity);
     }
 
     [Fact]
-    public void NULL008_emits_when_select_column_does_not_match_entity_member()
+    public void NLC008_emits_when_select_column_does_not_match_entity_member()
     {
-        // SELECT に存在しない列 "nonexistent" を投影 → NULL008
+        // SELECT に存在しない列 "nonexistent" を投影 → NLC008
         var source = $$"""
             using System.Data.Common;
             using Nullco;
@@ -278,13 +278,13 @@ public class DiagnosticsTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source);
 
-        var diag = driver.Diagnostics.FirstOrDefault(d => d.Id == "NULL008");
+        var diag = driver.Diagnostics.FirstOrDefault(d => d.Id == "NLC008");
         Assert.NotNull(diag);
         Assert.Contains("nonexistent", diag!.GetMessage());
     }
 
     [Fact]
-    public void NULL008_does_not_emit_for_select_star()
+    public void NLC008_does_not_emit_for_select_star()
     {
         var source = $$"""
             using System.Data.Common;
@@ -303,11 +303,11 @@ public class DiagnosticsTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source);
 
-        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NULL008");
+        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NLC008");
     }
 
     [Fact]
-    public void NULL008_does_not_emit_when_alias_matches_entity_member()
+    public void NLC008_does_not_emit_when_alias_matches_entity_member()
     {
         // 列名 user_id は entity に無いが、 alias name → name (Entity の Name) で一致
         // (User は snake_case 変換で id/name/email になる)
@@ -328,22 +328,22 @@ public class DiagnosticsTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source);
 
-        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NULL008");
+        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NLC008");
     }
 
-    // ---------- NULL013 Query Derivation failure diagnostic ----------
+    // ---------- NLC013 Query Derivation failure diagnostic ----------
 
     [Fact]
-    public void NULL013_descriptor_exists()
+    public void NLC013_descriptor_exists()
     {
-        Assert.Equal("NULL013", Nullco.Diagnostics.Diagnostics.Null013QueryDerivationFailed.Id);
-        Assert.Equal(DiagnosticSeverity.Warning, Nullco.Diagnostics.Diagnostics.Null013QueryDerivationFailed.DefaultSeverity);
+        Assert.Equal("NLC013", Nullco.Diagnostics.Diagnostics.Nlc013QueryDerivationFailed.Id);
+        Assert.Equal(DiagnosticSeverity.Warning, Nullco.Diagnostics.Diagnostics.Nlc013QueryDerivationFailed.DefaultSeverity);
     }
 
     [Fact]
-    public void NULL013_emits_when_method_name_has_unknown_property()
+    public void NLC013_emits_when_method_name_has_unknown_property()
     {
-        // FindByNonexistentColumn → entity に NonexistentColumn が無い → NULL013
+        // FindByNonexistentColumn → entity に NonexistentColumn が無い → NLC013
         var source = $$"""
             using System.Data.Common;
             using Nullco;
@@ -360,15 +360,15 @@ public class DiagnosticsTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source);
 
-        var diag = driver.Diagnostics.FirstOrDefault(d => d.Id == "NULL013");
+        var diag = driver.Diagnostics.FirstOrDefault(d => d.Id == "NLC013");
         Assert.NotNull(diag);
         Assert.Contains("FindByNonexistentColumn", diag!.GetMessage());
     }
 
     [Fact]
-    public void NULL013_emits_when_predicate_count_does_not_match_parameter_count()
+    public void NLC013_emits_when_predicate_count_does_not_match_parameter_count()
     {
-        // FindByName は predicate=1 (Name) なのに parameters=0 → mismatch → NULL013
+        // FindByName は predicate=1 (Name) なのに parameters=0 → mismatch → NLC013
         var source = $$"""
             using System.Data.Common;
             using Nullco;
@@ -385,14 +385,14 @@ public class DiagnosticsTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source);
 
-        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL013");
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NLC013");
     }
 
     [Fact]
-    public void Query_Derivation_does_not_emit_NULL013_for_unrecognized_verb()
+    public void Query_Derivation_does_not_emit_NLC013_for_unrecognized_verb()
     {
         // "DoSomething" は verb (Find/Get/Count/Delete/Top/First) ではないので derivation 対象外。
-        // この場合は NULL013 を出さず、 silently 派生対象外として扱う (ユーザーは CS8795 で気付く)。
+        // この場合は NLC013 を出さず、 silently 派生対象外として扱う (ユーザーは CS8795 で気付く)。
         var source = $$"""
             using System.Data.Common;
             using Nullco;
@@ -409,13 +409,13 @@ public class DiagnosticsTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(source);
 
-        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NULL013");
+        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NLC013");
     }
 
     [Fact]
-    public void NULL013_failure_suppresses_CS8795_via_stub_partial_implementation()
+    public void NLC013_failure_suppresses_CS8795_via_stub_partial_implementation()
     {
-        // v3.0 N-2: derivation 失敗時 (NULL013 発火) に partial method の stub 実装を emit し、
+        // v3.0 N-2: derivation 失敗時 (NLC013 発火) に partial method の stub 実装を emit し、
         // ユーザーコード側で CS8795 (partial method without implementation) が消えることを検証する。
         var source = $$"""
             using System.Data.Common;
@@ -433,14 +433,14 @@ public class DiagnosticsTests : GeneratorTestBase
 
         var (driver, compileDiagnostics) = RunGeneratorWithDiagnostics(source);
 
-        // NULL013 は従来通り発火 (ユーザーへ derivation 失敗の理由を伝える)
-        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL013");
+        // NLC013 は従来通り発火 (ユーザーへ derivation 失敗の理由を伝える)
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NLC013");
         // partial stub が emit されているため CS8795 は出ない
         Assert.DoesNotContain(compileDiagnostics, d => d.Id == "CS8795");
     }
 
     [Fact]
-    public void NULL013_failure_stub_suppresses_CS8795_for_predicate_parameter_mismatch()
+    public void NLC013_failure_stub_suppresses_CS8795_for_predicate_parameter_mismatch()
     {
         // 三角測量: 別経路 (predicate 数と method parameter 数の不一致) でも stub emit され
         // CS8795 が抑止されること。
@@ -460,7 +460,7 @@ public class DiagnosticsTests : GeneratorTestBase
 
         var (driver, compileDiagnostics) = RunGeneratorWithDiagnostics(source);
 
-        Assert.Contains(driver.Diagnostics, d => d.Id == "NULL013");
+        Assert.Contains(driver.Diagnostics, d => d.Id == "NLC013");
         Assert.DoesNotContain(compileDiagnostics, d => d.Id == "CS8795");
     }
 }

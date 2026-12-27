@@ -203,7 +203,7 @@ INSERT INTO articles (id, title, status, category) VALUES
     // "ExecuteXxxAsync(ct)" / "OpenAsync(ct)" / "ConfigureAwait(false)" を emit する。
     //
     // 重要 confirmation: method 名末尾の "Async" suffix は parser が剥がさず predicate 解析に流す
-    // (sandbox 既存 FindByNameLikeAsync が NULL013 "no predicates parsed" を出す事で確認)。
+    // (sandbox 既存 FindByNameLikeAsync が NLC013 "no predicates parsed" を出す事で確認)。
     // 本テストでは sync 版と同名の overload に CancellationToken を加えて signature 区別する。
 
     [SkippableFact]

@@ -8,7 +8,7 @@ v1 (E-0 〜 E-10、 コミット `f2cc0ab` 〜 `9af0e81`) が完成し、 ADO.NE
 - 5 属性配布 (`NullcoQuery`, `NullcoConnection`, `NullcoTable`, `NullcoColumn`, `NullcoDialect`)
 - 7 種類の return shape 対応 (SingleEntity sync/async, Collection sync/async, IAsyncEnumerable, Scalar, NonQuery/Void/Task)
 - POCO パラメータ展開, IN 句展開, CT/Tx 伝搬, partial signature 完全再現
-- 全 NULL001-012 Descriptor 集約 (うち 10 件発火実装)
+- 全 NLC001-012 Descriptor 集約 (うち 10 件発火実装)
 - MSBuild プロパティ `NullcoDialect` / `NullcoNamingConvention` 読み込み
 - SQLite in-memory での end-to-end 検証
 
@@ -30,14 +30,14 @@ v1 を実装する過程で発見した「v1 で妥協した点」「将来の�
 | `@xx` placeholder 抽出 | 正規表現 `@[A-Za-z_]\w*` | 文字列リテラル内 `'@me'` を誤検出、 PG キャスト `::int` などは現状無視 | 同上、 トークナイザで lexer 化 |
 | `IN (@xs)` 検出 (`SqlRewriter`) | upper-case + 正規表現 | 同上、 ネストした括弧や複雑な式に弱い | 同上 |
 
-**着手目安**: 上記 3 つを 1 つの SQL トークナイザに統合する形で 1 PR にまとめる。 関連: `NULL012` の本実装にも必要。
+**着手目安**: 上記 3 つを 1 つの SQL トークナイザに統合する形で 1 PR にまとめる。 関連: `NLC012` の本実装にも必要。
 
 ### A-2. Diagnostic の未発火 (v1 で descriptor だけ揃えたもの) — **High**
 
 | ID | 内容 | v1 で未発火の理由 | v2 方針 |
 |---|---|---|---|
-| NULL008 | Entity column 解決失敗 | v1 は GetOrdinal を実行時に投げる設計のため、 「コンパイル時に解決できなかった列」が定まらない | SQL projection 解析 (A-1 のトークナイザ) で SELECT 句を抜き出し、 EntityShapeAnalyzer の members と突き合わせて差分を NULL008 化 |
-| NULL012 | `int` 戻り値 + SELECT 系 SQL の Warning | v1 では `int` + SELECT 開始は ExecuteScalar 経路に分岐するため発火点なし。 設計書の条件が現実と矛盾 | A-1 のトークナイザで「SQL が真に SELECT (= 結果セットを返す) と判定」したうえで、 ユーザーが NonQuery 経路を期待しているケースを別の Warning ID に再定義するか、 NULL012 自体を deprecate |
+| NLC008 | Entity column 解決失敗 | v1 は GetOrdinal を実行時に投げる設計のため、 「コンパイル時に解決できなかった列」が定まらない | SQL projection 解析 (A-1 のトークナイザ) で SELECT 句を抜き出し、 EntityShapeAnalyzer の members と突き合わせて差分を NLC008 化 |
+| NLC012 | `int` 戻り値 + SELECT 系 SQL の Warning | v1 では `int` + SELECT 開始は ExecuteScalar 経路に分岐するため発火点なし。 設計書の条件が現実と矛盾 | A-1 のトークナイザで「SQL が真に SELECT (= 結果セットを返す) と判定」したうえで、 ユーザーが NonQuery 経路を期待しているケースを別の Warning ID に再定義するか、 NLC012 自体を deprecate |
 
 ### A-3. ConnectionResolver の重複呼び出し — **Medium**
 
@@ -96,7 +96,7 @@ v1 設計書 H 章は 16 項目を列挙していたが、 v1 完成後の視点
 | **H-8** | enum / `DateOnly` / `TimeOnly` / `Guid` / `DateTimeOffset` マッピング | プリミティブ + string しか動かない現状は実用 ORM として痛い |
 | **H-6 (一部)** | `SqliteDialect` の本実装 (型アフィニティ + LIMIT/OFFSET) | sandbox / integration tests が SQLite 前提なので、 ここから着手すれば動作確認が容易 |
 | **H-9** | `[NullcoGenerateInterface]` 属性で `IUserRepository` を自動生成 | DI / モックの観点で重要、 既に partial class なので追加だけで実現可能 |
-| **A-1, A-2** | SQL トークナイザ + NULL008/012 真実装 | SQL 解析の脆弱性は機能拡張前に潰す方が後段の動的 SQL/Query Derivation で楽 |
+| **A-1, A-2** | SQL トークナイザ + NLC008/012 真実装 | SQL 解析の脆弱性は機能拡張前に潰す方が後段の動的 SQL/Query Derivation で楽 |
 | **A-5, A-6** | `[NullcoTable]` 活用 + `NullcoNamingConvention` 実切替 | v1 で配布/読み込みだけ実装した負債を回収 |
 | **H-14 (一部)** | `<NullcoConfigureAwait>` MSBuild プロパティで `ConfigureAwait(false)` 切替 | アプリ層では `ConfigureAwait(false)` 不要、 ユーザーから要望が出やすい |
 
@@ -142,7 +142,7 @@ v2 を **「v1 を実用 ORM 水準に引き上げる minor 弾」** と位置�
 ### v2.0 — Foundation Hardening (= 「v1 の負債を返す」)
 
 - A-1 SQL トークナイザ
-- A-2 NULL008 / NULL012 の真実装 (または再定義)
+- A-2 NLC008 / NLC012 の真実装 (または再定義)
 - A-3 ConnectionResolver 重複呼び出し最適化
 - A-4 dead enum 値削除
 - A-5 `[NullcoTable]` 活用方針確定 (動的 SQL 着手に向けて)
@@ -217,7 +217,7 @@ v1 で固めた設計原則は v2 でも維持する。
 
 実装着手時の CTO 判断結果を [x] で併記:
 
-- [x] **NULL012 の扱い**: **v2 では保留** (descriptor のみ温存、 emit ロジック未実装)。 v3 で deprecate or 再定義を `AnalyzerReleases.Unshipped.md` に明記して確定する
+- [x] **NLC012 の扱い**: **v2 では保留** (descriptor のみ温存、 emit ロジック未実装)。 v3 で deprecate or 再定義を `AnalyzerReleases.Unshipped.md` に明記して確定する
 - [x] **`NullcoNamingConvention` の Custom 拡張**: **v2 では `Custom:Namespace.Type` 不採用** (snake_case / preserve / camelCase / PascalCase / UPPER_SNAKE_CASE の 5 種に絞る)。 v3 で H-5 satellite と連動して再評価
 - [x] **`Page<T>` の API 形**: **独立 record** `Page<T>(IReadOnlyList<T> Items, int TotalCount, int? PageSize, int? PageIndex)` に確定。 OFFSET/FETCH は `Dialect.FormatLimit` 経由で自動付与
 - [x] **`[NullcoGenerateInterface]` の挙動**: **不採用** (v2.2 着手時にユーザー判断、 partial class + 手書き interface で十分)
@@ -231,8 +231,8 @@ v1 で固めた設計原則は v2 でも維持する。
 - [x] **enum マッピング**: **int (INTEGER 保存) デフォルト**。 `INullcoTypeHandler<T>` 機構は v3 で
 - [x] **Guid / DateTimeOffset 保存型**: **string (Sqlite では TEXT、 Guid="D" / DateTimeOffset="O")**。 SqlServer/PostgreSql は v3 で Native (uniqueidentifier / datetimeoffset / uuid / timestamptz) に切替予定
 - [x] **`NullcoConfigureAwait` デフォルト**: **false (= `.ConfigureAwait(false)` を付与)** ← ライブラリ層定石
-- [x] **`{@name}` 構造的 placeholder**: 動的 ORDER BY / identifier 用に採用。 値は parameterize しない (ユーザー責任、 将来 NULL017 で whitelist 警告余地)
-- [x] **`[NullcoQueryFile]` ファイル未発見の挙動**: 既存 NULL009 (SQL must not be empty) で代用、 専用 NULL016 は v3 候補
+- [x] **`{@name}` 構造的 placeholder**: 動的 ORDER BY / identifier 用に採用。 値は parameterize しない (ユーザー責任、 将来 NLC017 で whitelist 警告余地)
+- [x] **`[NullcoQueryFile]` ファイル未発見の挙動**: 既存 NLC009 (SQL must not be empty) で代用、 専用 NLC016 は v3 候補
 
 ---
 
@@ -260,16 +260,16 @@ v1 で固めた設計原則は v2 でも維持する。
 - `TypeMapping(DbType, TypeStorageKind)` — Dialect が宣言、 Reader/Param 両側で 4-storage (Native / TextStored / IntegerStored / BlobStored) 戦略
 
 ### v2 で実装した Diagnostic
-- **NULL008 真実装** (SelectProjectionAnalyzer 経由) — Error
-- **NULL013 QueryDerivationFailed** 新規追加 — Warning (AnalyzerReleases.Shipped.md 記載済)
+- **NLC008 真実装** (SelectProjectionAnalyzer 経由) — Error
+- **NLC013 QueryDerivationFailed** 新規追加 — Warning (AnalyzerReleases.Shipped.md 記載済)
 
 ### v3 持ち越し負債 (リスク評価付き)
 
 | 項目 | リスク | 対応案 |
 |---|---|---|
 | **enum underlying narrowing** (`(T)GetInt32` 固定) | Medium: long / byte / short underlying enum で overflow/narrow 例外 | H-7 (INullcoTypeHandler) と統合、 または TypeMapping に EnumUnderlying を持たせ Reader を出し分け |
-| **NULL013 と CS8795 の二重発生** | Low: warning + partial method 未実装 error が同時表示 | NULL013 を error 昇格、 または失敗時に diagnostic-only stub method を emit |
-| **NULL012 未再定義** | Low (docs): descriptor のみ存在、 emit 条件不在 | AnalyzerReleases.Unshipped.md に deprecate or 再定義の方針を記載 |
+| **NLC013 と CS8795 の二重発生** | Low: warning + partial method 未実装 error が同時表示 | NLC013 を error 昇格、 または失敗時に diagnostic-only stub method を emit |
+| **NLC012 未再定義** | Low (docs): descriptor のみ存在、 emit 条件不在 | AnalyzerReleases.Unshipped.md に deprecate or 再定義の方針を記載 |
 | **SqlTokenizer 多重走査** | Low: ホットパス外、 性能影響限定的 | TokenizeOnce + 各 helper を IEnumerator 共有に再構成 |
 | **Page<T> × subquery wrap の ORDER BY 抜き出し** | Medium-Low: 大規模クエリで COUNT 内に余分な ORDER BY を含む | SqlTokenizer に「末尾 ORDER BY 検出」を加えて抜き出し |
 | **TypeMapping.DbType を enum 化** | Low: 現状 string DbType 名、 型安全性低い | v3 で SqlServer/PostgreSql 本実装と一体で判断 |
@@ -313,7 +313,7 @@ v1 で固めた設計原則は v2 でも維持する。
 | ページング | 手 SQL + 自前型 | `Page<T>` + COUNT/SELECT 自動分割 + 動的 ORDER BY |
 | 接続パイプライン | メソッド数だけ symbol lookup | TypeDecl 単位 1 回 |
 | 命名規約 | snake_case ハードコード | 5 種 + Rewriter |
-| Diagnostic | 12 件中 10 件発火 | 13 件中 12 件発火 (NULL008 真実装 + NULL013 追加) |
+| Diagnostic | 12 件中 10 件発火 | 13 件中 12 件発火 (NLC008 真実装 + NLC013 追加) |
 | Async 制御 | 常に context flow | `NullcoConfigureAwait` で opt-in (default false 化) |
 
 「単純 CRUD は SQL ゼロで動かせる」を限定的に達成 (Find/Get/Count/Delete + 等価述語 + OrderBy + Top/First)。 Sqlite では「実用 ORM 水準」 に到達。 SqlServer/PostgreSql の本実装は v3 待ち。

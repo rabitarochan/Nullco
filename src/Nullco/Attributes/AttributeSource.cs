@@ -48,7 +48,7 @@ internal static class AttributeSource
 
             // v3.3 PR#16 H-10: named connection を method ごとに選択するための marker。
             // attribute が無い method は default 接続 (引数なし [NullcoConnection] のメンバー) を使う。
-            // 指定 name に該当する接続が存在しなければ NULL003 系 error。
+            // 指定 name に該当する接続が存在しなければ NLC003 系 error。
             [global::System.AttributeUsage(global::System.AttributeTargets.Method, AllowMultiple = false, Inherited = false)]
             internal sealed class NullcoUseConnectionAttribute : global::System.Attribute
             {

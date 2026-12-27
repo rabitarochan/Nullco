@@ -20,7 +20,7 @@ public class BuildOptionsIntegrationTests : GeneratorTestBase
         """;
 
     [Fact]
-    public void Unknown_dialect_via_MSBuild_property_reports_NULL011()
+    public void Unknown_dialect_via_MSBuild_property_reports_NLC011()
     {
         var props = new Dictionary<string, string>
         {
@@ -30,11 +30,11 @@ public class BuildOptionsIntegrationTests : GeneratorTestBase
         var (driver, _) = RunGeneratorWithDiagnostics(SimpleRepositorySource, props);
 
         Assert.Contains(driver.Diagnostics, d =>
-            d.Id == "NULL011" && d.GetMessage().Contains("Imaginary"));
+            d.Id == "NLC011" && d.GetMessage().Contains("Imaginary"));
     }
 
     [Fact]
-    public void Known_dialect_via_MSBuild_property_does_not_report_NULL011_and_generates_source()
+    public void Known_dialect_via_MSBuild_property_does_not_report_NLC011_and_generates_source()
     {
         var props = new Dictionary<string, string>
         {
@@ -43,7 +43,7 @@ public class BuildOptionsIntegrationTests : GeneratorTestBase
 
         var (driver, _) = RunGeneratorWithDiagnostics(SimpleRepositorySource, props);
 
-        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NULL011");
+        Assert.DoesNotContain(driver.Diagnostics, d => d.Id == "NLC011");
         Assert.Contains(driver.GeneratedTrees, t => t.FilePath.EndsWith("Sample.FakeRepository.g.cs"));
     }
 
@@ -74,7 +74,7 @@ public class BuildOptionsIntegrationTests : GeneratorTestBase
         var (driver, _) = RunGeneratorWithDiagnostics(source, props);
 
         Assert.Contains(driver.Diagnostics, d =>
-            d.Id == "NULL011" && d.GetMessage().Contains("BogusDialect"));
+            d.Id == "NLC011" && d.GetMessage().Contains("BogusDialect"));
     }
 
     [Fact]

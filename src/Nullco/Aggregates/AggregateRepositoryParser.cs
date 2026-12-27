@@ -46,7 +46,7 @@ internal static class AggregateRepositoryParser
         var ns = type.ContainingNamespace is { IsGlobalNamespace: false } symbol ? symbol.ToDisplayString() : string.Empty;
 
         void Fail(string message, LocationInfo? at = null) => diagnostics.Add(new DiagnosticInfo(
-            NullcoDiagnostics.Null019AggregateMappingInvalid,
+            NullcoDiagnostics.Nlc019AggregateMappingInvalid,
             at ?? location,
             new EquatableArray<string>(new[] { type.Name, message })));
 
@@ -69,7 +69,7 @@ internal static class AggregateRepositoryParser
         var none = (new List<ForwardedMethodModel>(), new List<DerivedMethodModel>());
         if (!declaration.Modifiers.Any(SyntaxKind.PartialKeyword))
         {
-            diagnostics.Add(new DiagnosticInfo(NullcoDiagnostics.Null002ClassNotPartial, location, new EquatableArray<string>(new[] { type.ToDisplayString() })));
+            diagnostics.Add(new DiagnosticInfo(NullcoDiagnostics.Nlc002ClassNotPartial, location, new EquatableArray<string>(new[] { type.ToDisplayString() })));
             return Result(null, none.Item1, none.Item2, default);
         }
         if (type.ContainingType is not null || type.IsGenericType)
@@ -94,7 +94,7 @@ internal static class AggregateRepositoryParser
         {
             // SQL 属性つきのメソッドがあれば、 既存の pipeline が同じ診断を出す
             diagnostics.Add(connection.Diagnostic ?? new DiagnosticInfo(
-                NullcoDiagnostics.Null003ConnectionUnresolved, location, new EquatableArray<string>(new[] { type.ToDisplayString(), "0" })));
+                NullcoDiagnostics.Nlc003ConnectionUnresolved, location, new EquatableArray<string>(new[] { type.ToDisplayString(), "0" })));
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -183,7 +183,7 @@ internal static class AggregateRepositoryParser
             }
             var at = method.Locations.FirstOrDefault();
             diagnostics.Add(new DiagnosticInfo(
-                NullcoDiagnostics.Null013QueryDerivationFailed,
+                NullcoDiagnostics.Nlc013QueryDerivationFailed,
                 at is null ? null : LocationInfo.CreateFrom(at),
                 new EquatableArray<string>(new[] { method.Name, failure ?? "unknown reason" })));
             result.Add(DerivedMethodBuilder.BuildStub(method, isPartial, failure ?? "unknown reason"));

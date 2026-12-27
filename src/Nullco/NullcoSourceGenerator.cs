@@ -164,7 +164,7 @@ public class NullcoSourceGenerator : IIncrementalGenerator
                 spc.ReportDiagnostic(diag.ToDiagnostic());
             }
 
-            // 接続解決に失敗 (NULL003 / 接続メンバ未確定) の場合は生成しない
+            // 接続解決に失敗 (NLC003 / 接続メンバ未確定) の場合は生成しない
             // v3.3 PR#16 H-10: default 接続が無くても named connection が 1 件以上あれば
             // method 側 [NullcoUseConnection("name")] による routing が可能なので生成を続行する。
             if (string.IsNullOrEmpty(repo.ConnectionMemberName) && repo.NamedConnections.Length == 0)
@@ -178,7 +178,7 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             if (dialect is null)
             {
                 spc.ReportDiagnostic(new DiagnosticInfo(
-                    NullcoDiagnostics.Null011DialectNotRegistered,
+                    NullcoDiagnostics.Nlc011DialectNotRegistered,
                     Location: null,
                     new EquatableArray<string>(new[] { effectiveDialectName ?? string.Empty })).ToDiagnostic());
                 return;
@@ -251,7 +251,7 @@ public class NullcoSourceGenerator : IIncrementalGenerator
         if (dialect is null)
         {
             context.ReportDiagnostic(new DiagnosticInfo(
-                NullcoDiagnostics.Null011DialectNotRegistered,
+                NullcoDiagnostics.Nlc011DialectNotRegistered,
                 Location: null,
                 new EquatableArray<string>(new[] { dialectName ?? string.Empty })).ToDiagnostic());
             return;
@@ -259,7 +259,7 @@ public class NullcoSourceGenerator : IIncrementalGenerator
         if (AggregateRepositoryEmitter.FindInvalidMapping(repository.Root, dialect, dialectName, options) is { } reason)
         {
             context.ReportDiagnostic(new DiagnosticInfo(
-                NullcoDiagnostics.Null019AggregateMappingInvalid,
+                NullcoDiagnostics.Nlc019AggregateMappingInvalid,
                 Location: null,
                 new EquatableArray<string>(new[] { repository.ClassName, reason })).ToDiagnostic());
             return;
@@ -295,24 +295,24 @@ public class NullcoSourceGenerator : IIncrementalGenerator
 
         if (resolvedSql is null)
         {
-            // v3.2 PR#15: ファイル未発見は NULL016 専用 diagnostic に分離。
-            // 旧 NULL009 (empty SQL) との排他: ファイル自体がある場合のみ NULL009、
-            // ファイル未発見は NULL016。 generation は停止 (HasMethodLevelError = true)。
+            // v3.2 PR#15: ファイル未発見は NLC016 専用 diagnostic に分離。
+            // 旧 NLC009 (empty SQL) との排他: ファイル自体がある場合のみ NLC009、
+            // ファイル未発見は NLC016。 generation は停止 (HasMethodLevelError = true)。
             var notFoundDiag = new DiagnosticInfo(
-                NullcoDiagnostics.Null016QueryFileNotFound,
+                NullcoDiagnostics.Nlc016QueryFileNotFound,
                 raw.Method.Location,
                 new EquatableArray<string>(new[] { raw.QueryFilePath! }));
             var merged = AppendDiagnostic(raw.BindDiagnostics, notFoundDiag);
             return raw with { BindDiagnostics = merged, HasMethodLevelError = true };
         }
 
-        // v3.2 PR#15: ファイル発見はしたが SQL が空 (or whitespace only) → NULL009 (empty SQL)。
-        // 既存 QueryMethodParser.Parse は queryFilePath != null の場合 NULL009 を遅延させる
+        // v3.2 PR#15: ファイル発見はしたが SQL が空 (or whitespace only) → NLC009 (empty SQL)。
+        // 既存 QueryMethodParser.Parse は queryFilePath != null の場合 NLC009 を遅延させる
         // ため、 ここで AdditionalTexts 解決後に再評価する。
         if (string.IsNullOrWhiteSpace(resolvedSql))
         {
             var emptyDiag = new DiagnosticInfo(
-                NullcoDiagnostics.Null009EmptyQuery,
+                NullcoDiagnostics.Nlc009EmptyQuery,
                 raw.Method.Location,
                 new EquatableArray<string>(new[] { raw.Method.MethodName }));
             var merged = AppendDiagnostic(raw.BindDiagnostics, emptyDiag);
@@ -327,7 +327,7 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             ? EquatableArray<SqlToken>.Empty
             : new EquatableArray<SqlToken>(TokensArray(expandedSql));
         var newMethod = raw.Method with { Sql = expandedSql, SqlTokens = tokens };
-        // v3.2 PR#15: SQL に動的 WHERE DSL が含まれていて parse 失敗するなら NULL017 を後付け追加する。
+        // v3.2 PR#15: SQL に動的 WHERE DSL が含まれていて parse 失敗するなら NLC017 を後付け追加する。
         // QueryMethodParser.Parse 段では SQL が空 (file 未解決) のためチェックできず、 ここで再評価する。
         var dynamicDiag = TryBuildDynamicWhereSyntaxDiagnostic(raw.Method.MethodName, expandedSql, raw.Method.Location);
         if (dynamicDiag is { } d)
@@ -339,7 +339,7 @@ public class NullcoSourceGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    /// v3.2 PR#15: 動的 WHERE syntax error 専用診断 (NULL017) を組み立てる。 該当なしの場合 null。
+    /// v3.2 PR#15: 動的 WHERE syntax error 専用診断 (NLC017) を組み立てる。 該当なしの場合 null。
     /// QueryMethodParser.AppendDynamicWhereSyntaxDiagnostics と同等の判定を pipeline 後段で再利用するためのヘルパ。
     /// </summary>
     private static DiagnosticInfo? TryBuildDynamicWhereSyntaxDiagnostic(string methodName, string? sql, LocationInfo? location)
@@ -349,7 +349,7 @@ public class NullcoSourceGenerator : IIncrementalGenerator
         var template = DynamicSqlParser.Parse(sql);
         if (!template.HasParseError) return null;
         return new DiagnosticInfo(
-            NullcoDiagnostics.Null017DynamicWhereSyntaxError,
+            NullcoDiagnostics.Nlc017DynamicWhereSyntaxError,
             location,
             new EquatableArray<string>(new[] { methodName, template.ParseErrorMessage ?? string.Empty }));
     }
@@ -585,8 +585,8 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             }
 
             // v3.3 PR#16 H-10: 各 method の [NullcoUseConnection("name")] を解決する。
-            // - 名前一致しなかった → NULL003 (該当 method は emit スキップ)
-            // - 名前指定なし & default 接続なし & named は 1 件以上 → NULL003 (どの接続を使うか曖昧)
+            // - 名前一致しなかった → NLC003 (該当 method は emit スキップ)
+            // - 名前指定なし & default 接続なし & named は 1 件以上 → NLC003 (どの接続を使うか曖昧)
             // - 名前指定なし & default あり / 名前指定あり & 一致あり → method を emit candidate に追加
             var hasDefault = !string.IsNullOrEmpty(connection.MemberName);
             var namedMap = new Dictionary<string, ConnectionMember>(System.StringComparer.Ordinal);
@@ -606,12 +606,12 @@ public class NullcoSourceGenerator : IIncrementalGenerator
                 {
                     if (!namedMap.ContainsKey(method.UseConnectionName!))
                     {
-                        // 指定 named が見つからない → NULL003 (修飾名 "<ns>.<class>.<method>" / 候補 "0")
+                        // 指定 named が見つからない → NLC003 (修飾名 "<ns>.<class>.<method>" / 候補 "0")
                         var qualified = string.IsNullOrEmpty(first.ContainingNamespace)
                             ? first.ContainingClassName + "." + method.MethodName
                             : first.ContainingNamespace + "." + first.ContainingClassName + "." + method.MethodName;
                         extraDiags.Add(new DiagnosticInfo(
-                            NullcoDiagnostics.Null003ConnectionUnresolved,
+                            NullcoDiagnostics.Nlc003ConnectionUnresolved,
                             method.Location,
                             new EquatableArray<string>(new[] { qualified, "0" })));
                         continue;
@@ -626,7 +626,7 @@ public class NullcoSourceGenerator : IIncrementalGenerator
                             ? first.ContainingClassName + "." + method.MethodName
                             : first.ContainingNamespace + "." + first.ContainingClassName + "." + method.MethodName;
                         extraDiags.Add(new DiagnosticInfo(
-                            NullcoDiagnostics.Null003ConnectionUnresolved,
+                            NullcoDiagnostics.Nlc003ConnectionUnresolved,
                             method.Location,
                             new EquatableArray<string>(new[] { qualified, "0" })));
                         continue;

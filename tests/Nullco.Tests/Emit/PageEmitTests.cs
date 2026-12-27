@@ -401,10 +401,10 @@ public class PageEmitTests : GeneratorTestBase
         Assert.Contains("\"@nullco_limit\", pageSize);", output);
     }
 
-    // ---------- Debt 1: pipeline-level wire — Page<T> Search(pageSize, pageIndex) does not emit NULL005 ----------
+    // ---------- Debt 1: pipeline-level wire — Page<T> Search(pageSize, pageIndex) does not emit NLC005 ----------
 
     [Fact]
-    public void Pipeline_Page_with_magic_args_does_not_emit_NULL005()
+    public void Pipeline_Page_with_magic_args_does_not_emit_NLC005()
     {
         var source = """
             using System.Data.Common;
@@ -427,7 +427,7 @@ public class PageEmitTests : GeneratorTestBase
         var (driver, _) = RunGeneratorWithDiagnostics(source);
 
         var generatorDiagnostics = driver.Results.SelectMany(r => r.Diagnostics).ToArray();
-        Assert.DoesNotContain(generatorDiagnostics, d => d.Id == "NULL005");
+        Assert.DoesNotContain(generatorDiagnostics, d => d.Id == "NLC005");
     }
 
     // ---------- Debt 2: Page<T> + SqlRewriter integration (IN clause + structural fragment) ----------

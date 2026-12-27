@@ -43,10 +43,10 @@ public class RepositoryParserTests
     }
 
     [Fact]
-    public void Build_with_failed_connection_attaches_NULL003_diagnostic_and_keeps_methods()
+    public void Build_with_failed_connection_attaches_NLC003_diagnostic_and_keeps_methods()
     {
         var diag = new DiagnosticInfo(
-            Nullco.Diagnostics.Diagnostics.Null003ConnectionUnresolved,
+            Nullco.Diagnostics.Diagnostics.Nlc003ConnectionUnresolved,
             Location: null,
             MessageArgs: new EquatableArray<string>(new[] { "Sample.UserRepository", "0" }));
         var connection = new ConnectionResolution(string.Empty, string.Empty, diag);
@@ -60,7 +60,7 @@ public class RepositoryParserTests
             methods: methods);
 
         Assert.Equal(1, repo.Diagnostics.Length);
-        Assert.Equal("NULL003", repo.Diagnostics[0].Descriptor.Id);
+        Assert.Equal("NLC003", repo.Diagnostics[0].Descriptor.Id);
         Assert.Equal(1, repo.Methods.Length);
     }
 

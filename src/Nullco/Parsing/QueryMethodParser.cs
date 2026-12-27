@@ -87,7 +87,7 @@ internal static class QueryMethodParser
         if (!methodIsPartial)
         {
             preDiagnostics.Add(new DiagnosticInfo(
-                NullcoDiagnostics.Null001MethodNotPartial,
+                NullcoDiagnostics.Nlc001MethodNotPartial,
                 location,
                 new EquatableArray<string>(new[] { method.Name })));
         }
@@ -97,7 +97,7 @@ internal static class QueryMethodParser
             var classLocation = containingType.Locations.FirstOrDefault();
             var classLocationInfo = classLocation is null ? (LocationInfo?)null : LocationInfo.CreateFrom(classLocation);
             preDiagnostics.Add(new DiagnosticInfo(
-                NullcoDiagnostics.Null002ClassNotPartial,
+                NullcoDiagnostics.Nlc002ClassNotPartial,
                 classLocationInfo,
                 new EquatableArray<string>(new[] { containingType.ToDisplayString() })));
         }
@@ -106,7 +106,7 @@ internal static class QueryMethodParser
         {
             // When [NullcoQueryFile] is in play, SQL emptiness is re-evaluated after AdditionalTexts resolution.
             preDiagnostics.Add(new DiagnosticInfo(
-                NullcoDiagnostics.Null009EmptyQuery,
+                NullcoDiagnostics.Nlc009EmptyQuery,
                 location,
                 new EquatableArray<string>(new[] { method.Name })));
         }
@@ -114,7 +114,7 @@ internal static class QueryMethodParser
         if (returnShape.Kind == ReturnShapeKind.Unknown)
         {
             preDiagnostics.Add(new DiagnosticInfo(
-                NullcoDiagnostics.Null006UnsupportedReturnType,
+                NullcoDiagnostics.Nlc006UnsupportedReturnType,
                 location,
                 new EquatableArray<string>(new[] { method.ReturnType.ToDisplayString() })));
         }
@@ -154,8 +154,8 @@ internal static class QueryMethodParser
             AppendSelectProjectionDiagnostics(shape, sqlTokens, location, preDiagnostics);
         }
 
-        // v3.2 PR#15: 動的 WHERE (MyBatis 風 {{if}}...{{/if}}) を含む場合は parse failure を NULL017 で報告。
-        // NULL013 stub fallback (汎用 derivation failure) とは独立した経路。
+        // v3.2 PR#15: 動的 WHERE (MyBatis 風 {{if}}...{{/if}}) を含む場合は parse failure を NLC017 で報告。
+        // NLC013 stub fallback (汎用 derivation failure) とは独立した経路。
         AppendDynamicWhereSyntaxDiagnostics(method.Name, sql, location, preDiagnostics);
 
         var sqlTokensCache = sqlTokens.Count == 0
@@ -230,7 +230,7 @@ internal static class QueryMethodParser
         if (!methodIsPartial)
         {
             preDiagnostics.Add(new DiagnosticInfo(
-                NullcoDiagnostics.Null001MethodNotPartial,
+                NullcoDiagnostics.Nlc001MethodNotPartial,
                 location,
                 new EquatableArray<string>(new[] { method.Name })));
         }
@@ -239,21 +239,21 @@ internal static class QueryMethodParser
             var classLocation = containingType.Locations.FirstOrDefault();
             var classLocationInfo = classLocation is null ? (LocationInfo?)null : LocationInfo.CreateFrom(classLocation);
             preDiagnostics.Add(new DiagnosticInfo(
-                NullcoDiagnostics.Null002ClassNotPartial,
+                NullcoDiagnostics.Nlc002ClassNotPartial,
                 classLocationInfo,
                 new EquatableArray<string>(new[] { containingType.ToDisplayString() })));
         }
         if (string.IsNullOrWhiteSpace(spName))
         {
             preDiagnostics.Add(new DiagnosticInfo(
-                NullcoDiagnostics.Null009EmptyQuery,
+                NullcoDiagnostics.Nlc009EmptyQuery,
                 location,
                 new EquatableArray<string>(new[] { method.Name })));
         }
         if (returnShape.Kind == ReturnShapeKind.Unknown)
         {
             preDiagnostics.Add(new DiagnosticInfo(
-                NullcoDiagnostics.Null006UnsupportedReturnType,
+                NullcoDiagnostics.Nlc006UnsupportedReturnType,
                 location,
                 new EquatableArray<string>(new[] { method.ReturnType.ToDisplayString() })));
         }
@@ -343,7 +343,7 @@ internal static class QueryMethodParser
     /// v3.2 PR#14: SP 経路の parameter bind。 SQL を解析しないため placeholder 突合は行わない。
     /// CancellationToken / DbTransaction / DbParameter ([NullcoOutput]) / その他スカラー の 4 種に分類する。
     /// 簡素化のため v3.2 範囲では: DbParameter 型なら attribute 有無に関わらず ParameterKind.DbParameterRaw 扱い (Raw bind を維持)。
-    /// v3.2 PR#15: attribute 無しの場合は NULL018 warning を発火し、 ユーザーに明示記述を促す
+    /// v3.2 PR#15: attribute 無しの場合は NLC018 warning を発火し、 ユーザーに明示記述を促す
     /// (Raw bind 挙動は変えない、 将来 Error 昇格余地あり)。
     /// </summary>
     private static ParameterBinder.BindResult BindSpParameters(
@@ -399,14 +399,14 @@ internal static class QueryMethodParser
             {
                 var typeFqName = FormatType(p.Type);
                 var isNullable = p.Type.NullableAnnotation == NullableAnnotation.Annotated && p.Type.IsReferenceType;
-                // v3.2 PR#15: [NullcoOutput] attribute 無しの場合は NULL018 warning。
+                // v3.2 PR#15: [NullcoOutput] attribute 無しの場合は NLC018 warning。
                 // Raw bind 経路は変えない (既存挙動維持)、 warning emit のみ追加。
                 if (nullcoOutputSymbol is not null && !HasNullcoOutputAttribute(p, nullcoOutputSymbol))
                 {
                     var paramLocation = p.Locations.FirstOrDefault();
                     var paramLocationInfo = paramLocation is null ? (LocationInfo?)null : LocationInfo.CreateFrom(paramLocation);
                     diagnostics.Add(new DiagnosticInfo(
-                        NullcoDiagnostics.Null018DbParameterMissingNullcoOutput,
+                        NullcoDiagnostics.Nlc018DbParameterMissingNullcoOutput,
                         paramLocationInfo,
                         new EquatableArray<string>(new[] { p.Name })));
                 }
@@ -469,7 +469,7 @@ internal static class QueryMethodParser
 
     /// <summary>
     /// v3.2 PR#15: SP 経路の DbParameter 引数に <c>[NullcoOutput]</c> attribute が付いているか判定する。
-    /// 付いていない場合 NULL018 warning を発火する (Raw bind 挙動は維持)。
+    /// 付いていない場合 NLC018 warning を発火する (Raw bind 挙動は維持)。
     /// </summary>
     private static bool HasNullcoOutputAttribute(IParameterSymbol p, INamedTypeSymbol attrSymbol)
     {
@@ -538,7 +538,7 @@ internal static class QueryMethodParser
 
     /// <summary>
     /// v3.2 PR#15: SQL に 動的 WHERE DSL ({{if cond}}...{{/if}}) を含み、 かつ parse 失敗した場合に
-    /// NULL017 (動的 WHERE 構文エラー) を診断列に追加する。 動的構文を含まない SQL はノーオペレーション。
+    /// NLC017 (動的 WHERE 構文エラー) を診断列に追加する。 動的構文を含まない SQL はノーオペレーション。
     /// </summary>
     internal static void AppendDynamicWhereSyntaxDiagnostics(
         string methodName,
@@ -551,7 +551,7 @@ internal static class QueryMethodParser
         var template = DynamicSqlParser.Parse(sql);
         if (!template.HasParseError) return;
         diagnostics.Add(new DiagnosticInfo(
-            NullcoDiagnostics.Null017DynamicWhereSyntaxError,
+            NullcoDiagnostics.Nlc017DynamicWhereSyntaxError,
             location,
             new EquatableArray<string>(new[] { methodName, template.ParseErrorMessage ?? string.Empty })));
     }
@@ -581,7 +581,7 @@ internal static class QueryMethodParser
             var col = projection.ColumnNames[i];
             if (known.Contains(col)) continue;
             diagnostics.Add(new DiagnosticInfo(
-                NullcoDiagnostics.Null008EntityColumnUnresolved,
+                NullcoDiagnostics.Nlc008EntityColumnUnresolved,
                 location,
                 new EquatableArray<string>(new[] { entity.TypeFullName, col })));
         }
@@ -653,7 +653,7 @@ internal static class QueryMethodParser
         {
             var id = diags[i].Descriptor.Id;
             // Method-level fatal errors that should prevent code generation for this method
-            if (id is "NULL001" or "NULL002" or "NULL006" or "NULL009")
+            if (id is "NLC001" or "NLC002" or "NLC006" or "NLC009")
             {
                 return true;
             }

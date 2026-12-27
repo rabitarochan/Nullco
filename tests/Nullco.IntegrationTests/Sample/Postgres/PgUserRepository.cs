@@ -61,7 +61,7 @@ ORDER BY id")]
     // ----- Query Derivation -----
     //
     // 備考: v3.3 段階では Postgres dialect (":" prefix) で derivation を走らせると ParameterBinder の
-    // SqlTokenizer が PG cast ("::int") 等を誤検知して NULL005 が出ていたが、 v3.4 PR#23 で解消。
+    // SqlTokenizer が PG cast ("::int") 等を誤検知して NLC005 が出ていたが、 v3.4 PR#23 で解消。
     // derived 経路用 sample は inline と method 名衝突を避けるため別 class
     // <see cref="PgArticleDerivedRepository"/> に分離している。
 }

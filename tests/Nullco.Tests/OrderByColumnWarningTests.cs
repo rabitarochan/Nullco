@@ -74,7 +74,7 @@ public class OrderByColumnWarningTests : GeneratorTestBase
     public async Task Unknown_columns_are_warned_at_the_argument(string call, string column)
     {
         var diagnostic = Assert.Single(await AnalyzeAsync(call));
-        Assert.Equal("NULL021", diagnostic.Id);
+        Assert.Equal("NLC021", diagnostic.Id);
         Assert.Contains("'" + column + "'", diagnostic.GetMessage());
         Assert.StartsWith("\"", diagnostic.Location.SourceTree!.GetText().ToString(diagnostic.Location.SourceSpan));
     }

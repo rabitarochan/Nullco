@@ -286,7 +286,7 @@ public class StoredProcedureGeneratorTests : GeneratorTestBase
     }
 
     [Fact]
-    public void Sp_partial_method_must_be_partial_otherwise_NULL001()
+    public void Sp_partial_method_must_be_partial_otherwise_NLC001()
     {
         var source = $$"""
             using System.Data.Common;
@@ -306,6 +306,6 @@ public class StoredProcedureGeneratorTests : GeneratorTestBase
         var (driver, _) = RunGeneratorWithDiagnostics(source);
         var generatorDiagnostics = driver.Results.SelectMany(r => r.Diagnostics).ToList();
 
-        Assert.Contains(generatorDiagnostics, d => d.Id == "NULL001");
+        Assert.Contains(generatorDiagnostics, d => d.Id == "NLC001");
     }
 }

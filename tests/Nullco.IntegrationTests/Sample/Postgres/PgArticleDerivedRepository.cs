@@ -19,7 +19,7 @@ namespace Nullco.IntegrationTests.Sample.Postgres;
 /// <para>
 /// 実機検証ポイント: ":" prefix dialect (PostgreSql) で derivation が emit する SQL は
 /// <c>SELECT "id", "title", ... FROM "articles" WHERE "id" = :id ORDER BY ...</c> 形式。
-/// v3.4 PR#23 で SqlTokenizer が ":" / "$" / "::cast" を正しく扱うようになり NULL005 false-positive が
+/// v3.4 PR#23 で SqlTokenizer が ":" / "$" / "::cast" を正しく扱うようになり NLC005 false-positive が
 /// 解消されたため、 本 class はその後の derivation 動作確認用 sample として追加された。
 /// </para>
 /// </summary>

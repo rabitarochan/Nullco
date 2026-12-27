@@ -63,7 +63,7 @@ internal static class MethodEmitter
             connectionMemberName = connectionBinding.MemberName;
         }
 
-        // Derivation 失敗 stub: NULL013 を別経路で出しつつ、 partial の実装を埋めて CS8795 を抑止する
+        // Derivation 失敗 stub: NLC013 を別経路で出しつつ、 partial の実装を埋めて CS8795 を抑止する
         if (method.DerivationFailureReason is not null)
         {
             EmitDerivationStub(writer, method);
@@ -1213,7 +1213,7 @@ internal static class MethodEmitter
         var template = DynamicSqlParser.Parse(method.Sql);
         if (template.HasParseError)
         {
-            // 通常は QueryMethodParser 段で NULL017 として診断済 (parse 失敗時)。
+            // 通常は QueryMethodParser 段で NLC017 として診断済 (parse 失敗時)。
             // 念のためここでも safe stub (空 SQL) を吐く。
             return;
         }
@@ -1388,7 +1388,7 @@ internal static class MethodEmitter
             }
             else
             {
-                // どこにも出現しない (= 純粋に未使用 — NULL005 で別途診断される) → 既存通り bind
+                // どこにも出現しない (= 純粋に未使用 — NLC005 で別途診断される) → 既存通り bind
                 ParameterBindingEmitter.Emit(writer, new[] { p }, dialect, cmdVar, options);
             }
         }

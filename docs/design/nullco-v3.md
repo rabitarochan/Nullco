@@ -6,10 +6,10 @@ v2 (commit `aa0b970` まで) が完成し、 単純 CRUD は SQL ゼロで動か
 
 - 489 件 green (v1 比 +277)、 dotnet build **0 warnings / 0 errors** 維持
 - 4-storage TypeMapping (Native / TextStored / IntegerStored / BlobStored) で enum / Guid / DateOnly / TimeOnly / DateTimeOffset / decimal / char / byte[] をカバー
-- `SqlTokenizer` 集約による SQL 解析の一本化、 `SelectProjectionAnalyzer` 経由で NULL008 真実装
+- `SqlTokenizer` 集約による SQL 解析の一本化、 `SelectProjectionAnalyzer` 経由で NLC008 真実装
 - `SELECT *` 自動展開 + Query Derivation (Find/Get/Count/Delete + 等価述語 + OrderBy + Top/First) + `Page<T>` ページング
 - `[NullcoQueryFile]` / `{@name}` 構造的 placeholder / `NullcoConfigureAwait` MSBuild プロパティ
-- NULL013 (QueryDerivationFailed) 追加で 13 件中 12 件発火
+- NLC013 (QueryDerivationFailed) 追加で 13 件中 12 件発火
 
 本ドキュメントは **v3 で取り組むべき項目を優先順位付きで整理** したロードマップ。 v2 設計書 [nullco-v2.md](nullco-v2.md) **G 章 (v2 完了サマリ)** で確定した「v3 持ち越し負債」と「v3 推奨スコープ」を起点に、 v1 設計書 [nullco-v1.md](nullco-v1.md) **H 章 (Future Work)** の残項目を統合して再評価する。
 
@@ -26,14 +26,14 @@ v2 設計書 G 章「v3 持ち越し負債」9 件の詳細 (現状、 リスク
 | ID | 項目 | 現状 | リスク | v3 方針 |
 |---|---|---|---|---|
 | **N-1** | enum underlying narrowing | Reader が `(T)reader.GetInt32(o)` 固定。 underlying が long / byte / short / ushort 等の場合に overflow / silent truncation | **Medium**: 64-bit flags enum で発生し得る | v3.0 H-7 `INullcoTypeHandler<T>` と統合、 もしくは `TypeMapping` に `EnumUnderlying` フィールドを追加し Reader を出し分け |
-| **N-2** | NULL013 + CS8795 二重発生 | derivation 失敗時に NULL013 (warning) と partial method 未実装 (CS8795 error) が同時表示 | **Low**: ユーザー体感の冗長性のみ | NULL013 を error 昇格 (破壊的変更扱い)、 または失敗時に diagnostic-only stub method を emit して CS8795 を抑止 |
-| **N-3** | NULL012 未再定義 | descriptor のみ存在、 emit 条件なし。 `AnalyzerReleases.Shipped.md` 記載済だが発火点が無い | **Low (docs)**: ユーザーから「未実装診断」と見える | `AnalyzerReleases.Unshipped.md` に deprecate or 再定義の方針を記載、 v3.0 の早い段階で確定 |
+| **N-2** | NLC013 + CS8795 二重発生 | derivation 失敗時に NLC013 (warning) と partial method 未実装 (CS8795 error) が同時表示 | **Low**: ユーザー体感の冗長性のみ | NLC013 を error 昇格 (破壊的変更扱い)、 または失敗時に diagnostic-only stub method を emit して CS8795 を抑止 |
+| **N-3** | NLC012 未再定義 | descriptor のみ存在、 emit 条件なし。 `AnalyzerReleases.Shipped.md` 記載済だが発火点が無い | **Low (docs)**: ユーザーから「未実装診断」と見える | `AnalyzerReleases.Unshipped.md` に deprecate or 再定義の方針を記載、 v3.0 の早い段階で確定 |
 | **N-4** | `SqlTokenizer` 多重走査 | ParameterBinder / SqlRewriter / SelectProjectionAnalyzer 等が各々 `Tokenize` を呼んでおり、 同一 SQL に対して複数回走査 | **Low**: コンパイル時のみ。 大量メソッドで累積 | `TokenizeOnce` キャッシュを `QueryMethodParser` 段で 1 回算出し、 各 helper は IEnumerator 共有 (`EquatableArray<SqlToken>` で transform に持ち回し) |
 | **N-5** | `Page<T>` × subquery wrap の ORDER BY 抜き出し | COUNT クエリ生成時に元 SQL を `SELECT COUNT(*) FROM (元 SQL)` で wrap するが、 末尾 ORDER BY を抜き出していない | **Medium-Low**: 大規模クエリで余分な ORDER BY が実行され遅延 | `SqlTokenizer` に「末尾 ORDER BY 検出」を追加 (N-4 と同 PR で実施可能)。 wrap 時に ORDER BY を除去 |
 | **N-6** | `TypeMapping.DbType` を enum 化 | 現状 string DbType 名 (`"INTEGER"` / `"TEXT"` 等) | **Low**: 型安全性低い、 タイポリスク | v3.1 H-6 SqlServer/PostgreSql 本実装と一体で判断。 `System.Data.DbType` enum + dialect 固有 string の二段持ち |
 | **N-7** | `FormatLimit` の dialect 拡張 | `Dialect.FormatLimit(limitExpr, offsetExpr)` は LIMIT/OFFSET 前提。 SqlServer の `OFFSET ... ROWS FETCH NEXT ... ROWS ONLY` 構文に未対応 | **Low**: SqlServer Dialect 着手時に必須 | v3.1 H-6 着手時に `IDialect.FormatLimitClause` のシグネチャを dialect 固有に拡張 |
 | **N-8** | `SplitPredicates` LongestMatchFirst | derivation の述語分割が現在のキーワード集合に最適化済。 v3.2 で Between / Like / In / IsNull / Not を追加するとトークン境界事故の可能性 | **Low**: 述語拡張時にバグ顕在化 | 述語拡張時に Trie 化、 もしくは pratt-parser へ書き換え |
-| **N-9** | char 空文字時の `IndexOutOfRangeException` | TypeMapping の char 経路で読み出し値が空文字列の場合に `s[0]` で例外 | **Low**: edge case (DB 側で長さ 0 の TEXT を返す稀有なケース) | nullable-or-default 戦略 (`s.Length == 0 ? '\0' : s[0]`) または NULL015 (data shape mismatch) で警告化 |
+| **N-9** | char 空文字時の `IndexOutOfRangeException` | TypeMapping の char 経路で読み出し値が空文字列の場合に `s[0]` で例外 | **Low**: edge case (DB 側で長さ 0 の TEXT を返す稀有なケース) | nullable-or-default 戦略 (`s.Length == 0 ? '\0' : s[0]`) または NLC015 (data shape mismatch) で警告化 |
 
 着手目安: **N-4 / N-5 は SqlTokenizer リファクタ 1 PR で同時返済**。 **N-1 / N-6 は v3.0 H-7 (TypeHandler) / v3.1 H-6 (SqlServer Dialect) の各 PR に内包**。 **N-2 / N-3 は v3.0 開始時の cleanup PR で先行処理** (descriptor 系の整理コストが安いため)。
 
@@ -45,12 +45,12 @@ v2 着手時に「v2 では不採用」「v2 では保留」と判断した項�
 
 | 項目 | v2 での判断 | v3 で再評価する理由 | v3 での扱い (確定) |
 |---|---|---|---|
-| **NULL012** | descriptor のみ温存、 emit ロジック未実装 | N-3 と一体。 v3.2 で動的 SQL を扱うと「結果セットを返す SQL を NonQuery 経路に流す」検出が再び意味を持つ | [x] **deprecate 確定**。 v3.0 cleanup PR で descriptor + helper を完全削除、 `AnalyzerReleases.Unshipped.md` に **Removed** として記載 |
+| **NLC012** | descriptor のみ温存、 emit ロジック未実装 | N-3 と一体。 v3.2 で動的 SQL を扱うと「結果セットを返す SQL を NonQuery 経路に流す」検出が再び意味を持つ | [x] **deprecate 確定**。 v3.0 cleanup PR で descriptor + helper を完全削除、 `AnalyzerReleases.Unshipped.md` に **Removed** として記載 |
 | **`[NullcoGenerateInterface]`** (H-9) | 不採用 (partial class + 手書き interface で十分) | DI コンテナ普及で `IUserRepository` 自動生成への需要が出る可能性。 ただし v3 では SqlServer / PostgreSql / Stored Proc など接続側の機能が優先 | [x] **不採用維持**。 ユーザー実装 (partial class + 手書き interface) を継続 |
 | **`NullcoNamingConvention` Custom 拡張** (`Custom:Namespace.Type`) | 5 種固定で不採用 | v3.0 H-7 `INullcoTypeHandler<T>` で MetadataReference 経由のユーザー定義型探索基盤を整備するため、 同じ仕組みを NamingConvention にも適用可能 | [x] **v3.2 へ後ろ倒し** (CTO 確定 2026-05-17)。 v3.0 PR#5 着手時に発覚: column 名は **コンパイル時** に SQL リテラル化される設計なため、 ユーザー実装 `Convert(string)` は Generator から呼び出せない (in-memory compile + AssemblyLoad は性能/セキュリティ/cache 健全性で実用不可)。 v3.2 で **動的 WHERE と同時に column 展開を runtime SQL 構築化** し Custom を真に動作させる。 ABI 予約として `INullcoNamingConvention` interface のみ v3.0 で `Nullco.Abstractions` に確定 |
 | **H-4 `BeginTransactionAsync`** | 不採用 (DI で代替可能) | v3.3 で OpenTelemetry / ILogger を入れると、 「トランザクション境界の Activity 計測」 が欲しくなる | [x] **v3.4 で再評価**。 AsyncLocal 採用是非は v3.3 着地後の使用感で判断 (現状ドラフト通り) |
 | **`Custom:Namespace.Type` の MetadataReference 探索** | v2 では不採用、 H-5 satellite と連動と明記 | v3.0 H-7 で同基盤が必須 | [x] **v3.0 で INullcoTypeHandler 用に着地** (`MetadataReferenceScanner`、 D-5 原則の最初の適用)。 NamingConvention 拡張は上記の通り v3.2、 satellite Dialect 拡張は v4 候補に押し出し |
-| **`[NullcoQueryFile]` ファイル未発見**: 専用 NULL016 | NULL009 (SQL must not be empty) で代用 | v3 で外部 SQL の使用が増えるなら専用 ID が欲しい | [x] **v3.2 で NULL016 新設**。 動的 WHERE `{{if}}` 文法エラーの NULL017 と同時着地 |
+| **`[NullcoQueryFile]` ファイル未発見**: 専用 NLC016 | NLC009 (SQL must not be empty) で代用 | v3 で外部 SQL の使用が増えるなら専用 ID が欲しい | [x] **v3.2 で NLC016 新設**。 動的 WHERE `{{if}}` 文法エラーの NLC017 と同時着地 |
 | **JOIN 結果のネスト/結合マッピング** (v1 H-8 残) | v2 では未着手 | v3.2 Query DSL 完成と Stored Proc + 複数 result set 対応の延長で必要 | [x] **先送り**。 v3.2 スコープから削除、 **v4 候補** |
 
 ---
@@ -65,7 +65,7 @@ v3.1 以降の機能拡張に先立って整える基盤層。 v3.0 単独でも
 
 | 項目 | 狙い | 実装範囲 | 依存 | 優先度根拠 |
 |---|---|---|---|---|
-| **N-2 / N-3 cleanup** | v2 持ち越し診断負債の解消 | NULL013 と CS8795 二重発生対策 (stub emit or error 昇格)、 **NULL012 deprecate 確定** (descriptor + helper を完全削除、 `AnalyzerReleases.Unshipped.md` に **Removed** 記載) | なし | 設計判断のみで完結、 v3 着手最初の commit に適する |
+| **N-2 / N-3 cleanup** | v2 持ち越し診断負債の解消 | NLC013 と CS8795 二重発生対策 (stub emit or error 昇格)、 **NLC012 deprecate 確定** (descriptor + helper を完全削除、 `AnalyzerReleases.Unshipped.md` に **Removed** 記載) | なし | 設計判断のみで完結、 v3 着手最初の commit に適する |
 | **N-4 / N-5 SqlTokenizer 共有** | ホットパス外性能改善 + Page<T> COUNT 最適化 | `EquatableArray<SqlToken>` を `QueryMethodModel` に持ち回し。 SelectProjectionAnalyzer / ParameterBinder / SqlRewriter / SelectProjectionRewriter を共有化。 末尾 ORDER BY 検出と subquery wrap 時の除去 | N-2/N-3 完了後 | リファクタ単発 PR、 後段の動的 WHERE / Stored Proc 着手時の負債を先払い |
 | **H-13** `netstandard2.0` / `net48` polyfill | .NET Framework 案件 / Unity / 旧 Xamarin への到達 | 生成コード側 (sandbox から呼ばれる側) を `netstandard2.0` でも動くよう `IAsyncEnumerable` polyfill / `await using` フォールバック / `IsExternalInit` shim 等を `Nullco.Abstractions` に同梱。 **依存パッケージ詳細は下記参照** | `Nullco.Abstractions` 先行 | Generator 自体は `netstandard2.0` 継続。 生成コード TFM を multi-target した瞬間ユーザー側で動くようになるため Reach 拡大効果が大きい |
 | **H-12** `Nullco.Abstractions` 分離 | `Page<T>` 等の実行時型を消費者プロジェクトに公開、 ライブラリ作者が API 戻り値型として使用可能に | `Page<T>` / 将来の `INullcoTypeHandler<T>` interface / polyfill shim を `Nullco.Abstractions.dll` (netstandard2.0 single-target) として `dotnet new classlib` で新設。 既存 `Nullco` (Generator) が `Nullco.Abstractions` を NuGet 依存として参照、 ユーザーは自動取得 | H-13 と同 PR で着地 | Generator 出力が `Nullco.Generated.Page<T>` 等を参照する現行設計では「Repository を library で公開して上流から消費」が成立しない。 v3.1 SqlServer / PostgreSql で API 化したい組織からの需要に直結 |
@@ -108,10 +108,10 @@ v2 で着地した Query Derivation / Auto-SELECT / Page<T> を補完し、 「S
 
 | 項目 | 狙い | 実装範囲 | 依存 | 優先度根拠 |
 |---|---|---|---|---|
-| **H-3 残** 動的 WHERE + **Custom NamingConvention 本実装** + **QuoteIdentifier emit 統合** | NULL 引数で句スキップ、 検索画面で常用 + v3.0/v3.1 からの繰り越し 2 件 | **DSL 文法は v3.2 開始時に POC で確定** (下記比較軸参照)。 (a) MyBatis 風 `{{if name != null}} AND name = @name {{/if}}` vs (b) Razor 風 `@if (name != null) { AND name = @name }`。 動的 ORDER BY (`{@orderBy}`) は v2 で済。 **同 PR で column 名展開を runtime SQL 構築化** (現状の SQL リテラル焼き込みから、 生成コード内の `__nullcoNaming.Convert("UserName")` 呼び出し経路へ移行) し、 v3.0 で interface 予約だけしていた `INullcoNamingConvention` Custom 実装を Generator 連携で動作させる。 **同タイミングで `MethodNameQueryParser` 全体に `dialect.QuoteIdentifier(...)` を注入** (v3.1 で各 dialect の QuoteIdentifier 実装は確定したが derived query SQL 生成経路で未呼び出し、 mixed-case column / Custom NamingConvention 出力対応のため必須) | v3.0 N-4 (SqlTokenizer 共有)、 v3.0 PR#5 (interface 予約)、 v3.1 各 dialect (QuoteIdentifier 実装)、 NULL017 (文法エラー) | Query Derivation でカバー不能な動的検索条件のニーズが高い。 動的 WHERE 実装で SQL リテラル化を一度崩すタイミングで Custom NamingConvention + QuoteIdentifier 統合を同時に実施するのが scope 効率最大 |
+| **H-3 残** 動的 WHERE + **Custom NamingConvention 本実装** + **QuoteIdentifier emit 統合** | NULL 引数で句スキップ、 検索画面で常用 + v3.0/v3.1 からの繰り越し 2 件 | **DSL 文法は v3.2 開始時に POC で確定** (下記比較軸参照)。 (a) MyBatis 風 `{{if name != null}} AND name = @name {{/if}}` vs (b) Razor 風 `@if (name != null) { AND name = @name }`。 動的 ORDER BY (`{@orderBy}`) は v2 で済。 **同 PR で column 名展開を runtime SQL 構築化** (現状の SQL リテラル焼き込みから、 生成コード内の `__nullcoNaming.Convert("UserName")` 呼び出し経路へ移行) し、 v3.0 で interface 予約だけしていた `INullcoNamingConvention` Custom 実装を Generator 連携で動作させる。 **同タイミングで `MethodNameQueryParser` 全体に `dialect.QuoteIdentifier(...)` を注入** (v3.1 で各 dialect の QuoteIdentifier 実装は確定したが derived query SQL 生成経路で未呼び出し、 mixed-case column / Custom NamingConvention 出力対応のため必須) | v3.0 N-4 (SqlTokenizer 共有)、 v3.0 PR#5 (interface 予約)、 v3.1 各 dialect (QuoteIdentifier 実装)、 NLC017 (文法エラー) | Query Derivation でカバー不能な動的検索条件のニーズが高い。 動的 WHERE 実装で SQL リテラル化を一度崩すタイミングで Custom NamingConvention + QuoteIdentifier 統合を同時に実施するのが scope 効率最大 |
 | **Query Derivation 拡張** | 述語語彙の拡充で derivation だけで書ける範囲を拡大 | `Between` / `Like` / `In` / `IsNull` / `Not` / `Exists` 述語、 multi-key OrderBy (`OrderByCreatedAtDescThenByNameAsc`)、 `Page<T> FindByStatus(string status, int pageSize, int pageIndex)` (Page<T> × Derivation 連動)、 `Update` 動詞 (`UpdateEmailById(int id, string email)`) | N-8 (SplitPredicates Trie 化)、 v2 既存 Derivation 基盤 | v2 で着地した基盤の上に lego 的に積めるため低コスト、 ユーザー体感への寄与が大きい |
 | **H-1 残** Stored Procedure | レガシー DB / 既存 SP 資産への対応 | `[NullcoStoredProcedure("sp_GetUser")]` 属性。 `CommandType.StoredProcedure` で発行。 OUT パラメータ表現は **専用 Wrapper 型 (e.g. `StoredProcedureResult<T>`) or ADO.NET ネイティブ型 (`DbParameter`)** を採用。 データ取得の実装はユーザー責務とする。 複数 result set は `(IReadOnlyList<A>, IReadOnlyList<B>)` Tuple 戻り対応 | なし | エンタープライズ SQL Server / Oracle 案件で需要、 v3.1 dialect 群と同時期にあると訴求が強い |
-| **NULL016 / NULL017** 新設 | 外部 SQL ファイル / 動的 WHERE 文法エラーの専用診断 | NULL016: `[NullcoQueryFile("missing.sql")]` ファイル未発見、 NULL017: 動的 WHERE 構文 (採用文法に依存) の閉じ忘れ / 不正な条件式 | 動的 WHERE 実装と同 PR | descriptor 追加で `AnalyzerReleases.Shipped.md` 更新は v3 で 1 回にまとめたい |
+| **NLC016 / NLC017** 新設 | 外部 SQL ファイル / 動的 WHERE 文法エラーの専用診断 | NLC016: `[NullcoQueryFile("missing.sql")]` ファイル未発見、 NLC017: 動的 WHERE 構文 (採用文法に依存) の閉じ忘れ / 不正な条件式 | 動的 WHERE 実装と同 PR | descriptor 追加で `AnalyzerReleases.Shipped.md` 更新は v3 で 1 回にまとめたい |
 
 注: **JOIN ネスト (v1 H-8 残)** は v3.2 スコープから削除 (v4 候補)。 B 章の確定に従う。
 
@@ -146,7 +146,7 @@ v3.3 着地後のユーザーフィードバックを見て採択する候補群
 | 項目 | 狙い | 実装範囲 | 依存 | 優先度根拠 |
 |---|---|---|---|---|
 | **H-4** `BeginTransactionAsync` スコープ API | DI 不使用環境での横断トランザクション | `await using var scope = repo.BeginTransactionAsync()` で `AsyncLocal<DbTransaction?>` に格納、 同一 AsyncLocal を持つ複数 Repository が自動参加。 v2 の DbTransaction? 引数方式と共存 | v3.3 H-11 (Activity 計測と連動) | v2 で「DI で代替可能」と判断したが、 V3.3 で OpenTelemetry が入ると Activity 境界として有用 |
-| **NULL012 完全廃止 or 再定義** | v3.0 で `Unshipped.md` 記載した方針の本適用 | deprecate なら descriptor + helper を完全削除、 再定義なら新 emit 条件を実装 | v3.0 N-3 で方針確定済 | 表面化していない負債の最終解消 |
+| **NLC012 完全廃止 or 再定義** | v3.0 で `Unshipped.md` 記載した方針の本適用 | deprecate なら descriptor + helper を完全削除、 再定義なら新 emit 条件を実装 | v3.0 N-3 で方針確定済 | 表面化していない負債の最終解消 |
 | **PostgreSql 配列型 + COPY + JSONB** (v3.1 H-6 持ち越し) | PostgreSql Provider 固有機能を一括対応 (RETURNING は v3.4 PR#24 で着地済) | 配列型 (`text[]` ↔ `string[]`、 `int[]` 等): `EntityShapeAnalyzer` で array property 検出、 新 `TypeStorageKind.ArrayStored` 追加、 `ReaderMappingEmitter` が `reader.GetFieldValue<T[]>(o)` を emit。 COPY は `[NullcoCopyFrom]` 属性、 JSONB は `JsonDocument` / `JsonElement` 経由 | v3.1 PostgreSqlDialect | ADO.NET 抽象で Provider 固有機能 (Npgsql 固有型) を扱うため Provider 一括対応が scope 整合的、 需要発生してから着手 |
 
 #### スコープ外 (Nullco の思想として実装しない、 ドキュメント記載のみ)
@@ -189,7 +189,7 @@ CTO 確定 (2026-05-17) により全 10 件を確定。 v2 と同じく `[x]` �
 - [x] **Stored Procedure の OUT 引数表現**: **専用 Wrapper 型 (e.g. `StoredProcedureResult<T>`) or ADO.NET ネイティブ型 (`DbParameter`) 採用**。 データ取得の実装はユーザー責務とする。 async 親和性を優先し `out` / `ref` C# 引数は採らない
 - [x] **動的 WHERE の DSL 文法**: **(a) MyBatis 風 vs (b) Razor 風の比較検討**。 v3.2 の最初に POC を実施し評価軸 (C v3.2 §動的 WHERE 比較表) で確定。 CTO 所感は (a) MyBatis 風推奨
 - [x] **H-13 polyfill の依存パッケージ選択**: **C v3.0 H-13 項に詳細記載**。 `Microsoft.Bcl.AsyncInterfaces` / `System.Memory` / `System.Threading.Tasks.Extensions` の Microsoft 公式 3 個に限定、 `IsExternalInit` / `NullableAttributes` / `DateOnlyShim` / `TimeOnlyShim` は internal 自前 shim。 `PolySharp` 等の第三者は避ける
-- [x] **NULL012 の最終扱い**: **deprecate 確定**。 v3.0 cleanup PR で descriptor + helper を完全削除、 `AnalyzerReleases.Unshipped.md` に **Removed** として記載
+- [x] **NLC012 の最終扱い**: **deprecate 確定**。 v3.0 cleanup PR で descriptor + helper を完全削除、 `AnalyzerReleases.Unshipped.md` に **Removed** として記載
 - [x] **satellite NuGet の命名 / 分離**: **[ADR-001](../adr/001-satellite-nuget-and-incremental-source-generator.md) の決定に従う**。 v3 では本体同梱 (D 採用)、 NuGet パッケージは `Nullco` (Generator) + `Nullco.Abstractions` (runtime) の 2 個に固定。 命名問題自体が消滅 (satellite 分離しないため)
 - [x] **`Custom:Namespace.Type` NamingConvention 採用可否**: **v3.0 では interface 予約のみ、 真の動作は v3.2 で着地** (CTO 確定 2026-05-17、 v3.0 PR#5 着手時の発見による方針変更)。 column 名は **コンパイル時に SQL リテラル化** される現行設計のため、 ユーザー実装 `Convert(string)` を Generator から呼び出せない。 in-memory compile + AssemblyLoad は性能 / セキュリティ / Generator cache 健全性で実用不可と判断。 v3.2 で動的 WHERE 実装に伴い column 展開を **runtime SQL 構築化** する PR で同時に Custom を動作させる方針。 `INullcoNamingConvention` interface は v3.0 で `Nullco.Abstractions` に確定し ABI を予約済
 - [x] **JOIN ネスト対応の範囲**: **v3 範囲外、 v4 候補**。 v3.2 スコープから削除し、 v4 で 1-N / N-M / 任意 JOIN の範囲を再設計
@@ -200,7 +200,7 @@ CTO 確定 (2026-05-17) により全 10 件を確定。 v2 と同じく `[x]` �
 
 **v3.0 着手前に [ADR-001](../adr/001-satellite-nuget-and-incremental-source-generator.md) を確定** すること。 satellite NuGet 分離方針 (本体同梱 vs 分離) は v3.1 H-6 dialect 群の実装パターンを決定する大きな分岐点であり、 v3 全体の NuGet 配布構成にも影響するため、 ロードマップ消化前に Accepted 状態にしておく必要がある。
 
-ADR-001 確定後、 ロードマップ消化を始める最初の commit としては、 **N-2 / N-3 cleanup PR** が小さく独立しており、 後段の作業に影響を与えない (descriptor 整理 + NULL012 deprecate のみ)。 続いて **N-4 / N-5 SqlTokenizer 共有 PR** で v2 持ち越し負債を 1 段返済し、 ここまでで v3.0 の半分が消化される。
+ADR-001 確定後、 ロードマップ消化を始める最初の commit としては、 **N-2 / N-3 cleanup PR** が小さく独立しており、 後段の作業に影響を与えない (descriptor 整理 + NLC012 deprecate のみ)。 続いて **N-4 / N-5 SqlTokenizer 共有 PR** で v2 持ち越し負債を 1 段返済し、 ここまでで v3.0 の半分が消化される。
 
 その後 **`Nullco.Abstractions` 新設 PR** (H-12) を `dotnet new classlib` で起こし、 `Page<T>` を移動。 Generator 側の `using Nullco.Generated;` を `using Nullco.Abstractions;` に置換 (D-4 新原則の最初の適用)。 ここまでが「v3 の足場固め」として TDD で実施可能な最小単位。
 
@@ -233,7 +233,7 @@ v2 → v3 で何が変わるか、 ユーザーから見て何が便利になる
 | トランザクション | DbTransaction? 引数のみ | + `BeginTransactionAsync` スコープ API (v3.4) |
 | テスト基盤 | Sqlite in-memory only | + Testcontainers PostgreSql / SqlServer + BenchmarkDotNet |
 | ドキュメント | 設計書のみ | + DocFX 生成 API ドキュメント + `dotnet new nullco-repo` テンプレート + CodeFix |
-| Diagnostic | 13 件中 12 件発火 | NULL012 deprecate (Removed)、 NULL016 / NULL017 新設で実発火 13 件以上 |
+| Diagnostic | 13 件中 12 件発火 | NLC012 deprecate (Removed)、 NLC016 / NLC017 新設で実発火 13 件以上 |
 
 v3 完了時には **「.NET Framework 4.8 の Web Forms プロジェクトに導入し、 SqlServer / Oracle に接続して `Page<T> FindActiveUsersByEmail(string email, int pageSize, int pageIndex)` が SQL ゼロで動き、 OpenTelemetry で SQL レイテンシが Datadog に出る」** という想定シナリオが成立する。 v2 の「単純 CRUD は SQL ゼロ」を保ちつつ、 稼働環境と観測手段が本番水準に揃う。
 

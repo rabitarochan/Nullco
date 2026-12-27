@@ -117,7 +117,7 @@ internal static class ParameterBinder
             var location = method.Locations.FirstOrDefault();
             var locationInfo = location is null ? (LocationInfo?)null : LocationInfo.CreateFrom(location);
             diagnostics.Add(new DiagnosticInfo(
-                Nullco.Diagnostics.Diagnostics.Null007MultipleTransaction,
+                Nullco.Diagnostics.Diagnostics.Nlc007MultipleTransaction,
                 locationInfo,
                 new EquatableArray<string>(new[] { method.Name })));
         }
@@ -246,7 +246,7 @@ internal static class ParameterBinder
             }
         }
 
-        // NULL004: SQL placeholder に対応する引数 / POCO プロパティが無い
+        // NLC004: SQL placeholder に対応する引数 / POCO プロパティが無い
         foreach (var ph in placeholders)
         {
             if (matchedPlaceholders.Contains(ph))
@@ -254,13 +254,13 @@ internal static class ParameterBinder
                 continue;
             }
             diagnostics.Add(new DiagnosticInfo(
-                Nullco.Diagnostics.Diagnostics.Null004PlaceholderUnmatched,
+                Nullco.Diagnostics.Diagnostics.Nlc004PlaceholderUnmatched,
                 locationInfo,
                 new EquatableArray<string>(new[] { ph })));
         }
 
-        // NULL005: メソッド引数 (Scalar / Poco) が SQL で未使用
-        // NULL010: InClauseCollection が IN ( @name ) として使われていない
+        // NLC005: メソッド引数 (Scalar / Poco) が SQL で未使用
+        // NLC010: InClauseCollection が IN ( @name ) として使われていない
         var inClauseNames = new HashSet<string>(System.StringComparer.Ordinal);
         foreach (var m in SqlTokenizer.FindInClauseExpansions(sqlTokens))
         {
@@ -275,7 +275,7 @@ internal static class ParameterBinder
                     if (!placeholders.Contains(p.Name) && !p.IsPageMagicArg)
                     {
                         diagnostics.Add(new DiagnosticInfo(
-                            Nullco.Diagnostics.Diagnostics.Null005ParameterUnused,
+                            Nullco.Diagnostics.Diagnostics.Nlc005ParameterUnused,
                             locationInfo,
                             new EquatableArray<string>(new[] { p.Name })));
                     }
@@ -284,7 +284,7 @@ internal static class ParameterBinder
                     if (p.ExpandedProperties.Length == 0)
                     {
                         diagnostics.Add(new DiagnosticInfo(
-                            Nullco.Diagnostics.Diagnostics.Null005ParameterUnused,
+                            Nullco.Diagnostics.Diagnostics.Nlc005ParameterUnused,
                             locationInfo,
                             new EquatableArray<string>(new[] { p.Name })));
                     }
@@ -293,7 +293,7 @@ internal static class ParameterBinder
                     if (!inClauseNames.Contains(p.Name))
                     {
                         diagnostics.Add(new DiagnosticInfo(
-                            Nullco.Diagnostics.Diagnostics.Null010CollectionOutsideInClause,
+                            Nullco.Diagnostics.Diagnostics.Nlc010CollectionOutsideInClause,
                             locationInfo,
                             new EquatableArray<string>(new[] { p.Name })));
                     }
@@ -440,7 +440,7 @@ internal static class ParameterBinder
             var sqlName = NamingConvention.Convert(NamingConventionKind.SnakeCase, prop.Name);
 
             // SQL placeholders と一致するもののみ採用 (ただし v1 では空でも一致を信用しない:
-            // E-9 で NULL004 を出すため、ここでは「placeholders に含まれている」もののみ採用する
+            // E-9 で NLC004 を出すため、ここでは「placeholders に含まれている」もののみ採用する
             // が、 placeholders が空 (= SQL を解析できなかった) ケースでは全件採用する)
             if (placeholders.Count > 0 && !placeholders.Contains(sqlName) && !placeholders.Contains(prop.Name))
             {

@@ -87,14 +87,14 @@ public class AggregateGeneratorTests : GeneratorTestBase
     public void Unsupported_shapes_are_reported(string entity, string reason)
     {
         var (_, messages, _) = Run(entity + Repository("Item", "int"));
-        Assert.Contains(messages, m => m.Contains("NULL019") && m.Contains(reason));
+        Assert.Contains(messages, m => m.Contains("NLC019") && m.Contains(reason));
     }
 
     [Fact]
     public void Property_that_cannot_be_written_is_warned()
     {
         var (ids, _, generated) = Run("public class Item { public int Id { get; set; } public string Name { get; } = \"\"; }" + Repository("Item", "int"));
-        Assert.Equal(new[] { "NULL020" }, ids);
+        Assert.Equal(new[] { "NLC020" }, ids);
         Assert.DoesNotContain("\"name\"", generated);
     }
 
@@ -102,7 +102,7 @@ public class AggregateGeneratorTests : GeneratorTestBase
     public void Repository_must_be_partial()
     {
         var (ids, _, _) = Run("public record Item(int Id); public class Repo : ICrudRepository<Item, int> { }");
-        Assert.Contains("NULL002", ids);
+        Assert.Contains("NLC002", ids);
     }
 
     [Fact]
@@ -134,7 +134,7 @@ public class AggregateGeneratorTests : GeneratorTestBase
     {
         const string method = "{ [NullcoQuery(\"DELETE FROM item\")] public partial int Clear(); }";
         const string item = "public record Item(int Id); public partial class Repo";
-        static int Count(string source) => Run(source).Ids.Count(id => id == "NULL003");
+        static int Count(string source) => Run(source).Ids.Count(id => id == "NLC003");
         Assert.Equal(1, Count(item + " : ICrudRepository<Item, int> { }"));
         Assert.Equal(Count(item + method), Count(item + " : ICrudRepository<Item, int>" + method));
     }
@@ -148,14 +148,14 @@ public class AggregateGeneratorTests : GeneratorTestBase
         => RunClean("public record Item(int Id);" + Repository("Item", "int", "public long Count() => Aggregates.Count() + 1;"));
 
     [Theory]
-    [InlineData("public partial Item? FindByMissing(int x);", "NULL013")]
-    [InlineData("public partial Item? FindByName(int name);", "NULL013")]
-    [InlineData("public partial Item? FindByName();", "NULL013")]
-    [InlineData("public partial List<Item> FindByAgeIgnoreCase(int age);", "NULL013")]
-    [InlineData("public partial Page<Item> FindByName(string name);", "NULL013")]
-    [InlineData("public partial string CountByName(string name);", "NULL013")]
-    [InlineData("public partial List<Item> FindByNameOrderByMissing(string name);", "NULL013")]
-    [InlineData("public partial List<Dto> FindByName(string name); public record Dto(string Missing);", "NULL013")]
+    [InlineData("public partial Item? FindByMissing(int x);", "NLC013")]
+    [InlineData("public partial Item? FindByName(int name);", "NLC013")]
+    [InlineData("public partial Item? FindByName();", "NLC013")]
+    [InlineData("public partial List<Item> FindByAgeIgnoreCase(int age);", "NLC013")]
+    [InlineData("public partial Page<Item> FindByName(string name);", "NLC013")]
+    [InlineData("public partial string CountByName(string name);", "NLC013")]
+    [InlineData("public partial List<Item> FindByNameOrderByMissing(string name);", "NLC013")]
+    [InlineData("public partial List<Dto> FindByName(string name); public record Dto(string Missing);", "NLC013")]
     public void Invalid_derived_methods_are_reported_without_cascading_errors(string method, string id)
     {
         var (ids, _, _) = Run("public record Item(int Id, string Name, int Age);" + Repository("Item", "int", method));
@@ -239,7 +239,7 @@ public class AggregateGeneratorTests : GeneratorTestBase
     public void Distinct_queries_the_database_cannot_run_are_reported(string method)
     {
         var (ids, _, _) = Run("public record Item(int Id, string Name, int Age);" + Repository("Item", "int", method));
-        Assert.Equal(new[] { "NULL013" }, ids);
+        Assert.Equal(new[] { "NLC013" }, ids);
     }
 
     [Fact]
@@ -247,7 +247,7 @@ public class AggregateGeneratorTests : GeneratorTestBase
     {
         var (_, messages, _) = Run("public class Item { [NullcoId, NullcoEmbedded] public Key Id { get; set; } = new(1, 2); [NullcoMappedCollection(IdColumn = \"x\")] public List<Part> Parts { get; set; } = new(); } public record Key(int A, int B); public record Part(string Code);"
             + Repository("Item", "Key"));
-        Assert.Contains(messages, m => m.Contains("NULL019") && m.Contains("single IdColumn 'x'"));
+        Assert.Contains(messages, m => m.Contains("NLC019") && m.Contains("single IdColumn 'x'"));
     }
 
     [Fact]
@@ -320,7 +320,7 @@ public class AggregateGeneratorTests : GeneratorTestBase
     public void Sequence_needs_database_support(string dialect, bool fails)
     {
         var (ids, _, _) = Run("public class Item { [NullcoSequence(\"item_seq\")] public int Id { get; set; } }" + Repository("Item", "int", dialect: dialect));
-        Assert.Equal(fails ? new[] { "NULL019" } : Array.Empty<string>(), ids.Where(id => id.StartsWith("NULL", StringComparison.Ordinal) || !fails));
+        Assert.Equal(fails ? new[] { "NLC019" } : Array.Empty<string>(), ids.Where(id => id.StartsWith("NLC", StringComparison.Ordinal) || !fails));
     }
 
     [Fact]

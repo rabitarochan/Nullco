@@ -43,7 +43,7 @@ internal static class RepositoryCandidate
     /// <summary>
     /// Generator-side predicate: any method in the type either carries an attribute
     /// (potential [NullcoQuery]/[NullcoQueryFile]) or is partial (potential Query Derivation target).
-    /// Includes structs because NULL002 (class-not-partial) must still fire for them.
+    /// Includes structs because NLC002 (class-not-partial) must still fire for them.
     /// </summary>
     public static bool IsCandidateForGenerator(SyntaxNode node)
     {
