@@ -4,30 +4,19 @@
 
 ## 1. プロジェクト作成
 
-`dotnet new` テンプレートを使うのが最も手早い経路です。
-
-```bash
-dotnet new install Nullco.Template
-dotnet new nullco-repo -n MyApp
-cd MyApp
-dotnet run
-```
-
-テンプレートには SQLite + Nullco を組み込み済みの `Program.cs` / `UserRepository.cs` / `User.cs` が含まれています。
-
-## 2. 手動セットアップ
-
-テンプレートを使わない場合は、 通常のコンソールアプリに以下の参照を追加します。
+コンソールアプリを作り、 パッケージを追加します。 Nullco は preview 版なので、 `--prerelease` が必要です。
 
 ```bash
 dotnet new console -n MyApp
 cd MyApp
-dotnet add package Nullco
-dotnet add package Nullco.Abstractions
-dotnet add package Microsoft.Data.Sqlite
+dotnet add package Nullco --prerelease
+dotnet add package Nullco.Abstractions --prerelease
+dotnet add package Microsoft.Data.Sqlite --version 10.0.8
 ```
 
-`MyApp.csproj` の `<PropertyGroup>` に dialect 指定を追加します。
+## 2. dialect を指定する
+
+`MyApp.csproj` の `<PropertyGroup>` に追加します。
 
 ```xml
 <PropertyGroup>
@@ -37,6 +26,8 @@ dotnet add package Microsoft.Data.Sqlite
 
 ## 3. レコード型を定義する
 
+`User.cs` を作ります。
+
 ```csharp
 namespace MyApp;
 
@@ -44,6 +35,8 @@ public sealed record User(int Id, string Name);
 ```
 
 ## 4. リポジトリを `partial class` で定義する
+
+`UserRepository.cs` を作ります。
 
 ```csharp
 using System.Data.Common;
@@ -67,6 +60,8 @@ public partial class UserRepository
 ビルドすると、 Source Generator が `partial` メソッドの本体を自動生成します。 ADO.NET の `DbCommand` を素直に組み立てる、 リフレクションなしのコードが emit されます。
 
 ## 5. 実行
+
+`Program.cs` を次の内容に置き換えます。
 
 ```csharp
 using Microsoft.Data.Sqlite;
