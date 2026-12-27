@@ -1,6 +1,7 @@
 # Nullco
 
 [![NuGet](https://img.shields.io/nuget/vpre/Nullco.svg)](https://www.nuget.org/packages/Nullco)
+[![Tests](https://github.com/rabitarochan/Nullco/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/rabitarochan/Nullco/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **SQL-first ORM for C#** powered by a Roslyn source generator. Nullco expands `partial` methods into ADO.NET code at compile time — no reflection, no expression-tree compilation, SQL stays next to your code.
