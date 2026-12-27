@@ -22,8 +22,19 @@ GitHub の Releases 画面で新しいタグを作って公開しても同じよ
 
 ## 公開せずに試す
 
-Actions の Release で「Run workflow」を選び、ブランチを指定する。テストとパッケージの作成まで行い、公開はしない。できたパッケージは実行結果の Artifacts から取得できる。
+Actions の Release で「Run workflow」を選び、ブランチを指定する。テスト、パッケージの作成、nuget.org へのサインインまで行い、公開はしない。できたパッケージは実行結果の Artifacts から取得できる。
 
 ## 必要な設定
 
-リポジトリの Actions secrets に、nuget.org の API キーを `NUGET_API_KEY` として登録しておく。キーには有効期限がある。
+nuget.org の [Trusted Publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing) を使う。API キーは保存しないので、期限切れで公開が止まることはない。
+
+nuget.org の Trusted Publishing の画面で、次の内容のポリシーを登録しておく。
+
+| 項目 | 値 |
+|---|---|
+| Repository Owner | `rabitarochan` |
+| Repository | `Nullco` |
+| Workflow File | `release.yml` |
+| Environment | 空欄 |
+
+`release.yml` のファイル名を変えるときは、ポリシーも直す。

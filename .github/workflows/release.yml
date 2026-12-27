@@ -63,6 +63,7 @@ jobs:
       PACKAGE_VERSION: ${{ needs.version.outputs.version }}
     permissions:
       contents: write
+      id-token: write # signs in to nuget.org without a stored API key
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -93,9 +94,16 @@ jobs:
           name: nupkgs
           path: ./nupkgs/*.*nupkg
 
+      # Also runs when nothing is published, so a dry run finds sign-in problems before a tag is pushed.
+      - name: Sign in to nuget.org
+        id: nuget
+        uses: NuGet/login@v1
+        with:
+          user: rabitarochan
+
       - name: Push to nuget.org
         if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
-        run: dotnet nuget push ./nupkgs/*.nupkg --api-key ${{ secrets.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate
+        run: dotnet nuget push ./nupkgs/*.nupkg --api-key ${{ steps.nuget.outputs.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
