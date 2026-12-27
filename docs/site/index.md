@@ -6,7 +6,7 @@ Nullco は、 **SQL ファースト** な C# 用 ORM です。 ランタイム�
 
 Nullco は SQLite / PostgreSQL / SQL Server / MySQL / Oracle といった主要 RDBMS に対応しています。 さらに、 `NullcoDialect` MSBuild プロパティを切り替えることで、 同一の attribute から方言固有の SQL を emit できます。 OpenTelemetry / ILogger / Metrics の組み込み計装も標準でサポートし、 production-grade な運用に必要な観測性を最初から備えています。
 
-開発体験の面では、 `dotnet new nullco-repo` テンプレートで最小構成のリポジトリスケルトンを生成できます。 また Roslyn Analyzer / CodeFix が `partial` 漏れや SQL パラメータの不整合をビルド時に検出し、 IDE 上から自動修正を提案します。
+開発体験の面では、 Roslyn Analyzer / CodeFix が `partial` 漏れや SQL パラメータの不整合をビルド時に検出し、 IDE 上から自動修正を提案します。
 
 ## リンク
 
