@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0-preview.1] - 2026-12-27
+
 ### Added
 
 - **Aggregate repositories in the style of Spring Data JDBC**: declare `ICrudRepository<T, TId>`, `IPagingAndSortingRepository<T, TId>`, `IQueryByExampleRepository<T>` or their async counterparts on a `partial` class and the generator implements them.
@@ -59,4 +61,6 @@ Initial public preview release.
 - The API is in preview; method signatures may change on the way to 1.0.
 - Integration tests are expected to be run locally against PostgreSQL / SQL Server / Oracle in Docker; they are not executed in CI.
 
+[Unreleased]: https://github.com/rabitarochan/Nullco/compare/v0.2.0-preview.1...HEAD
+[0.2.0-preview.1]: https://github.com/rabitarochan/Nullco/compare/v0.1.0-preview.1...v0.2.0-preview.1
 [0.1.0-preview.1]: https://github.com/rabitarochan/Nullco/releases/tag/v0.1.0-preview.1

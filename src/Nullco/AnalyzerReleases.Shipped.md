@@ -33,3 +33,14 @@ NULL018 | Nullco   | Warning  | DbParameter should be annotated with [NullcoOutp
 Rule ID | Category | Severity | Notes
 --------|----------|----------|------
 NULL012 | Nullco   | Warning  | int return for SELECT-like SQL (descriptor and emit logic removed in v3.0)
+
+## Release 3.0.0
+
+### New Rules
+
+Rule ID | Category | Severity | Notes
+--------|----------|----------|------
+NULL019 | Nullco   | Error    | Aggregate repository cannot be generated
+NULL020 | Nullco   | Warning  | Property is not persisted
+NULL021 | Nullco   | Warning  | ORDER BY argument names an unknown column
+NULL022 | Nullco   | Warning  | Aggregates are read one at a time in a loop
