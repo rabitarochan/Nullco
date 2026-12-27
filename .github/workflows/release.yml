@@ -15,10 +15,14 @@ on:
 jobs:
   version:
     runs-on: ubuntu-latest
-    permissions: {}
+    permissions:
+      contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
       # A tag decides the package version: v0.2.0-preview.1 publishes 0.2.0-preview.1.
       # Runs from a branch never publish, and use a version that cannot be mistaken for a release.
       - name: Decide version
@@ -37,6 +41,10 @@ jobs:
           id='(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)'
           if ! [[ "$version" =~ ^$num\.$num\.$num(-$id(\.$id)*)?$ ]]; then
             echo "::error::'$REF_NAME' is not a version tag. Use vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-PRERELEASE."
+            exit 1
+          fi
+          if [ "$REF_TYPE" = tag ] && ! [ -s "docs/release-notes/$REF_NAME.md" ]; then
+            echo "::error::docs/release-notes/$REF_NAME.md is missing. Write the release notes and merge them before tagging."
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -94,5 +102,5 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           files: ./nupkgs/*.*nupkg
-          generate_release_notes: true
+          body_path: docs/release-notes/${{ github.ref_name }}.md
           prerelease: ${{ contains(github.ref_name, '-') }}
