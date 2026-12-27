@@ -1,0 +1,95 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # release.yml runs these before publishing
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          # 9.0 builds, 8.0 runs the tests (net8.0)
+          dotnet-version: |
+            8.0.x
+            9.0.x
+      - name: Test
+        run: dotnet test tests/Nullco.Tests/Nullco.Tests.csproj -c Release --logger "console;verbosity=normal"
+
+  integration:
+    name: Integration tests (SQLite, PostgreSQL, MySQL, SQL Server, Oracle)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # The databases below exist only for this run, so their passwords are not secrets.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: nullco
+          POSTGRES_DB: nullco
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d nullco"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: nullco
+          MYSQL_DATABASE: nullco
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -pnullco"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: 'Y'
+          MSSQL_SA_PASSWORD: Nullco-test-1
+        ports: ['1433:1433']
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Nullco-test-1 -Q 'SELECT 1' -b"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+      oracle:
+        image: gvenzl/oracle-free:23-slim-faststart
+        env:
+          ORACLE_PASSWORD: oracle
+          APP_USER: oracle
+          APP_USER_PASSWORD: oracle
+        ports: ['1521:1521']
+        options: >-
+          --health-cmd healthcheck.sh
+          --health-interval 10s --health-timeout 5s --health-retries 30
+    env:
+      # With a connection string set, a database that cannot be reached fails the tests instead of skipping them.
+      NULLCO_TEST_POSTGRES: Host=localhost;Database=nullco;Username=postgres;Password=nullco
+      NULLCO_TEST_MYSQL: Server=localhost;Database=nullco;User ID=root;Password=nullco
+      NULLCO_TEST_SQLSERVER: Server=localhost;Database=master;User Id=sa;Password=Nullco-test-1;TrustServerCertificate=True
+      NULLCO_TEST_ORACLE: Data Source=localhost:1521/FREEPDB1;User Id=oracle;Password=oracle
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: |
+            8.0.x
+            9.0.x
+      - name: Test
+        run: >-
+          dotnet test tests/Nullco.IntegrationTests/Nullco.IntegrationTests.csproj -c Release
+          --logger "console;verbosity=normal" --logger "trx;LogFileName=integration.trx" --results-directory ./TestResults
+      - name: Fail if any test was skipped
+        run: |
+          skipped=$(grep -c 'outcome="NotExecuted"' TestResults/integration.trx || true)
+          if [ "$skipped" -ne 0 ]; then
+            echo "::error::$skipped integration tests were skipped. Every database must be tested here."
+            exit 1
+          fi
