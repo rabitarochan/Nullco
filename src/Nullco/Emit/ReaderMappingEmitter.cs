@@ -20,7 +20,9 @@ internal static class ReaderMappingEmitter
         };
 
         // 1 行に 1 列ずつ書き、 SQL の列と見比べられるようにする
-        writer.Write("new global::").Write(entity.TypeFullName);
+        writer.Write("new ").Write(entity.Implementation is { } implementation
+            ? RepositoryEmitter.ProjectionsClass + "." + implementation.Name
+            : "global::" + entity.TypeFullName);
         if (argumentCount > 0 || columns.Length == 0)
         {
             writer.Write("(");

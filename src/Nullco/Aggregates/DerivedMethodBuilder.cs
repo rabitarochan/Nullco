@@ -14,7 +14,7 @@ namespace Nullco.Aggregates;
 /// Spring Data と同じ規則でメソッド名を解釈し、 query の model に変換する。 SQL は DB が決まる emit 段で組み立てる。
 /// 引数は名前ではなく並び順で述語に対応する。 Sort / PageRequest / Limit / CancellationToken は位置を問わない。
 /// </summary>
-internal sealed class DerivedMethodBuilder(Compilation compilation, INamedTypeSymbol aggregate, IReadOnlyList<(string Path, ITypeSymbol Type)> columns)
+internal sealed class DerivedMethodBuilder(Compilation compilation, INamedTypeSymbol aggregate, IReadOnlyList<(string Path, ITypeSymbol Type)> columns, IReadOnlyList<(string Path, bool IsNullable)> embeddeds)
 {
     private static readonly (string Text, DerivedVerb Verb)[] Verbs =
     {
@@ -223,7 +223,7 @@ internal sealed class DerivedMethodBuilder(Compilation compilation, INamedTypeSy
         var position = 0;
         foreach (var predicate in predicates)
         {
-            var column = FindColumn(predicate.PropName);
+            var column = FindColumn(string.Empty, predicate.PropName);
             if (column is not { } found)
             {
                 failure = "property '" + predicate.PropName + "' not found on '" + aggregate.Name + "'";
@@ -367,7 +367,7 @@ internal sealed class DerivedMethodBuilder(Compilation compilation, INamedTypeSy
             return null;
         }
         var shape = Classify(result, out var element);
-        if (element is not INamedTypeSymbol { TypeKind: TypeKind.Class } elementType || elementType.SpecialType != SpecialType.None)
+        if (element is not INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Interface } elementType || elementType.SpecialType != SpecialType.None)
         {
             failure = "return type '" + method.ReturnType.ToDisplayString() + "' is not supported";
             return null;
@@ -376,7 +376,7 @@ internal sealed class DerivedMethodBuilder(Compilation compilation, INamedTypeSy
         ProjectionModel? projection = null;
         if (!SymbolEqualityComparer.Default.Equals(elementType, aggregate))
         {
-            projection = BuildProjection(elementType, out failure);
+            projection = BuildProjection(elementType, out var hidden, out failure);
             if (projection is null)
             {
                 return null;
@@ -386,9 +386,14 @@ internal sealed class DerivedMethodBuilder(Compilation compilation, INamedTypeSy
                 failure = "Distinct cannot be combined with [NullcoLock]";
                 return null;
             }
-            if (model.IsDistinct && model.Orders.FirstOrDefault(o => !projection.Paths.Contains(o.Path)) is { } hidden)
+            if (model.IsDistinct && hidden.Count > 0)
             {
-                failure = "a distinct query can be ordered only by the columns it returns, but '" + hidden.Path + "' is not one of them";
+                failure = "a distinct query must return every column of a nullable embedded object, but '" + hidden[0] + "' is not one of them";
+                return null;
+            }
+            if (model.IsDistinct && model.Orders.FirstOrDefault(o => !projection.Paths.Contains(o.Path)) is { } unread)
+            {
+                failure = "a distinct query can be ordered only by the columns it returns, but '" + unread.Path + "' is not one of them";
                 return null;
             }
         }
@@ -486,9 +491,115 @@ internal sealed class DerivedMethodBuilder(Compilation compilation, INamedTypeSy
                 ? (task.TypeArguments.Length == 1 ? task.TypeArguments[0] : null, true)
                 : (type, false);
 
-    private ProjectionModel? BuildProjection(INamedTypeSymbol dto, out string? failure)
+    /// <param name="hidden">埋め込みが null かどうかを調べるためだけに読む列。</param>
+    private ProjectionModel? BuildProjection(INamedTypeSymbol type, out List<string> hidden, out string? failure)
     {
-        var properties = AggregateSymbols.GetProperties(dto);
+        var paths = new List<string>();
+        hidden = new List<string>();
+        return BuildProjectionType(type, string.Empty, paths, hidden, out failure) is { } root
+            ? new ProjectionModel(new EquatableArray<string>(paths.ToArray()), root)
+            : null;
+    }
+
+    /// <param name="prefix">埋め込みを読む場合の <c>ShipTo.</c> のような path。</param>
+    private ProjectionTypeModel? BuildProjectionType(INamedTypeSymbol type, string prefix, List<string> paths, List<string> hidden, out string? failure)
+    {
+        var isInterface = type.TypeKind == TypeKind.Interface;
+        List<(string Name, ITypeSymbol Type)> members;
+        int argumentCount;
+        ProjectionImplementationModel? implementation = null;
+        if (isInterface)
+        {
+            if (ProjectionInterfaceAnalyzer.GetProperties(type, out failure) is not { } properties)
+            {
+                return null;
+            }
+            members = properties.Select(static p => (p.Name, p.Type)).ToList();
+            argumentCount = members.Count;
+            implementation = ProjectionInterfaceAnalyzer.CreateImplementation(type, properties);
+        }
+        else if (!TryGetDtoMembers(type, out members, out argumentCount, out failure))
+        {
+            return null;
+        }
+
+        var label = (isInterface ? "the interface member '" : "the DTO member '") + type.Name + ".";
+        var models = new List<ProjectionMemberModel>();
+        foreach (var (name, memberType) in members)
+        {
+            if (FindColumn(prefix, name) is { } column)
+            {
+                if (!SymbolEqualityComparer.Default.Equals(AggregateSymbols.StripNullable(column.Type), AggregateSymbols.StripNullable(memberType)))
+                {
+                    failure = label + name + "' has a different type from '" + aggregate.Name + "." + column.Path + "'";
+                    return null;
+                }
+                hidden.Remove(column.Path);
+                models.Add(new ProjectionMemberModel(name, AggregateSymbols.Display(memberType), ColumnIndex(column.Path), EntityModelBuilder.ToValue(memberType)));
+                continue;
+            }
+            if (FindEmbedded(prefix, name) is not { } embedded)
+            {
+                failure = label + name + "' has no matching column on '" + aggregate.Name + "'"
+                    + (prefix.Length == 0 && AggregateSymbols.GetProperties(aggregate).Any(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))
+                        ? " (a projection cannot read child tables or unmapped properties)"
+                        : string.Empty);
+                return null;
+            }
+            if (AggregateSymbols.StripNullable(memberType) is not INamedTypeSymbol { TypeKind: TypeKind.Interface or TypeKind.Class or TypeKind.Struct, SpecialType: SpecialType.None } nestedType)
+            {
+                failure = label + name + "' must be an interface, class or struct because '" + aggregate.Name + "." + embedded.Path + "' is an embedded object";
+                return null;
+            }
+            if (embedded.IsNullable && !AggregateSymbols.IsNullable(memberType) && (memberType.IsValueType || memberType.NullableAnnotation == NullableAnnotation.NotAnnotated))
+            {
+                failure = label + name + "' must be nullable because '" + aggregate.Name + "." + embedded.Path + "' can be null";
+                return null;
+            }
+            if (BuildProjectionType(nestedType, embedded.Path + ".", paths, hidden, out failure) is not { } nested)
+            {
+                return null;
+            }
+            var nullColumns = new List<int>();
+            if (embedded.IsNullable)
+            {
+                // 一部の列だけで判断すると、 集約では null でない埋め込みが null になることがある
+                foreach (var (path, _) in columns.Where(c => c.Path.StartsWith(embedded.Path + ".", StringComparison.Ordinal)))
+                {
+                    if (!paths.Contains(path))
+                    {
+                        hidden.Add(path);
+                    }
+                    nullColumns.Add(ColumnIndex(path));
+                }
+            }
+            models.Add(new ProjectionMemberModel(name, AggregateSymbols.Display(memberType), Nested: nested, NullColumns: new EquatableArray<int>(nullColumns.ToArray())));
+        }
+        if (models.Count == 0)
+        {
+            failure = "the DTO '" + type.Name + "' has no members to read";
+            return null;
+        }
+        failure = null;
+        return new ProjectionTypeModel(AggregateSymbols.Display(type), argumentCount, new EquatableArray<ProjectionMemberModel>(models.ToArray()), implementation);
+
+        int ColumnIndex(string path)
+        {
+            var index = paths.IndexOf(path);
+            if (index < 0)
+            {
+                index = paths.Count;
+                paths.Add(path);
+            }
+            return index;
+        }
+    }
+
+    /// <summary>constructor の引数を先頭に、 残りの書き込めるプロパティを後ろに並べる。</summary>
+    private static bool TryGetDtoMembers(INamedTypeSymbol dto, out List<(string Name, ITypeSymbol Type)> members, out int argumentCount, out string? failure)
+    {
+        members = new List<(string Name, ITypeSymbol Type)>();
+        argumentCount = 0;
         var constructor = dto.InstanceConstructors
             .Where(c => c.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal
                 && !(c.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(c.Parameters[0].Type, dto)))
@@ -497,55 +608,49 @@ internal sealed class DerivedMethodBuilder(Compilation compilation, INamedTypeSy
         if (constructor is null || dto.IsAbstract)
         {
             failure = "the DTO '" + dto.Name + "' has no accessible constructor";
-            return null;
+            return false;
         }
-        var members = constructor.Parameters.Select(p => (p.Name, p.Type)).ToList();
-        var argumentCount = members.Count;
-        members.AddRange(properties
-            .Where(p => p.SetMethod is { DeclaredAccessibility: Accessibility.Public or Accessibility.Internal }
-                && !members.Any(m => string.Equals(m.Name, p.Name, StringComparison.OrdinalIgnoreCase)))
-            .Select(p => (p.Name, p.Type)));
-
-        var paths = new List<string>();
-        foreach (var (name, type) in members)
+        members.AddRange(constructor.Parameters.Select(static p => (p.Name, p.Type)));
+        argumentCount = members.Count;
+        foreach (var property in AggregateSymbols.GetProperties(dto))
         {
-            if (FindColumn(name) is not { } column)
+            if (property.SetMethod is { DeclaredAccessibility: Accessibility.Public or Accessibility.Internal }
+                && !members.Any(m => string.Equals(m.Name, property.Name, StringComparison.OrdinalIgnoreCase)))
             {
-                failure = "the DTO member '" + dto.Name + "." + name + "' has no matching column on '" + aggregate.Name + "'";
-                return null;
+                members.Add((property.Name, property.Type));
             }
-            if (!SymbolEqualityComparer.Default.Equals(AggregateSymbols.StripNullable(column.Type), AggregateSymbols.StripNullable(type)))
-            {
-                failure = "the DTO member '" + dto.Name + "." + name + "' has a different type from '" + aggregate.Name + "." + column.Path + "'";
-                return null;
-            }
-            paths.Add(column.Path);
-        }
-        if (paths.Count == 0)
-        {
-            failure = "the DTO '" + dto.Name + "' has no members to read";
-            return null;
         }
         failure = null;
-        return new ProjectionModel(
-            AggregateSymbols.Display(dto),
-            new EquatableArray<string>(paths.ToArray()),
-            new EquatableArray<ValueTypeModel>(members.Select(m => EntityModelBuilder.ToValue(m.Type)).ToArray()),
-            argumentCount,
-            new EquatableArray<string>(members.Select(m => m.Name).ToArray()));
+        return true;
     }
 
-    private (string Path, ITypeSymbol Type)? FindColumn(string name)
+    private (string Path, ITypeSymbol Type)? FindColumn(string prefix, string name)
     {
         foreach (var column in columns)
         {
-            if (string.Equals(column.Path.Replace(".", string.Empty), name, StringComparison.OrdinalIgnoreCase))
+            if (Matches(column.Path, prefix, name))
             {
                 return column;
             }
         }
         return null;
     }
+
+    private (string Path, bool IsNullable)? FindEmbedded(string prefix, string name)
+    {
+        foreach (var embedded in embeddeds)
+        {
+            if (Matches(embedded.Path, prefix, name))
+            {
+                return embedded;
+            }
+        }
+        return null;
+    }
+
+    private static bool Matches(string path, string prefix, string name)
+        => path.StartsWith(prefix, StringComparison.Ordinal)
+            && string.Equals(path.Substring(prefix.Length).Replace(".", string.Empty), name, StringComparison.OrdinalIgnoreCase);
 
     private static LockMode FindLockMode(IMethodSymbol method)
         => AggregateSymbols.FindAttribute(method.GetAttributes(), "Lock") is { ConstructorArguments.Length: 1 } attribute

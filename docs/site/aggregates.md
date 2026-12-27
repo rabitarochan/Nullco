@@ -125,7 +125,7 @@ foreach (var order in orders)
 - 述語: `And`、 `Or`、 `Between`、 `LessThan(Equal)`、 `GreaterThan(Equal)`、 `Before`、 `After`、 `IsNull`、 `IsNotNull`、 `Like`、 `StartingWith`、 `EndingWith`、 `Containing`、 `Not`、 `In`、 `NotIn`、 `True`、 `False`、 `IgnoreCase`、 `AllIgnoreCase`
 - 修飾: `Distinct`、 `First` / `Top<n>`、 `OrderBy...Asc/Desc`
 - 引数: 値は並び順で述語に対応します。 `Sort`、 `PageRequest`、 `Limit`、 `CancellationToken` はどこに置いても構いません
-- 戻り値: 集約、 `List<T>` など、 配列、 `Page<T>`、 `Slice<T>`、 `IAsyncEnumerable<T>`、 列の一部だけを持つ DTO
+- 戻り値: 集約、 `List<T>` など、 配列、 `Page<T>`、 `Slice<T>`、 `IAsyncEnumerable<T>`、 列の一部だけを持つ DTO や interface ([必要な項目だけを読む](#必要な項目だけを読む))
 
 等価比較の引数が `null` なら `IS NULL` になります。 解釈できない名前はビルド時に NLC013 になります。
 
@@ -149,10 +149,52 @@ public partial Task<List<Order>> FindRawAsync(string customer);
 
 `Sort` と `Criteria` のプロパティ名は mapping と照合され、 一致しなければ例外になります。 SQL に文字列として埋め込まれることはなく、 値はすべて parameter で渡します。
 
-- `Distinct` は DTO を返すときに意味を持ちます。 並べ替えに使えるのは DTO に含まれる列だけで、 行ロックとは併用できません
+- `Distinct` は DTO や interface を返すときに意味を持ちます。 並べ替えに使えるのは返す型に含まれる列だけで、 行ロックとは併用できません
 - `In` の要素は 1 つずつ parameter になります。 SQL Server の上限は 1 文あたり 2100 個です。 ID での取得には、 自動で分割する `FindAllById` を使ってください
 - SQLite と dialect 未指定のとき、 行ロックの指定は無視されます
 - `LIKE` 系の大文字と小文字の区別は、 DB の照合順序に従います
+
+## 必要な項目だけを読む
+
+戻り値を DTO や interface にすると、 その型にある項目の列だけを SELECT します。 interface を実装する class は、 SQL と一緒にコンパイル時に生成されます。
+
+```csharp
+public interface IOrderView
+{
+    long Id { get; }
+    string Customer { get; }
+    ICityView ShipTo { get; }              // 埋め込みは入れ子の型で読める
+    string Label => $"{Id}: {Customer}";   // 実装のあるメンバーは列にならない
+
+    public interface ICityView { string City { get; } }
+}
+
+public sealed record OrderDestination(long Id, Address ShipTo);
+
+public interface IOrderRepository : IAsyncCrudRepository<Order, long>
+{
+    Task<List<IOrderView>> FindViewsByCustomerAsync(string customer);   // SELECT id, customer, ship_city
+    Task<List<OrderDestination>> FindAllDestinationsAsync();            // SELECT id, ship_street, ship_city
+}
+```
+
+迷ったら record を使ってください。 テストデータを `new` で作れます。 interface は、 `IHasCustomer` のような小さな interface を継承して項目を使い回すときや、 読み取り専用の形だけを公開したいときに向いています。
+
+- プロパティは、 名前と型が集約と一致する必要があります。 埋め込みの項目は、 `ShipToCity` のような平らな名前でも読めます
+- interface に書けるのは、 getter だけのプロパティと、 実装のあるメンバーです。 `set` や `init`、 実装のないメソッドがあると NLC013 になります
+- 集約で null になりうる埋め込みは、 `ICityView? BillTo` のように `?` を付けます。 null かどうかを集約と同じ基準で決めるため、 このときは埋め込みの全列を読みます
+- 子テーブルは読めません。 必要なときは集約を返してください
+- 集約が実装している interface を返す場合も、 集約ではなく、 必要な列だけを読んだ別の object になります
+- 実装つきのメンバーは C# の機能のため、 .NET Core 3.0 以降で使えます
+
+`[NullcoQuery]` も interface を返せます。 この場合は入れ子にできません。 列名は DTO と同じ規則で対応し、 実装できない interface は NLC023 になります。
+
+```csharp
+public interface ICustomerTotal { string Customer { get; } long Orders { get; } }
+
+[NullcoQuery("SELECT customer, COUNT(*) AS orders FROM orders GROUP BY customer")]
+public partial Task<List<ICustomerTotal>> CountByCustomerAsync();
+```
 
 ## 実行される SQL を確認する
 
@@ -263,6 +305,8 @@ domain event は、 保存の書き込みが確定してから発行します。
 | `@Transactional` | `NullcoTransaction` |
 | `@Column` を constructor なしの private field に適用 | setter、 init、 または constructor 引数が必要 (無ければ NLC020) |
 | converter (`JdbcCustomConversions`) | `INullcoTypeHandler<T>` |
-| interface projection、 SpEL、 MyBatis 連携、 Liquibase の changeset 生成 | 対応しない |
+| `@Value` を使う open projection | interface に実装つきのプロパティを書く |
+| `Class<T>` を渡す dynamic projection | 戻り値の型ごとにメソッドを分ける |
+| 子テーブルの projection、 SpEL、 MyBatis 連携、 Liquibase の changeset 生成 | 対応しない |
 
 埋め込みオブジェクトの中に関連は置けません。 repository class は generic や入れ子にできません。

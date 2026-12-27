@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Interface projections**: query methods can return an interface that lists only the properties you need. The generator writes the implementation and selects only those columns. Members with a body in the interface work as computed values. `[NullcoQuery]` methods can return such interfaces too.
+- Interface and DTO projections can read an embedded value as a nested interface, class or record, such as `record OrderDestination(long Id, Address ShipTo)`.
+- Diagnostic NLC023 reports an interface returned by `[NullcoQuery]` that cannot be implemented.
+
 ### Fixed
 
 - NLC005, NLC013, NLC018 and NLC020 can be turned off or changed in severity with `.editorconfig`, and turned off with `#pragma warning disable`. Previously only `NoWarn` and `.globalconfig` had an effect. Errors that point at a line of your code follow the same settings.

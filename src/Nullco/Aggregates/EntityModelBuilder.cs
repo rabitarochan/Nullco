@@ -23,6 +23,9 @@ internal sealed class EntityModelBuilder(Compilation compilation, INamedTypeSymb
     /// <summary>ルートの列。 key は <c>Address.City</c> 形式の path。 メソッド名クエリと projection の解決に使う。</summary>
     public List<(string Path, ITypeSymbol Type)> RootColumns { get; } = new();
 
+    /// <summary>ルートの埋め込み。 projection が入れ子の型で読むときの解決に使う。</summary>
+    public List<(string Path, bool IsNullable)> RootEmbeddeds { get; } = new();
+
     /// <summary>ルートの ID プロパティの型。</summary>
     public ITypeSymbol? RootIdType { get; private set; }
 
@@ -210,6 +213,10 @@ internal sealed class EntityModelBuilder(Compilation compilation, INamedTypeSymb
             if (isId && isRoot)
             {
                 RootIdType = AggregateSymbols.StripNullable(property.Type);
+            }
+            if (memberPath is not null)
+            {
+                RootEmbeddeds.Add((memberPath, isNullable));
             }
             var nested = Build(embeddedType, isEmbedded: true, memberPath, idRole || isId);
             if (nested is null)
