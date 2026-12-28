@@ -30,6 +30,14 @@ public partial class OracleBindingRepository(DbConnection connection)
 
     [NullcoQuery("SELECT id, title, status, category FROM articles WHERE category = :category AND status = :status ORDER BY id")]
     public partial Page<OrArticle> FindPage(string status, string category, int pageSize, int pageIndex);
+
+    [NullcoQuery("""
+        SELECT id, title, status, category FROM articles
+        WHERE status = @(status.Trim())
+        {{if ids is { Count: > 0 }}} AND id IN (@(ids.Select(id => id + 1))) {{/if}}
+        ORDER BY id
+        """)]
+    public partial List<OrArticle> FindNext(string status, IReadOnlyList<int>? ids);
 }
 
 [Collection("Oracle")]
@@ -56,5 +64,8 @@ public sealed class OracleParameterBindingTests(OracleContainerFixture fixture)
         Assert.Equal(second, Assert.Single(repository.Search("s2", null)));
         var page = repository.FindPage("s2", "c2", 10, 0);
         Assert.Equal((1, second), (page.TotalCount, page.Items.Single()));
+        Assert.Equal(second, Assert.Single(repository.FindNext(" s2 ", new[] { 0, 1 })));
+        Assert.Equal(second, Assert.Single(repository.FindNext(" s2 ", null)));
+        Assert.Empty(repository.FindNext(" s2 ", new[] { 0 }));
     }
 }

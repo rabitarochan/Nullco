@@ -12,11 +12,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Interface projections**: query methods can return an interface that lists only the properties you need. The generator writes the implementation and selects only those columns. Members with a body in the interface work as computed values. `[NullcoQuery]` methods can return such interfaces too.
 - Interface and DTO projections can read an embedded value as a nested interface, class or record, such as `record OrderDestination(long Id, Address ShipTo)`.
 - Diagnostic NLC023 reports an interface returned by `[NullcoQuery]` that cannot be implemented.
+- **C# expressions in `[NullcoQuery]`**: write `@(currentUser.Id)` or `@(clock.GetUtcNow().AddDays(-days))` in the SQL. Expressions can use method arguments, repository members and anything the file imports. They are type-checked at build time and always sent as SQL parameters. See [Expressions](docs/site/expressions.md).
+- `{{if …}}` accepts any C# condition, such as `{{if filter.Ids is { Count: > 0 }}}`. Existing conditions keep working.
+- Diagnostic NLC024 reports an expression that cannot be used, at its position in the SQL.
+
+### Changed
+
+- `@(` in the SQL of `[NullcoQuery]` now starts a C# expression. In `.sql` files it is an error (NLC024). If you use PostgreSQL's absolute value operator as `@(x)`, write `abs(x)` or `@ (x)` instead.
 
 ### Fixed
 
 - NLC005, NLC013, NLC018 and NLC020 can be turned off or changed in severity with `.editorconfig`, and turned off with `#pragma warning disable`. Previously only `NoWarn` and `.globalconfig` had an effect. Errors that point at a line of your code follow the same settings.
 - Async methods compile for .NET Framework and `netstandard2.0`. The generated code used `await using` on ADO.NET types that do not support it there (CS8417). It now uses `using` on those targets.
+- `IN (@list)` and `{@name}` are expanded in SQL that contains `{{if}}`. Previously they were sent to the database as written.
 
 ## [0.2.0-preview.1] - 2026-12-27
 

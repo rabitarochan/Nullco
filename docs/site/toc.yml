@@ -4,5 +4,7 @@
   href: getting-started.md
 - name: Aggregates
   href: aggregates.md
+- name: Expressions
+  href: expressions.md
 - name: API Reference
   href: api/

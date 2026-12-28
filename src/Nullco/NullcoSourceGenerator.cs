@@ -158,6 +158,7 @@ public class NullcoSourceGenerator : IIncrementalGenerator
         ReportDiagnostics(context, repositories.Select(static (repo, _) => repo.Diagnostics));
 
         var repositoriesWithOptions = repositories.Combine(optionsProvider);
+        ReportDiagnostics(context, repositoriesWithOptions.Select(static (pair, _) => FindUnsupportedExpressionTypes(pair.Left, pair.Right)));
 
         context.RegisterSourceOutput(repositoriesWithOptions, static (spc, pair) =>
         {
@@ -215,7 +216,7 @@ public class NullcoSourceGenerator : IIncrementalGenerator
                 return;
             }
 
-            var source = TypeNameShortener.Shorten(RepositoryEmitter.Emit(repo, dialect, options), repo.Namespace, repo.ReservedNames);
+            var source = TypeNameShortener.Shorten(RepositoryEmitter.Emit(repo, dialect, options), repo.Namespace, repo.ReservedNames, CollectExpressionTypes(repo));
 
             var hintName = string.IsNullOrEmpty(repo.Namespace)
                 ? $"{repo.ClassName}.g.cs"
@@ -236,6 +237,41 @@ public class NullcoSourceGenerator : IIncrementalGenerator
         context.RegisterSourceOutput(
             aggregateRepositories.Combine(optionsProvider),
             static (spc, pair) => EmitAggregateRepository(spc, pair.Left!, pair.Right));
+    }
+
+    /// <summary>SQL の <c>@(…)</c> のうち、 型 handler が無く DB に渡せない型の式を報告する。</summary>
+    private static EquatableArray<DiagnosticInfo> FindUnsupportedExpressionTypes(RepositoryModel repository, NullcoBuildOptions options)
+    {
+        List<DiagnosticInfo>? diagnostics = null;
+        foreach (var method in repository.Methods)
+        {
+            if (method.Expressions is not { } expressions)
+            {
+                continue;
+            }
+            foreach (var requirement in expressions.TypeRequirements)
+            {
+                if (options.TypeHandlers.Any(h => h.TargetTypeFullName == requirement.TypeFullName))
+                {
+                    continue;
+                }
+                (diagnostics ??= []).Add(new DiagnosticInfo(
+                    NullcoDiagnostics.Nlc024ExpressionInvalid,
+                    requirement.Location,
+                    new EquatableArray<string>(["@(" + requirement.Text + ")", "a value of type '" + requirement.TypeFullName + "' cannot be sent as a parameter; use one of its members, or add an INullcoTypeHandler for it"])));
+            }
+        }
+        return diagnostics is null ? EquatableArray<DiagnosticInfo>.Empty : new EquatableArray<DiagnosticInfo>(diagnostics.ToArray());
+    }
+
+    private static HashSet<string> CollectExpressionTypes(RepositoryModel repository)
+    {
+        var types = new HashSet<string>(System.StringComparer.Ordinal);
+        foreach (var method in repository.Methods)
+        {
+            if (method.Expressions is { } expressions) types.UnionWith(expressions.TypeNames);
+        }
+        return types;
     }
 
     /// <summary>
@@ -344,6 +380,20 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             ? EquatableArray<SqlToken>.Empty
             : new EquatableArray<SqlToken>(TokensArray(expandedSql));
         var newMethod = raw.Method with { Sql = expandedSql, SqlTokens = tokens };
+        // 型の検査に要る compilation をここでは使えない (使うと編集のたびに全 .sql を解析し直す)
+        foreach (var expression in SqlExpressionScanner.Scan(resolvedSql, options: null))
+        {
+            if (!expression.IsCondition)
+            {
+                raw = raw with
+                {
+                    BindDiagnostics = AppendDiagnostic(raw.BindDiagnostics, new DiagnosticInfo(
+                        NullcoDiagnostics.Nlc024ExpressionInvalid,
+                        raw.Method.Location,
+                        new EquatableArray<string>(["@(" + expression.Text + (expression.IsClosed ? ")" : string.Empty), "expressions are supported only in [NullcoQuery], not in .sql files"]))),
+                };
+            }
+        }
         // v3.2 PR#15: SQL に動的 WHERE DSL が含まれていて parse 失敗するなら NLC017 を後付け追加する。
         // QueryMethodParser.Parse 段では SQL が空 (file 未解決) のためチェックできず、 ここで再評価する。
         var dynamicDiag = TryBuildDynamicWhereSyntaxDiagnostic(raw.Method.MethodName, expandedSql, raw.Method.Location);

@@ -79,6 +79,10 @@ internal static class MethodEmitter
             // 改行で位置が変わるため、 cache 済みの token は使わない
             method = method with { Sql = SqlClauseFormatter.BreakClauses(method.Sql), SqlTokens = default };
         }
+        if (dialect is OracleDialect && method.Expressions is { } expressions)
+        {
+            method = method with { Sql = UseOraclePrefix(method.Sql, expressions), SqlTokens = default };
+        }
         EmitSqlFields(writer, method, dialect, options, locals, obs.SqlFieldName);
         EmitDynamicSqlComment(writer, method);
         switch (method.ReturnShape.Kind)
@@ -274,6 +278,40 @@ internal static class MethodEmitter
         return true;
     }
 
+    /// <summary>SQL を組み立てる前に、 parameter に渡す値と条件を local 変数に入れる。</summary>
+    private static void EmitPreamble(IndentedWriter writer, QueryMethodModel method)
+    {
+        EmitDerivedWrapPreamble(writer, method);
+        EmitExpressions(writer, method);
+    }
+
+    /// <summary>SQL の中の C# の式を 1 回ずつ評価する。 {{if}} の中だけで使う値は、 条件が成り立つときだけ評価する。</summary>
+    private static void EmitExpressions(IndentedWriter writer, QueryMethodModel method)
+    {
+        if (method.Expressions is not { } expressions)
+        {
+            return;
+        }
+        // 値の式は条件に左右されるため、 条件を先に評価する
+        foreach (var expression in expressions.Items.Where(static e => e.IsCondition))
+        {
+            writer.Write("var ").Write(expression.Name).Write(" = ").Write(expression.Code).WriteLine(";");
+        }
+        var gates = CollectBindingGates(method);
+        foreach (var expression in expressions.Items.Where(static e => !e.IsCondition))
+        {
+            writer.Write("var ").Write(expression.Name).Write(" = ");
+            if (gates.TryGetValue(expression.Name, out var gate) && gate is not null)
+            {
+                writer.Write(gate).Write(" ? ").Write(expression.Code).WriteLine(" : default;");
+            }
+            else
+            {
+                writer.Write(expression.Code).WriteLine(";");
+            }
+        }
+    }
+
     // v3.2 PR#10: StartsWith/EndsWith/Contains 述語の wrap 変数を method body 冒頭で emit する。
     // 例: var wrapNameStartsWith = (name ?? "") + "%"; (v3.4 hotfix-B 以降は letter 始まり、 Oracle bind 名規則準拠)
     // SQL リテラル連結 (||/+) を避けるため、 全 dialect で同一動作する C# 側 wrap 戦略を採用。
@@ -309,7 +347,7 @@ internal static class MethodEmitter
             WrapWithObservability(writer, method, obs, options, allowCatch: true, () =>
             {
                 EmitFactoryPreamble(writer, connection, factoryMemberName, isAsync, options);
-                EmitDerivedWrapPreamble(writer, method);
+                EmitPreamble(writer, method);
                 EmitCommandSetup(writer, method, dialect, connection, isAsync, options, obs);
                 EmitDbStatementTagIfEnabled(writer, options, obs, "cmd");
                 EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
@@ -373,7 +411,7 @@ internal static class MethodEmitter
             WrapWithObservability(writer, method, obs, options, allowCatch: true, () =>
             {
                 EmitFactoryPreamble(writer, connection, factoryMemberName, isAsync, options);
-                EmitDerivedWrapPreamble(writer, method);
+                EmitPreamble(writer, method);
                 EmitCommandSetup(writer, method, dialect, connection, isAsync, options, obs);
                 EmitDbStatementTagIfEnabled(writer, options, obs, "cmd");
                 EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
@@ -457,7 +495,7 @@ internal static class MethodEmitter
             {
                 EmitFactoryPreamble(writer, connection, factoryMemberName, isAsync, options);
                 EmitOrderByWarnings(writer, method, options, obs);
-                EmitDerivedWrapPreamble(writer, method);
+                EmitPreamble(writer, method);
                 EmitCommandSetup(writer, method, dialect, connection, isAsync, options, obs);
                 EmitDbStatementTagIfEnabled(writer, options, obs, "cmd");
                 EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
@@ -510,7 +548,7 @@ internal static class MethodEmitter
             {
                 EmitFactoryPreamble(writer, connection, factoryMemberName, isAsync, options);
                 EmitOrderByWarnings(writer, method, options, obs);
-                EmitDerivedWrapPreamble(writer, method);
+                EmitPreamble(writer, method);
                 EmitCommandSetup(writer, method, dialect, connection, isAsync, options, obs);
                 EmitDbStatementTagIfEnabled(writer, options, obs, "cmd");
                 EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
@@ -570,7 +608,7 @@ internal static class MethodEmitter
             {
                 EmitFactoryPreamble(writer, connection, factoryMemberName, isAsync, options);
                 EmitOrderByWarnings(writer, method, options, obs);
-                EmitDerivedWrapPreamble(writer, method);
+                EmitPreamble(writer, method);
                 EmitListSetup(writer, method, rewrite, dialect, obs.Locals);
                 EmitDynamicSqlSetup(writer, method, rewrite, obs.Locals);
                 EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
@@ -664,7 +702,7 @@ internal static class MethodEmitter
             {
                 EmitFactoryPreamble(writer, connection, factoryMemberName, isAsync: true, options);
                 EmitOrderByWarnings(writer, method, options, obs);
-                EmitDerivedWrapPreamble(writer, method);
+                EmitPreamble(writer, method);
                 EmitCommandSetup(writer, method, dialect, connection, isAsync: true, options, obs);
                 EmitDbStatementTagIfEnabled(writer, options, obs, "cmd");
                 EmitOpenConnection(writer, connection, isAsync: true, ctVar, awaitSuffix);
@@ -929,6 +967,20 @@ internal static class MethodEmitter
         writer.WriteLine(";");
     }
 
+    /// <summary>式は dialect が決まる前に <c>@name</c> へ置き換えてある。 Oracle は <c>@</c> の parameter を受け付けないため <c>:name</c> に直す。</summary>
+    private static string UseOraclePrefix(string sql, QueryExpressionSet expressions)
+    {
+        var characters = sql.ToCharArray();
+        foreach (var token in SqlTokenizer.Tokenize(sql))
+        {
+            if (token.Kind == SqlTokenKind.Placeholder && token.Text[0] == '@' && expressions.ParameterNames.Contains(token.Text.Substring(1)))
+            {
+                characters[token.Position] = ':';
+            }
+        }
+        return new string(characters);
+    }
+
     /// <summary>{{if}} を含む SQL は断片に分かれるため、 元の SQL を comment に残す。</summary>
     private static void EmitDynamicSqlComment(IndentedWriter writer, QueryMethodModel method)
     {
@@ -936,8 +988,17 @@ internal static class MethodEmitter
         {
             return;
         }
+        var sql = method.Sql;
+        if (method.Expressions is { } expressions)
+        {
+            foreach (var condition in expressions.Items.Where(static e => e.IsCondition))
+            {
+                sql = sql.Replace(DynamicSqlParser.NamedConditionMarker + condition.Name + "}", condition.Text + "}")
+                    .Replace(DynamicSqlParser.NamedConditionMarker + condition.Name + " ", condition.Text + " ");
+            }
+        }
         writer.WriteLine("// 条件で変わる SQL:");
-        foreach (var line in method.Sql.Split(['\n', '\r', '\u0085', '\u2028', '\u2029'], System.StringSplitOptions.RemoveEmptyEntries))
+        foreach (var line in sql.Split(['\n', '\r', '\u0085', '\u2028', '\u2029'], System.StringSplitOptions.RemoveEmptyEntries))
         {
             writer.WriteLine("//   " + line);
         }
@@ -1099,6 +1160,7 @@ internal static class MethodEmitter
     private static void EmitListSetup(IndentedWriter writer, QueryMethodModel method, SqlRewriteResult rewrite, IDialect dialect, LocalNames locals)
     {
         var declared = new HashSet<string>(System.StringComparer.Ordinal);
+        var gates = CollectBindingGates(method);
         foreach (var expansion in rewrite.Expansions)
         {
             var name = expansion.ParamName;
@@ -1107,14 +1169,15 @@ internal static class MethodEmitter
                 continue;
             }
             var list = locals[name + "List"];
-            writer.Write("var ").Write(list).Write(" = ").Write(name)
-                  .Write(" as global::System.Collections.Generic.IReadOnlyList<").Write(ExtractElementType(parameter.TypeFullName)).Write(">")
-                  .Write(" ?? global::System.Linq.Enumerable.ToList(").Write(name).WriteLine(");");
-            if (!rewrite.HasDynamicWhere)
-            {
-                writer.Write("var ").Write(locals[name + "Names"]).Write(" = global::Nullco.Abstractions.NullcoDbParameter.ListNames(")
-                      .Write(SqlLiteralWriter.Escape(dialect.ParameterPrefix + name + "_")).Write(", ").Write(list).WriteLine(".Count);");
-            }
+            var elementType = ExtractElementType(parameter.TypeFullName);
+            // {{if}} の中だけで使う collection は、 条件が成り立たなければ空にして parameter を渡さない
+            var gate = gates.TryGetValue(name, out var condition) ? condition : null;
+            writer.Write("var ").Write(list).Write(" = ").Write(gate is null ? string.Empty : gate + " ? ").Write(name)
+                  .Write(" as global::System.Collections.Generic.IReadOnlyList<").Write(elementType).Write(">")
+                  .Write(" ?? global::System.Linq.Enumerable.ToList(").Write(name).Write(")")
+                  .Write(gate is null ? string.Empty : " : new global::System.Collections.Generic.List<" + elementType + ">()").WriteLine(";");
+            writer.Write("var ").Write(locals[name + "Names"]).Write(" = global::Nullco.Abstractions.NullcoDbParameter.ListNames(")
+                  .Write(SqlLiteralWriter.Escape(dialect.ParameterPrefix + name + "_")).Write(", ").Write(list).WriteLine(".Count);");
         }
     }
 
@@ -1128,15 +1191,14 @@ internal static class MethodEmitter
         }
     }
 
-    /// <summary>SQL の断片を __sb に追加する。 独自の命名規則で変換する名前は、 実行時の変換を挟む。</summary>
-    private static void EmitSbAppendWithSentinels(IndentedWriter writer, LocalNames locals, string fragment)
+    /// <summary>SQL の断片を __sb に追加する。 IN 句の parameter 名、 {@name} の断片、 独自の命名規則で変換する名前は、 実行時の値を挟む。</summary>
+    private static void EmitSbAppend(IndentedWriter writer, QueryMethodModel method, LocalNames locals, string fragment)
     {
         if (string.IsNullOrEmpty(fragment)) return;
         writer.Write(locals["sql"]);
-        foreach (var part in SplitSentinels(fragment))
+        foreach (var part in SplitSql(fragment, SqlRewriter.Analyze(fragment, method.Parameters), locals, fragment.Length))
         {
-            var value = SqlLiteralWriter.Escape(part.Value);
-            writer.Write(".Append(").Write(part.IsLiteral ? value : "__NullcoName(" + value + ")").Write(")");
+            writer.Write(".Append(").Write(part.IsExpression ? part.Value : SqlLiteralWriter.Escape(part.Value)).Write(")");
         }
         writer.WriteLine(";");
     }
@@ -1223,10 +1285,7 @@ internal static class MethodEmitter
             if (b.Kind == DynamicBlockKind.Static)
             {
                 if (string.IsNullOrEmpty(b.Text)) continue;
-                // 静的 block でも IN 句 expansion / structural fragment が含まれうるが、
-                // v3.2 範囲では「動的 WHERE と IN/structural の共存」は最小サポートとし、
-                // ここでは literal Append (Custom NamingConvention の sentinel は展開する)。
-                EmitSbAppendWithSentinels(writer, locals, b.Text);
+                EmitSbAppend(writer, method, locals, b.Text);
             }
             else // If
             {
@@ -1235,7 +1294,7 @@ internal static class MethodEmitter
                 {
                     if (!string.IsNullOrEmpty(b.Text))
                     {
-                        EmitSbAppendWithSentinels(writer, locals, b.Text);
+                        EmitSbAppend(writer, method, locals, b.Text);
                     }
                 }
                 if (b.ElseText is not null)
@@ -1245,7 +1304,7 @@ internal static class MethodEmitter
                     {
                         if (b.ElseText.Length > 0)
                         {
-                            EmitSbAppendWithSentinels(writer, locals, b.ElseText);
+                            EmitSbAppend(writer, method, locals, b.ElseText);
                         }
                     }
                 }
@@ -1264,6 +1323,8 @@ internal static class MethodEmitter
         {
             case BoolExprComparison c:
                 return EmitDynamicConditionExpression(c.Condition);
+            case BoolExprNamed named:
+                return named.Name;
             case BoolExprNot n:
                 return "!(" + EmitDynamicBoolExpression(n.Operand) + ")";
             case BoolExprAnd a:
@@ -1312,42 +1373,7 @@ internal static class MethodEmitter
     /// </summary>
     private static void EmitDynamicAwareParameterBinding(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string cmdVar, NullcoBuildOptions options)
     {
-        var template = DynamicSqlParser.Parse(method.Sql);
-        // placeholder → 出現位置 (Static / If-then / If-else) を収集
-        var staticPlaceholders = new System.Collections.Generic.HashSet<string>(System.StringComparer.Ordinal);
-        // {{if}} ブロック単位の出現追跡。 ph → list of (BoolExpr, isElseBranch)
-        var ifOccurrences = new System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<(BoolExpr Expr, bool InElse)>>(System.StringComparer.Ordinal);
-
-        for (var i = 0; i < template.Blocks.Count; i++)
-        {
-            var b = template.Blocks[i];
-            if (b.Kind == DynamicBlockKind.Static)
-            {
-                if (string.IsNullOrEmpty(b.Text)) continue;
-                foreach (var ph in SqlTokenizer.ExtractPlaceholderNames(b.Text))
-                {
-                    staticPlaceholders.Add(ph);
-                }
-            }
-            else // If
-            {
-                if (!string.IsNullOrEmpty(b.Text))
-                {
-                    foreach (var ph in SqlTokenizer.ExtractPlaceholderNames(b.Text))
-                    {
-                        AddOccurrence(ifOccurrences, ph, b.BoolExpression!, inElse: false);
-                    }
-                }
-                if (!string.IsNullOrEmpty(b.ElseText))
-                {
-                    foreach (var ph in SqlTokenizer.ExtractPlaceholderNames(b.ElseText!))
-                    {
-                        AddOccurrence(ifOccurrences, ph, b.BoolExpression!, inElse: true);
-                    }
-                }
-            }
-        }
-
+        var gates = CollectBindingGates(method);
         foreach (var p in FilterBindableParameters(method.Parameters))
         {
             // structural fragment / page magic / collection は元の経路任せ。
@@ -1362,35 +1388,44 @@ internal static class MethodEmitter
                 continue;
             }
 
-            if (staticPlaceholders.Contains(p.Name))
+            // どこにも出現しない引数 (NLC005 で別途診断される) は条件なしで渡す
+            if (!gates.TryGetValue(p.Name, out var gate) || gate is null)
             {
                 ParameterBindingEmitter.Emit(writer, new[] { p }, dialect, cmdVar, options);
                 continue;
             }
-
-            if (ifOccurrences.TryGetValue(p.Name, out var occList) && occList.Count > 0)
+            writer.Write("if (").Write(gate).WriteLine(")");
+            using (writer.BeginBlock())
             {
-                var gate = BuildBindingGateExpression(occList);
-                if (gate is null)
-                {
-                    // gate なし (常に true 相当) — 無条件 bind
-                    ParameterBindingEmitter.Emit(writer, new[] { p }, dialect, cmdVar, options);
-                }
-                else
-                {
-                    writer.Write("if (").Write(gate).WriteLine(")");
-                    using (writer.BeginBlock())
-                    {
-                        ParameterBindingEmitter.Emit(writer, new[] { p }, dialect, cmdVar, options);
-                    }
-                }
-            }
-            else
-            {
-                // どこにも出現しない (= 純粋に未使用 — NLC005 で別途診断される) → 既存通り bind
                 ParameterBindingEmitter.Emit(writer, new[] { p }, dialect, cmdVar, options);
             }
         }
+    }
+
+    /// <summary>SQL に現れる placeholder ごとに、 使われる条件を C# の式で返す。 いつも使われるなら null。</summary>
+    private static Dictionary<string, string?> CollectBindingGates(QueryMethodModel method)
+    {
+        var gates = new Dictionary<string, string?>(System.StringComparer.Ordinal);
+        if (!DynamicSqlParser.ContainsDynamicSyntax(method.Sql))
+        {
+            return gates;
+        }
+        var occurrences = new Dictionary<string, List<(BoolExpr Expr, bool InElse)>>(System.StringComparer.Ordinal);
+        foreach (var block in DynamicSqlParser.Parse(method.Sql).Blocks)
+        {
+            if (block.Kind == DynamicBlockKind.Static)
+            {
+                foreach (var name in SqlTokenizer.ExtractPlaceholderNames(block.Text)) gates[name] = null;
+                continue;
+            }
+            foreach (var name in SqlTokenizer.ExtractPlaceholderNames(block.Text)) AddOccurrence(occurrences, name, block.BoolExpression!, inElse: false);
+            foreach (var name in SqlTokenizer.ExtractPlaceholderNames(block.ElseText ?? string.Empty)) AddOccurrence(occurrences, name, block.BoolExpression!, inElse: true);
+        }
+        foreach (var pair in occurrences)
+        {
+            if (!gates.ContainsKey(pair.Key)) gates.Add(pair.Key, BuildBindingGateExpression(pair.Value));
+        }
+        return gates;
     }
 
     private static void AddOccurrence(
@@ -1445,7 +1480,8 @@ internal static class MethodEmitter
                 return null;
             }
             var emitted = EmitDynamicBoolExpression(expr);
-            perOccurrenceGates.Add(hasElse ? "!(" + emitted + ")" : "(" + emitted + ")");
+            var operand = expr is BoolExprNamed ? emitted : "(" + emitted + ")";
+            perOccurrenceGates.Add(hasElse ? "!" + operand : operand);
         }
 
         if (perOccurrenceGates.Count == 0) return null;
@@ -1551,7 +1587,7 @@ internal static class MethodEmitter
         return "object";
     }
 
-    private static bool IsPrimitiveTypeKeyword(string s) => s is "int" or "long" or "short" or "byte" or "bool"
+    private static bool IsPrimitiveTypeKeyword(string s) => s.TrimEnd('?') is "int" or "long" or "short" or "byte" or "bool"
         or "string" or "decimal" or "double" or "float" or "char" or "sbyte" or "ushort" or "uint" or "ulong" or "object";
 
     private static void EmitOpenConnection(IndentedWriter writer, string connection, bool isAsync, string ctVar, string awaitSuffix)

@@ -112,6 +112,7 @@ public partial class OrderRepository(DbConnection connection) : IOrderRepository
 
 - [Getting Started](docs/site/getting-started.md) — minimal setup walkthrough
 - [Aggregates](docs/site/aggregates.md) — repositories in the style of Spring Data JDBC
+- [Expressions](docs/site/expressions.md) — C# expressions as query values and conditions
 - [Design docs](docs/design/) — design notes (v1 / v2 / v3 / v4)
 - [ADR](docs/adr/) — architectural decision records
 - [CHANGELOG](CHANGELOG.md)
