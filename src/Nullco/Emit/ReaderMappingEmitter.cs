@@ -18,11 +18,16 @@ internal static class ReaderMappingEmitter
             EntityConstructionMode.CtorAndProps => ctorArgCount ?? CountConstructorArguments(entity),
             _ => 0,
         };
+        if (entity.ConstructionMode == EntityConstructionMode.SingleValue)
+        {
+            writer.Write(BuildReadExpression(columns[0], ordinals[0], readerVarName, dialect, options));
+            return;
+        }
 
         // 1 行に 1 列ずつ書き、 SQL の列と見比べられるようにする
         writer.Write("new ").Write(entity.Implementation is { } implementation
             ? RepositoryEmitter.ProjectionsClass + "." + implementation.Name
-            : "global::" + entity.TypeFullName);
+            : TypeName(entity));
         if (argumentCount > 0 || columns.Length == 0)
         {
             writer.Write("(");
@@ -60,9 +65,19 @@ internal static class ReaderMappingEmitter
         writer.Write("}");
     }
 
+    /// <summary>1 行を読んだ結果の型。</summary>
+    public static string TypeName(EntityShapeModel entity)
+        => entity.ConstructionMode == EntityConstructionMode.SingleValue
+            ? FormatTypeArgument(entity.TypeFullName) + (entity.Columns[0].IsNullable ? "?" : string.Empty)
+            : "global::" + entity.TypeFullName;
+
     /// <summary>列番号を入れる local 変数の名前 (<c>UserName</c> なら <c>userNameColumn</c>)。 <paramref name="reserved"/> とは重ならない。</summary>
     public static IReadOnlyList<string> OrdinalNames(EntityShapeModel entity, IEnumerable<string> reserved)
     {
+        if (entity.ConstructionMode == EntityConstructionMode.SingleValue)
+        {
+            return ["0"];
+        }
         var used = new HashSet<string>(reserved, System.StringComparer.Ordinal);
         var names = new List<string>(entity.Columns.Length);
         foreach (var column in entity.Columns)
@@ -140,8 +155,39 @@ internal static class ReaderMappingEmitter
                 }
             }
         }
-        // Fallback: pick a Get* method from the legacy ReaderMethodMap.
-        return reader + "." + GetReaderMethod(col.MemberTypeFullName) + "(" + oVar + ")";
+        if (ReaderMethodMap.TryGetValue(col.MemberTypeFullName, out var method))
+        {
+            return reader + "." + method + "(" + oVar + ")";
+        }
+        return ReadUnsigned(col.MemberTypeFullName, reader, oVar)
+            ?? reader + ".GetFieldValue<" + FormatTypeArgument(col.MemberTypeFullName) + ">(" + oVar + ")";
+    }
+
+    /// <summary>DB に無い整数型。 どの幅の列でも読めるように、 driver が返した値を変換する。</summary>
+    private static string? ReadUnsigned(string typeFullName, string reader, string ordinal)
+    {
+        var method = typeFullName switch
+        {
+            "sbyte" => "ToSByte",
+            "ushort" => "ToUInt16",
+            "uint" => "ToUInt32",
+            "ulong" => "ToUInt64",
+            _ => null,
+        };
+        return method is null ? null : "global::System.Convert." + method + "(" + reader + ".GetValue(" + ordinal + "), global::System.Globalization.CultureInfo.InvariantCulture)";
+    }
+
+    /// <summary>生成コードに書く型の名前。 keyword や配列にはそのまま、 それ以外には <c>global::</c> を付ける。</summary>
+    internal static string FormatTypeArgument(string typeFullName)
+        => typeFullName.StartsWith("global::", System.StringComparison.Ordinal) || typeFullName.IndexOf('.') < 0 && IsKeyword(typeFullName)
+            ? typeFullName
+            : "global::" + typeFullName;
+
+    private static bool IsKeyword(string typeFullName)
+    {
+        var end = typeFullName.IndexOfAny(['[', '?']);
+        return (end < 0 ? typeFullName : typeFullName.Substring(0, end)) is "bool" or "byte" or "sbyte" or "char" or "short" or "ushort" or "int" or "uint"
+            or "long" or "ulong" or "float" or "double" or "decimal" or "string" or "object";
     }
 
     internal static string? TryBuildStorageKindExpression(EntityColumnBinding col, string oVar, string reader, TypeStorageKind kind)
@@ -155,23 +201,15 @@ internal static class ReaderMappingEmitter
                 if (col.IsEnum)
                 {
                     // v3.0 N-1: enum underlying ごとに Get* を出し分ける。 long/byte/short 等の overflow を防ぐ。
-                    // ulong/uint/ushort は DbDataReader が直接の Get メソッドを持たないため GetFieldValue<T> に倒す。
                     var underlying = col.EnumUnderlyingTypeFullName ?? "int";
-                    var (getExpr, needsObjectCast) = underlying switch
+                    var value = ReadUnsigned(underlying, reader, oVar) ?? reader + underlying switch
                     {
-                        "byte" => (reader + ".GetByte(" + oVar + ")", false),
-                        "sbyte" => (reader + ".GetFieldValue<sbyte>(" + oVar + ")", false),
-                        "short" => (reader + ".GetInt16(" + oVar + ")", false),
-                        "ushort" => (reader + ".GetFieldValue<ushort>(" + oVar + ")", false),
-                        "int" => (reader + ".GetInt32(" + oVar + ")", false),
-                        "uint" => (reader + ".GetFieldValue<uint>(" + oVar + ")", false),
-                        "long" => (reader + ".GetInt64(" + oVar + ")", false),
-                        "ulong" => (reader + ".GetFieldValue<ulong>(" + oVar + ")", false),
-                        _ => (reader + ".GetInt32(" + oVar + ")", false),
-                    };
-                    // enum 直接キャスト ((MyEnum)(byte)) で underlying を保つ
-                    _ = needsObjectCast;
-                    return "(global::" + col.MemberTypeFullName + ")" + getExpr;
+                        "byte" => ".GetByte(",
+                        "short" => ".GetInt16(",
+                        "long" => ".GetInt64(",
+                        _ => ".GetInt32(",
+                    } + oVar + ")";
+                    return "(global::" + col.MemberTypeFullName + ")" + value;
                 }
                 if (col.MemberTypeFullName is "bool" or "System.Boolean")
                 {
@@ -186,14 +224,16 @@ internal static class ReaderMappingEmitter
                     case "System.DateOnly":
                         return "global::System.DateOnly.ParseExact(" + reader + ".GetString(" + oVar + "), \"yyyy-MM-dd\", global::System.Globalization.CultureInfo.InvariantCulture)";
                     case "System.TimeOnly":
-                        return "global::System.TimeOnly.ParseExact(" + reader + ".GetString(" + oVar + "), \"HH:mm:ss.fffffff\", global::System.Globalization.CultureInfo.InvariantCulture)";
+                        // SQLite の time() は小数部の無い HH:mm:ss を返す
+                        return "global::System.TimeOnly.Parse(" + reader + ".GetString(" + oVar + "), global::System.Globalization.CultureInfo.InvariantCulture)";
                     case "System.DateTimeOffset":
                         return "global::System.DateTimeOffset.Parse(" + reader + ".GetString(" + oVar + "), global::System.Globalization.CultureInfo.InvariantCulture, global::System.Globalization.DateTimeStyles.RoundtripKind)";
                     case "System.DateTime":
                         return "global::System.DateTime.Parse(" + reader + ".GetString(" + oVar + "), global::System.Globalization.CultureInfo.InvariantCulture, global::System.Globalization.DateTimeStyles.RoundtripKind)";
                     case "decimal":
                     case "System.Decimal":
-                        return "decimal.Parse(" + reader + ".GetString(" + oVar + "), global::System.Globalization.CultureInfo.InvariantCulture)";
+                        // SQLite が数値で保存した小さい値は 1.0e-05 の形になる
+                        return "decimal.Parse(" + reader + ".GetString(" + oVar + "), global::System.Globalization.NumberStyles.Float, global::System.Globalization.CultureInfo.InvariantCulture)";
                     case "char":
                     case "System.Char":
                         // v3.4 PR#23 Bug 1 (N-9): DB 側が "" (空文字) を返した時に [0] で
@@ -203,6 +243,10 @@ internal static class ReaderMappingEmitter
                     default:
                         return null;
                 }
+            case TypeStorageKind.DateTimeStored:
+                return col.MemberTypeFullName is "System.DateOnly"
+                    ? "global::System.DateOnly.FromDateTime(" + reader + ".GetDateTime(" + oVar + "))"
+                    : "global::System.TimeOnly.FromTimeSpan(" + reader + ".GetFieldValue<global::System.TimeSpan>(" + oVar + "))";
             case TypeStorageKind.BlobStored:
                 if (col.MemberTypeFullName is "System.Byte[]" or "byte[]")
                 {
@@ -239,17 +283,6 @@ internal static class ReaderMappingEmitter
         ["System.DateTime"] = "GetDateTime",
         ["System.Guid"] = "GetGuid",
     };
-
-    private static string GetReaderMethod(string typeFullName)
-    {
-        if (ReaderMethodMap.TryGetValue(typeFullName, out var method))
-        {
-            return method;
-        }
-        // Fallback: unknown types would normally require a GetValue + cast at the call site,
-        // but v1 only supports primitives + string. Return the generic GetValue.
-        return "GetValue";
-    }
 
     /// <summary>
     /// v3.0 H-7: TypeHandlers から column の MemberTypeFullName と一致する handler を発見し、 TargetTypeFullName を返す。

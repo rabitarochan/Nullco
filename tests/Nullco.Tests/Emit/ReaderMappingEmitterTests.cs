@@ -167,7 +167,7 @@ public class ReaderMappingEmitterTests
     }
 
     [Fact]
-    public void Sqlite_reader_for_TimeOnly_uses_ParseExact_HHmmssfffffff()
+    public void Sqlite_reader_for_TimeOnly_accepts_any_number_of_fraction_digits()
     {
         var writer = new IndentedWriter();
         var entity = Entity("Sample.X", EntityConstructionMode.PositionalRecord,
@@ -176,7 +176,7 @@ public class ReaderMappingEmitterTests
         ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance);
 
         var output = writer.ToString();
-        Assert.Contains("global::System.TimeOnly.ParseExact(reader.GetString(tColumn), \"HH:mm:ss.fffffff\", global::System.Globalization.CultureInfo.InvariantCulture)", output);
+        Assert.Contains("global::System.TimeOnly.Parse(reader.GetString(tColumn), global::System.Globalization.CultureInfo.InvariantCulture)", output);
     }
 
     [Fact]
@@ -225,7 +225,7 @@ public class ReaderMappingEmitterTests
 
         ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance);
 
-        Assert.Contains("decimal.Parse(reader.GetString(pColumn), global::System.Globalization.CultureInfo.InvariantCulture)", writer.ToString());
+        Assert.Contains("decimal.Parse(reader.GetString(pColumn), global::System.Globalization.NumberStyles.Float, global::System.Globalization.CultureInfo.InvariantCulture)", writer.ToString());
     }
 
     [Fact]

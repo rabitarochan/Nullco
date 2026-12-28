@@ -147,17 +147,14 @@ internal static class QueryMethodParser
             || returnShape.Kind == ReturnShapeKind.AsyncEnumerable
             || returnShape.Kind == ReturnShapeKind.PageOfEntity)
         {
-            var entityType = UnwrapEntityType(method.ReturnType, returnShape, compilation);
-            if (entityType is not null)
+            var entityType = UnwrapEntityType(method.ReturnType, compilation);
+            entity = EntityShapeAnalyzer.Analyze(entityType, compilation);
+            if (AppendProjectionInterfaceDiagnostics(entityType, location, preDiagnostics))
             {
-                entity = EntityShapeAnalyzer.Analyze(entityType, compilation);
-                if (AppendProjectionInterfaceDiagnostics(entityType, location, preDiagnostics))
-                {
-                    entity = null;
-                }
-                returnsAggregate = AggregateSymbols.TryGetAggregate(containingType) is { } contract
-                    && SymbolEqualityComparer.Default.Equals(contract.Aggregate, entityType);
+                entity = null;
             }
+            returnsAggregate = AggregateSymbols.TryGetAggregate(containingType) is { } contract
+                && SymbolEqualityComparer.Default.Equals(contract.Aggregate, entityType);
         }
 
         if (entity is { } shape && !returnsAggregate && !string.IsNullOrWhiteSpace(sql))
@@ -286,17 +283,14 @@ internal static class QueryMethodParser
             || returnShape.Kind == ReturnShapeKind.Collection
             || returnShape.Kind == ReturnShapeKind.AsyncEnumerable)
         {
-            var entityType = UnwrapEntityType(method.ReturnType, returnShape, compilation);
-            if (entityType is not null)
+            var entityType = UnwrapEntityType(method.ReturnType, compilation);
+            entity = EntityShapeAnalyzer.Analyze(entityType, compilation);
+            if (AppendProjectionInterfaceDiagnostics(entityType, location, preDiagnostics))
             {
-                entity = EntityShapeAnalyzer.Analyze(entityType, compilation);
-                if (AppendProjectionInterfaceDiagnostics(entityType, location, preDiagnostics))
-                {
-                    entity = null;
-                }
-                returnsAggregate = AggregateSymbols.TryGetAggregate(containingType) is { } contract
-                    && SymbolEqualityComparer.Default.Equals(contract.Aggregate, entityType);
+                entity = null;
             }
+            returnsAggregate = AggregateSymbols.TryGetAggregate(containingType) is { } contract
+                && SymbolEqualityComparer.Default.Equals(contract.Aggregate, entityType);
         }
 
         // v3.2 PR#14: MultipleResultSetTuple では各 element 型を個別に EntityShapeAnalyzer で解析する。
@@ -602,6 +596,10 @@ internal static class QueryMethodParser
         LocationInfo? location,
         List<DiagnosticInfo> diagnostics)
     {
+        if (entity.ConstructionMode == EntityConstructionMode.SingleValue)
+        {
+            return;
+        }
         var projection = SelectProjectionAnalyzer.Analyze(sqlTokens);
         if (projection.IsSelectStar || projection.ColumnNames.Count == 0)
         {
@@ -717,18 +715,8 @@ internal static class QueryMethodParser
         return false;
     }
 
-    internal static ITypeSymbol? UnwrapEntityType(ITypeSymbol returnType, ReturnShape shape, Compilation compilation)
+    internal static ITypeSymbol UnwrapEntityType(ITypeSymbol returnType, Compilation compilation)
     {
-        // shape.ElementType (fully-qualified, no global::) を信用してシンボルを再解決
-        if (!string.IsNullOrEmpty(shape.ElementType))
-        {
-            var fromShape = compilation.GetTypeByMetadataName(shape.ElementType);
-            if (fromShape is not null)
-            {
-                return fromShape;
-            }
-        }
-
         var taskT = compilation.GetTypeByMetadataName("System.Threading.Tasks.Task`1");
         var valueTaskT = compilation.GetTypeByMetadataName("System.Threading.Tasks.ValueTask`1");
 
@@ -765,7 +753,7 @@ internal static class QueryMethodParser
                     or "System.Collections.Generic.IAsyncEnumerable<T>"
                     or "Nullco.Abstractions.Page<T>")
                 {
-                    return named.TypeArguments[0].WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+                    return named.TypeArguments[0];
                 }
             }
         }

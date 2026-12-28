@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **C# expressions in `[NullcoQuery]`**: write `@(currentUser.Id)` or `@(clock.GetUtcNow().AddDays(-days))` in the SQL. Expressions can use method arguments, repository members and anything the file imports. They are type-checked at build time and always sent as SQL parameters. See [Expressions](docs/site/expressions.md).
 - `{{if …}}` accepts any C# condition, such as `{{if filter.Ids is { Count: > 0 }}}`. Existing conditions keep working.
 - Diagnostic NLC024 reports an expression that cannot be used, at its position in the SQL.
+- `[NullcoQuery]` methods can return a list, page or `IAsyncEnumerable` of single values, such as `List<int>` or `Page<string?>`. A single `Guid`, enum, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan` or `byte[]` can be returned too.
 
 ### Changed
 
@@ -22,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A method whose return type is a non-nullable class, such as `User Get(int id)`, throws `InvalidOperationException` when no row is found. Previously it returned `null` despite its type. Declare `User?` to get `null`.
 - A public settable property in the body of a positional record is now read as a column. Previously it silently kept its default value. Mark it with `[NullcoTransient]` if it is not a column. Collections are skipped.
 - `SELECT *` followed by more columns, or combined with other column lists by `UNION`, is sent as written instead of being partly expanded.
+- `[NullcoQuery]` methods send and read `DateOnly` and `TimeOnly` as date and time values on PostgreSQL, SQL Server and Oracle, not as text. If you store them in text columns there, change the column type or register an `INullcoTypeHandler`.
 
 ### Fixed
 
@@ -39,6 +41,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Values in an `IN (@list)` are converted like single values, so lists of `Guid`, `DateTime`, enums and types with an `INullcoTypeHandler` match on SQLite and other databases that store them in another form.
 - Enums with a `long` or other non-`int` underlying type are no longer truncated when sent from a parameter object.
 - `SELECT * … UNION SELECT *` lists the columns in the same order in every branch.
+- An empty or `null` list in `IN (@list)` matches no rows on every database, and `NOT IN` matches all of them. Previously most databases reported a syntax error.
+- `DateOnly`, `TimeOnly`, unsigned integers and `sbyte` work as arguments and columns on databases without matching types. `DateTimeOffset` with any offset can be sent to PostgreSQL.
+- PostgreSQL accepts `null` arguments in SQL such as `@name IS NULL OR name = @name`.
+- `null` can be saved to a `varbinary` column on SQL Server.
+- An argument and a property of a parameter object can have the same name. The argument is used.
+- SQL of a method that returns `Page<T>` may end with `;`.
+- Methods that return a single `DateTime` work on SQLite.
+- Very small `decimal` values and times without fractions of a second are read on SQLite.
 - A `HashSet` of records still finds its elements after `Save` assigns their IDs.
 
 ## [0.2.0-preview.1] - 2026-12-27

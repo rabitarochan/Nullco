@@ -22,5 +22,5 @@ internal sealed class DefaultDialect : IDialect
     public bool SubqueryAliasUsesAs => true;
 
     public TypeMapping ResolveTypeMapping(string clrTypeFullName, bool isEnum = false) =>
-        new(DbType.Object, string.Empty, TypeStorageKind.Native);
+        isEnum ? new(DbType.Int32, "INTEGER", TypeStorageKind.IntegerStored) : new(DbType.Object, string.Empty, TypeStorageKind.Native);
 }

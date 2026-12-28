@@ -429,10 +429,7 @@ internal sealed class AggregateRepositoryEmitter
 
     // ---------- 値の変換 ----------
 
-    private static string ClrType(ValueTypeModel value) => IsKeyword(value.TypeFullName) ? value.TypeFullName : "global::" + value.TypeFullName;
-
-    /// <summary>"int" や "byte[]" など、 global:: を付けられない型名。</summary>
-    private static bool IsKeyword(string typeFullName) => typeFullName.IndexOf('.') < 0 && char.IsLower(typeFullName[0]);
+    private static string ClrType(ValueTypeModel value) => ReaderMappingEmitter.FormatTypeArgument(value.TypeFullName);
 
     private string Read(ValueTypeModel value, string ordinal)
     {
@@ -462,32 +459,10 @@ internal sealed class AggregateRepositoryEmitter
         return false;
     }
 
-    /// <summary>
-    /// DateOnly / TimeOnly は、 既存の query 経路では全 dialect で文字列として扱われる。
-    /// date / time 型を持つ DB では driver が文字列を受け付けないため、 集約では driver の型変換に任せる。
-    /// </summary>
-    private bool IsDriverNativeDate(ValueTypeModel value)
-        => value.TypeFullName is "System.DateOnly" or "System.TimeOnly" && _dialect is not SqliteDialect;
-
     private string ReadNonNull(ValueTypeModel value, string reader, string ordinal)
     {
         var column = new EntityColumnBinding(string.Empty, string.Empty, value.TypeFullName, false, null, value.IsEnum, value.EnumUnderlyingTypeFullName);
-        var generic = reader + ".GetFieldValue<" + ClrType(value) + ">(" + ordinal + ")";
-        if (!HasHandler(value.TypeFullName))
-        {
-            if (value.IsEnum)
-            {
-                return ReaderMappingEmitter.TryBuildStorageKindExpression(column, ordinal, reader, TypeStorageKind.IntegerStored) ?? generic;
-            }
-            if (IsDriverNativeDate(value))
-            {
-                return _dialect is not OracleDialect ? generic
-                    : value.TypeFullName == "System.DateOnly" ? "global::System.DateOnly.FromDateTime(" + reader + ".GetDateTime(" + ordinal + "))"
-                    : "global::System.TimeOnly.FromTimeSpan(" + reader + ".GetFieldValue<global::System.TimeSpan>(" + ordinal + "))";
-            }
-        }
-        var typed = ReaderMappingEmitter.BuildTypedReadExpression(column, ordinal, reader, _dialect, _options);
-        return typed == reader + ".GetValue(" + ordinal + ")" ? generic : typed;
+        return ReaderMappingEmitter.BuildTypedReadExpression(column, ordinal, reader, _dialect, _options);
     }
 
     private string Bind(ValueTypeModel value)
@@ -498,23 +473,7 @@ internal sealed class AggregateRepositoryEmitter
             var handler = "__nullcoHandler_" + RepositoryEmitter.SanitizeIdent(value.TypeFullName);
             return "{ p.DbType = " + handler + ".TargetDbType; " + handler + ".Set(p, " + typed + "); }";
         }
-        if (value.IsEnum)
-        {
-            return "p.Value = " + ParameterBindingEmitter.TryBuildValueConversion(TypeStorageKind.IntegerStored, value.TypeFullName, true, value.EnumUnderlyingTypeFullName)!(typed);
-        }
-        if (value.TypeFullName == "System.DateTimeOffset" && _dialect is PostgreSqlDialect)
-        {
-            // timestamptz は UTC の瞬間だけを保存し、 Npgsql は offset が 0 でない値を拒否する
-            return "p.Value = " + typed + ".ToUniversalTime()";
-        }
-        if (IsDriverNativeDate(value) && _dialect is OracleDialect)
-        {
-            // ODP.NET は DateOnly / TimeOnly を受け付けない。 DATE と INTERVAL DAY TO SECOND に対応する型で渡す
-            return "p.Value = " + typed + (value.TypeFullName == "System.DateOnly" ? ".ToDateTime(default(global::System.TimeOnly))" : ".ToTimeSpan()");
-        }
-        var mapping = _dialect.ResolveTypeMapping(value.TypeFullName);
-        if (!IsDriverNativeDate(value) && mapping.NativeTypeName.Length > 0
-            && ParameterBindingEmitter.TryBuildValueConversion(mapping.StorageKind, value.TypeFullName, false) is { } convert)
+        if (ParameterBindingEmitter.FindConversion(_dialect, value.TypeFullName, value.IsEnum, value.EnumUnderlyingTypeFullName) is { } convert)
         {
             return "p.Value = " + convert(typed);
         }

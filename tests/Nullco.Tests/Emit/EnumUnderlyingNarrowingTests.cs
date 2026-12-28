@@ -39,11 +39,11 @@ public class EnumUnderlyingNarrowingTests
     }
 
     [Theory]
-    [InlineData("ushort", "GetFieldValue<ushort>(statusColumn)")]
-    [InlineData("uint", "GetFieldValue<uint>(statusColumn)")]
-    [InlineData("ulong", "GetFieldValue<ulong>(statusColumn)")]
-    [InlineData("sbyte", "GetFieldValue<sbyte>(statusColumn)")]
-    public void Sqlite_reader_for_enum_uses_GetFieldValue_for_unsigned_or_sbyte_underlying(string underlying, string expectedFragment)
+    [InlineData("ushort", "ToUInt16")]
+    [InlineData("uint", "ToUInt32")]
+    [InlineData("ulong", "ToUInt64")]
+    [InlineData("sbyte", "ToSByte")]
+    public void Sqlite_reader_for_enum_converts_the_driver_value_for_unsigned_or_sbyte_underlying(string underlying, string expectedFragment)
     {
         var writer = new IndentedWriter();
         var entity = EnumEntity("Sample.Flags", underlying);
@@ -51,7 +51,7 @@ public class EnumUnderlyingNarrowingTests
         ReaderMappingEmitter.Emit(writer, entity, "reader", dialect: SqliteDialect.Instance);
 
         var output = writer.ToString();
-        Assert.Contains("(global::Sample.Flags)reader." + expectedFragment, output);
+        Assert.Contains("(global::Sample.Flags)global::System.Convert." + expectedFragment + "(reader.GetValue(statusColumn), ", output);
     }
 
     [Fact]

@@ -96,6 +96,27 @@ public partial class ShelfRepository(DbConnection connection)
 
     [NullcoQuery("SELECT *, id * 2 AS twice FROM shelf ORDER BY id")]
     public partial List<Doubled> FindDoubled();
+
+    [NullcoQuery("SELECT price FROM (SELECT 1 AS id, 0.00001 AS price UNION SELECT 2, NULL) ORDER BY id")]
+    public partial List<decimal?> FindPrices();
+
+    [NullcoQuery("SELECT time('03:04:05')")]
+    public partial TimeOnly GetClock();
+
+    [NullcoQuery("SELECT title FROM shelf ORDER BY id")]
+    public partial Task<List<string>> FindTitlesAsync();
+
+    [NullcoQuery("SELECT code FROM shelf ORDER BY id")]
+    public partial IAsyncEnumerable<LongCode> StreamCodes();
+
+    [NullcoQuery("SELECT id FROM shelf ORDER BY id")]
+    public partial Page<long> PageOfIds(int pageSize, int pageIndex);
+
+    [NullcoQuery("SELECT code FROM shelf WHERE id = @id")]
+    public partial Task<LongCode?> FindCodeAsync(long id);
+
+    [NullcoQuery("SELECT COUNT(*) FROM shelf WHERE title = 'a' {{if ids != null}} AND id IN (@ids) {{/if}}")]
+    public partial long CountIn(IReadOnlyList<long>? ids);
 }
 
 [NullcoTable("baskets")]
@@ -200,6 +221,30 @@ public class QueryCorrectnessEndToEndTests
         var shelf = Open();
         Assert.Equal([new Pair("a1", "b1"), new Pair("a2", "b2")], shelf.FindPairs());
         Assert.Equal([new Doubled(1, 2), new Doubled(2, 4)], shelf.FindDoubled());
+    }
+
+    [Fact]
+    public async Task Single_columns_are_read_as_values()
+    {
+        var shelf = Open();
+        Assert.Equal([0.00001m, null], shelf.FindPrices());
+        Assert.Equal(new TimeOnly(3, 4, 5), shelf.GetClock());
+        Assert.Equal(["a", "b"], await shelf.FindTitlesAsync());
+        var codes = new List<LongCode>();
+        await foreach (var code in shelf.StreamCodes()) codes.Add(code);
+        Assert.Equal([LongCode.Small, LongCode.Large], codes);
+        Assert.Equal([2], shelf.PageOfIds(1, 1).Items);
+        Assert.Equal(LongCode.Large, await shelf.FindCodeAsync(2));
+        Assert.Null(await shelf.FindCodeAsync(9));
+    }
+
+    [Fact]
+    public void Optional_list_condition_is_skipped_only_for_null()
+    {
+        var shelf = Open();
+        Assert.Equal(1, shelf.CountIn(null));
+        Assert.Equal(0, shelf.CountIn([]));
+        Assert.Equal(1, shelf.CountIn([1, 2]));
     }
 
     [Fact]

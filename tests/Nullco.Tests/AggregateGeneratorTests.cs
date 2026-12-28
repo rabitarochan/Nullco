@@ -32,7 +32,7 @@ public class AggregateGeneratorTests : GeneratorTestBase
     private static string RunClean(string source, params (string Key, string Value)[] properties)
     {
         var (_, messages, generated) = Run(source, properties);
-        Assert.Empty(messages);
+        Assert.True(messages.Length == 0, string.Join("\n", messages));
         Assert.NotEmpty(generated);
         return generated;
     }

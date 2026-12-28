@@ -54,9 +54,9 @@ internal sealed class PostgreSqlDialect : IDialect
             "System.DateTime" => new TypeMapping(DbType.DateTime, "timestamp", TypeStorageKind.Native),
             // PostgreSql は timestamptz を Native 持ちできるのが Sqlite との大きな違い。
             "System.DateTimeOffset" => new TypeMapping(DbType.DateTimeOffset, "timestamptz", TypeStorageKind.Native),
-            // DateOnly / TimeOnly は v2 H-8 で確立した TextStored 経路を維持し、 既存 emit 経路と互換させる。
-            "System.DateOnly" => new TypeMapping(DbType.Date, "date", TypeStorageKind.TextStored),
-            "System.TimeOnly" => new TypeMapping(DbType.Time, "time", TypeStorageKind.TextStored),
+            // date / time の列は文字列を受け付けないため、 driver の型変換に任せる。
+            "System.DateOnly" => new TypeMapping(DbType.Date, "date", TypeStorageKind.Native),
+            "System.TimeOnly" => new TypeMapping(DbType.Time, "time", TypeStorageKind.Native),
             // PostgreSql は Guid を uuid として Native 持ちできる (Sqlite と違う重要点)。
             "System.Guid" => new TypeMapping(DbType.Guid, "uuid", TypeStorageKind.Native),
             "byte[]" or "System.Byte[]" => new TypeMapping(DbType.Binary, "bytea", TypeStorageKind.BlobStored),

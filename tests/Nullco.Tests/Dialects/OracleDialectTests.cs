@@ -133,25 +133,25 @@ public class OracleDialectTests
     }
 
     [Fact]
-    public void Oracle_ResolveTypeMapping_for_DateOnly_returns_DATE_TextStored()
+    public void Oracle_ResolveTypeMapping_for_DateOnly_returns_DATE_DateTimeStored()
     {
-        // Oracle DATE は時刻部分も持つが、 既存 DateOnly = TextStored (ISO 8601 文字列) を維持して互換。
+        // ODP.NET が受け付ける DateTime / TimeSpan で受け渡す
         var mapping = OracleDialect.Instance.ResolveTypeMapping("System.DateOnly");
 
         Assert.Equal(DbType.Date, mapping.DbType);
         Assert.Equal("DATE", mapping.NativeTypeName);
-        Assert.Equal(TypeStorageKind.TextStored, mapping.StorageKind);
+        Assert.Equal(TypeStorageKind.DateTimeStored, mapping.StorageKind);
     }
 
     [Fact]
-    public void Oracle_ResolveTypeMapping_for_TimeOnly_returns_INTERVAL_DAY_TO_SECOND_TextStored()
+    public void Oracle_ResolveTypeMapping_for_TimeOnly_returns_INTERVAL_DAY_TO_SECOND_DateTimeStored()
     {
-        // Oracle に純粋な TIME 型がないため INTERVAL DAY TO SECOND で代替、 TextStored は維持。
+        // ODP.NET が受け付ける DateTime / TimeSpan で受け渡す
         var mapping = OracleDialect.Instance.ResolveTypeMapping("System.TimeOnly");
 
         Assert.Equal(DbType.Time, mapping.DbType);
         Assert.Equal("INTERVAL DAY TO SECOND", mapping.NativeTypeName);
-        Assert.Equal(TypeStorageKind.TextStored, mapping.StorageKind);
+        Assert.Equal(TypeStorageKind.DateTimeStored, mapping.StorageKind);
     }
 
     // ---------- ResolveTypeMapping: GUID / binary ----------

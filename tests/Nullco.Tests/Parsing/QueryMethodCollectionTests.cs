@@ -330,7 +330,7 @@ public class QueryMethodCollectionTests : GeneratorTestBase
 
         var tree = driver.GeneratedTrees.Single(t => t.FilePath.EndsWith("Sample.UserRepository.g.cs"));
         var text = tree.GetText().ToString();
-        Assert.Contains("NullcoDbParameter.ListNames(\"@ids_\", idsList.Count)", text);
+        Assert.Contains("NullcoDbParameter.ListNames(\"@ids_\", idsList.Count, ", text);
         Assert.Contains("IN ({idsNames})", text);
 
         var errors = diagnostics.Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error && d.Id.StartsWith("CS")).ToList();

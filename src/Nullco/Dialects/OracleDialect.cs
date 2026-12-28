@@ -64,11 +64,9 @@ internal sealed class OracleDialect : IDialect
             "System.DateTime" => new TypeMapping(DbType.DateTime, "TIMESTAMP", TypeStorageKind.Native),
             // Oracle は TIMESTAMP WITH TIME ZONE を Native 持ちできる (重要)。
             "System.DateTimeOffset" => new TypeMapping(DbType.DateTimeOffset, "TIMESTAMP WITH TIME ZONE", TypeStorageKind.Native),
-            // DateOnly は v2 H-8 で確立した TextStored 経路を維持。 Oracle DATE は時刻部分も持つが、
-            // TextStored は ISO 8601 文字列で保存するため互換。
-            "System.DateOnly" => new TypeMapping(DbType.Date, "DATE", TypeStorageKind.TextStored),
-            // Oracle に純粋な TIME 型なし、 INTERVAL DAY TO SECOND で代替し TextStored を維持。
-            "System.TimeOnly" => new TypeMapping(DbType.Time, "INTERVAL DAY TO SECOND", TypeStorageKind.TextStored),
+            // ODP.NET は DateOnly / TimeOnly を受け付けない。 純粋な TIME 型も無いため、 INTERVAL DAY TO SECOND を使う。
+            "System.DateOnly" => new TypeMapping(DbType.Date, "DATE", TypeStorageKind.DateTimeStored),
+            "System.TimeOnly" => new TypeMapping(DbType.Time, "INTERVAL DAY TO SECOND", TypeStorageKind.DateTimeStored),
             // Guid は RAW(16) に保存する。 ODP.NET は Guid 型の parameter 値を拒否するため、 byte[] にして渡す。
             "System.Guid" => new TypeMapping(DbType.Binary, "RAW(16)", TypeStorageKind.BlobStored),
             "byte[]" or "System.Byte[]" => new TypeMapping(DbType.Binary, "BLOB", TypeStorageKind.BlobStored),

@@ -48,9 +48,9 @@ internal sealed class SqlServerDialect : IDialect
             "char" or "System.Char" => new TypeMapping(DbType.StringFixedLength, "nchar(1)", TypeStorageKind.TextStored),
             "System.DateTime" => new TypeMapping(DbType.DateTime2, "datetime2", TypeStorageKind.Native),
             "System.DateTimeOffset" => new TypeMapping(DbType.DateTimeOffset, "datetimeoffset", TypeStorageKind.Native),
-            // DateOnly / TimeOnly は v2 H-8 で確立した TextStored 経路を維持し、 既存 emit 経路と互換させる。
-            "System.DateOnly" => new TypeMapping(DbType.Date, "date", TypeStorageKind.TextStored),
-            "System.TimeOnly" => new TypeMapping(DbType.Time, "time", TypeStorageKind.TextStored),
+            // date / time の列は文字列を受け付けないため、 driver の型変換に任せる。
+            "System.DateOnly" => new TypeMapping(DbType.Date, "date", TypeStorageKind.Native),
+            "System.TimeOnly" => new TypeMapping(DbType.Time, "time", TypeStorageKind.Native),
             "System.Guid" => new TypeMapping(DbType.Guid, "uniqueidentifier", TypeStorageKind.Native),
             "byte[]" or "System.Byte[]" => new TypeMapping(DbType.Binary, "varbinary(max)", TypeStorageKind.BlobStored),
             _ => new TypeMapping(DbType.Object, string.Empty, TypeStorageKind.Native),
