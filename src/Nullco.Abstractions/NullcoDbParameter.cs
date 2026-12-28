@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Data;
 using System.Data.Common;
 using System.Globalization;
+using System.Linq;
 using System.Reflection;
 using System.Text;
 
@@ -73,6 +75,24 @@ public static class NullcoDbParameter
         var parameter = command.CreateParameter();
         parameter.ParameterName = name;
         parameter.Value = value ?? DBNull.Value;
+        command.Parameters.Add(parameter);
+    }
+
+    /// <summary>名前と値を指定して parameter を追加する。 <c>null</c> には型を付ける。</summary>
+    /// <param name="nullType">値が <c>null</c> のときの型。 値からは型が分からないため指定する。</param>
+    public static void Add(DbCommand command, string name, object? value, DbType nullType)
+    {
+        if (value is not null)
+        {
+            Add(command, name, value);
+            return;
+        }
+        if (command == null) throw new ArgumentNullException(nameof(command));
+
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = name;
+        parameter.DbType = nullType;
+        parameter.Value = DBNull.Value;
         command.Parameters.Add(parameter);
     }
 
@@ -164,9 +184,17 @@ public static class NullcoDbParameter
         return escapeBrackets ? escaped.Replace("[", "![") : escaped;
     }
 
+    /// <summary>IN 句に渡す collection を、 件数の分かる list にする。 <c>null</c> は空として扱う。</summary>
+    public static IReadOnlyList<T> ToList<T>(IEnumerable<T>? values)
+        => values as IReadOnlyList<T> ?? values?.ToList() ?? (IReadOnlyList<T>)Array.Empty<T>();
+
     /// <summary>IN 句に書く parameter 名の並び (<c>@ids_0,@ids_1</c>) を返す。</summary>
-    public static string ListNames(string prefix, int count)
+    /// <param name="prefix">parameter 名の、 番号の前の部分。</param>
+    /// <param name="count">値の数。</param>
+    /// <param name="empty">値が無いときに書く SQL。 どの値にも一致しない問い合わせを渡す。</param>
+    public static string ListNames(string prefix, int count, string empty = "")
     {
+        if (count == 0) return empty;
         var names = new StringBuilder();
         for (var i = 0; i < count; i++)
         {

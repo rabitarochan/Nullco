@@ -68,6 +68,10 @@ internal static class ParameterBindingEmitter
         else
         {
             writer.Write(BuildValue(dialect, valueExpression, typeFullName, isNullable, isEnum, enumUnderlyingTypeFullName));
+            if (isNullable && NullType(dialect, typeFullName, isEnum, enumUnderlyingTypeFullName) is { } nullType)
+            {
+                writer.Write(", global::System.Data.DbType.").Write(nullType);
+            }
         }
         writer.WriteLine(");");
     }
@@ -107,9 +111,8 @@ internal static class ParameterBindingEmitter
     /// <summary>parameter に渡す値の式。 null は実行時に DBNull へ変わる。</summary>
     private static string BuildValue(IDialect dialect, string valueExpression, string typeFullName, bool isNullable, bool isEnum, string? enumUnderlyingTypeFullName)
     {
-        var mapping = dialect.ResolveTypeMapping(typeFullName, isEnum);
-        var conversion = TryBuildValueConversion(mapping.StorageKind, typeFullName, isEnum, enumUnderlyingTypeFullName);
-        if (conversion is null || string.IsNullOrEmpty(mapping.NativeTypeName))
+        var conversion = FindConversion(dialect, typeFullName, isEnum, enumUnderlyingTypeFullName);
+        if (conversion is null)
         {
             return valueExpression;
         }
@@ -117,6 +120,60 @@ internal static class ParameterBindingEmitter
         return isNullable
             ? valueExpression + ".HasValue ? (object)(" + conversion(valueExpression + ".Value") + ") : null"
             : conversion(valueExpression);
+    }
+
+    /// <summary>driver に渡す前の変換。 そのまま渡せる型なら null。</summary>
+    internal static System.Func<string, string>? FindConversion(IDialect dialect, string typeFullName, bool isEnum, string? enumUnderlyingTypeFullName)
+    {
+        // 符号無し整数と sbyte を受け付ける driver は SQLite と MySQL だけなので、 値が収まる型にする
+        if (dialect is PostgreSqlDialect or SqlServerDialect or OracleDialect
+            && (isEnum ? enumUnderlyingTypeFullName : typeFullName) switch { "sbyte" => "short", "ushort" => "int", "uint" => "long", "ulong" => "decimal", _ => null } is { } wider)
+        {
+            // enum から decimal へは直接変換できない
+            var underlying = isEnum && wider == "decimal" ? "(ulong)" : string.Empty;
+            return v => "(" + wider + ")" + underlying + v;
+        }
+        if (dialect is PostgreSqlDialect && typeFullName == "System.DateTimeOffset")
+        {
+            // timestamptz は UTC の瞬間だけを保存し、 Npgsql は offset が 0 でない値を拒否する
+            return static v => v + ".ToUniversalTime()";
+        }
+        var mapping = dialect.ResolveTypeMapping(typeFullName, isEnum);
+        return mapping.NativeTypeName.Length == 0 ? null : TryBuildValueConversion(mapping.StorageKind, typeFullName, isEnum, enumUnderlyingTypeFullName);
+    }
+
+    /// <summary>
+    /// 値が null のときに付ける型。 PostgreSQL は <c>@p IS NULL</c> のように型を推測できない SQL を拒否し、
+    /// SQL Server は型の無い null を varbinary の列に入れられない。
+    /// </summary>
+    private static string? NullType(IDialect dialect, string typeFullName, bool isEnum, string? enumUnderlyingTypeFullName)
+    {
+        if (typeFullName is "byte[]")
+        {
+            return "Binary";
+        }
+        if (dialect is not PostgreSqlDialect)
+        {
+            return null;
+        }
+        return (isEnum ? enumUnderlyingTypeFullName : typeFullName) switch
+        {
+            "bool" => "Boolean",
+            "byte" or "sbyte" or "short" => "Int16",
+            "ushort" or "int" => "Int32",
+            "uint" or "long" => "Int64",
+            "float" => "Single",
+            "double" => "Double",
+            "ulong" or "decimal" => "Decimal",
+            "string" or "char" => "String",
+            "System.Guid" => "Guid",
+            // Npgsql の DateTime は timestamptz、 DateTime2 は timestamp を指す
+            "System.DateTime" => "DateTime2",
+            "System.DateTimeOffset" => "DateTimeOffset",
+            "System.DateOnly" => "Date",
+            "System.TimeOnly" => "Time",
+            _ => null,
+        };
     }
 
     internal static System.Func<string, string>? TryBuildValueConversion(TypeStorageKind kind, string typeFullName, bool isEnum, string? enumUnderlyingTypeFullName = null)
@@ -160,6 +217,10 @@ internal static class ParameterBindingEmitter
                     default:
                         return null;
                 }
+            case TypeStorageKind.DateTimeStored:
+                return typeFullName is "System.DateOnly"
+                    ? static v => v + ".ToDateTime(default(global::System.TimeOnly))"
+                    : static v => v + ".ToTimeSpan()";
             case TypeStorageKind.BlobStored:
                 return typeFullName is "System.Guid" ? static v => v + ".ToByteArray()" : null;
             default:

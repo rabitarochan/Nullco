@@ -5,6 +5,8 @@ internal enum EntityConstructionMode
     PositionalRecord,
     InitProperties,
     CtorAndProps,
+    /// <summary>型ではなく値。 行の最初の列を読む。</summary>
+    SingleValue,
 }
 
 internal readonly record struct EntityColumnBinding(

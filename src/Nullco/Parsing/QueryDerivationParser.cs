@@ -99,6 +99,11 @@ internal static class QueryDerivationParser
                 return null;
             }
             entity = EntityShapeAnalyzer.Analyze(entityType, compilation, namingKind);
+            if (entity.Value.ConstructionMode == EntityConstructionMode.SingleValue)
+            {
+                // 値だけでは、 どの table を読むか分からない
+                return null;
+            }
             entityClassName = entityType.Name;
             if (entityType.TypeKind == TypeKind.Interface)
             {
@@ -263,7 +268,7 @@ internal static class QueryDerivationParser
                 or ReturnShapeKind.PageOfEntity)
             {
                 var et = UnwrapEntityType(m.ReturnType, shape, compilation);
-                if (et is not null && et.TypeKind != TypeKind.Interface)
+                if (et is not null && et.TypeKind != TypeKind.Interface && !ReturnShapeAnalyzer.IsScalarType(et))
                 {
                     entityClassName = et.Name;
                     return EntityShapeAnalyzer.Analyze(et, compilation, namingKind);

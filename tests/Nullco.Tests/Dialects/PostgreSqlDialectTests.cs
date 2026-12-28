@@ -142,24 +142,24 @@ public class PostgreSqlDialectTests
     }
 
     [Fact]
-    public void PostgreSql_ResolveTypeMapping_for_DateOnly_returns_date_TextStored()
+    public void PostgreSql_ResolveTypeMapping_for_DateOnly_returns_date_Native()
     {
-        // DateOnly は v2 H-8 で TextStored 経路を採用済。 PostgreSql も同じ TextStored で互換を維持。
+        // 列は文字列を受け付けないため、 driver の型変換に任せる
         var mapping = PostgreSqlDialect.Instance.ResolveTypeMapping("System.DateOnly");
 
         Assert.Equal(DbType.Date, mapping.DbType);
         Assert.Equal("date", mapping.NativeTypeName);
-        Assert.Equal(TypeStorageKind.TextStored, mapping.StorageKind);
+        Assert.Equal(TypeStorageKind.Native, mapping.StorageKind);
     }
 
     [Fact]
-    public void PostgreSql_ResolveTypeMapping_for_TimeOnly_returns_time_TextStored()
+    public void PostgreSql_ResolveTypeMapping_for_TimeOnly_returns_time_Native()
     {
         var mapping = PostgreSqlDialect.Instance.ResolveTypeMapping("System.TimeOnly");
 
         Assert.Equal(DbType.Time, mapping.DbType);
         Assert.Equal("time", mapping.NativeTypeName);
-        Assert.Equal(TypeStorageKind.TextStored, mapping.StorageKind);
+        Assert.Equal(TypeStorageKind.Native, mapping.StorageKind);
     }
 
     // ---------- ResolveTypeMapping: GUID / binary ----------

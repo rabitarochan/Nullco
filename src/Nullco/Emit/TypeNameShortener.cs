@@ -22,7 +22,7 @@ internal static class TypeNameShortener
         ["System.Collections.Generic"] = ["Dictionary", "HashSet", "IAsyncEnumerable", "ICollection", "IDictionary", "IEnumerable", "IList", "IReadOnlyCollection", "IReadOnlyDictionary", "IReadOnlyList", "ISet", "KeyValuePair", "List"],
         ["System.Data"] = ["CommandBehavior", "CommandType", "ConnectionState", "DbType"],
         ["System.Data.Common"] = ["DbConnection", "DbParameter", "DbTransaction"],
-        ["System.Globalization"] = ["CultureInfo", "DateTimeStyles"],
+        ["System.Globalization"] = ["CultureInfo", "DateTimeStyles", "NumberStyles"],
         ["System.Linq"] = ["Enumerable"],
         ["System.Runtime.CompilerServices"] = ["EnumeratorCancellation"],
         ["System.Text"] = ["StringBuilder"],

@@ -83,6 +83,11 @@ internal static class MethodEmitter
         {
             method = method with { Sql = UseOraclePrefix(method.Sql, expressions), SqlTokens = default };
         }
+        if (method.ReturnShape.Kind == ReturnShapeKind.PageOfEntity)
+        {
+            // 件数を数える SQL と LIMIT を後ろに足すため、 文末の ; を除く
+            method = method with { Sql = SqlTokenizer.TrimStatementEnd(method.Sql, GetCachedTokens(method)), SqlTokens = default };
+        }
         EmitSqlFields(writer, method, dialect, options, locals, obs.SqlFieldName);
         EmitDynamicSqlComment(writer, method);
         switch (method.ReturnShape.Kind)
@@ -339,6 +344,20 @@ internal static class MethodEmitter
                 EmitDbStatementTagIfEnabled(writer, options, obs, "cmd");
                 EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
 
+                if (!IsConvertibleNumericOrBool(elementType) && elementType != "string")
+                {
+                    // driver が返す型は DB の保存形式によって違うため、 列と同じ方法で読む
+                    writer.WriteLine(isAsync
+                        ? options.UsingKeyword(isAsync: true) + " var reader = await cmd.ExecuteReaderAsync(global::System.Data.CommandBehavior.SingleRow, " + ctVar + ")" + awaitSuffix + ";"
+                        : "using var reader = cmd.ExecuteReader(global::System.Data.CommandBehavior.SingleRow);");
+                    var column = new EntityColumnBinding(string.Empty, string.Empty, method.ReturnShape.ElementType, IsNullable: false,
+                        IsEnum: method.ReturnShape.EnumUnderlyingTypeFullName is not null, EnumUnderlyingTypeFullName: method.ReturnShape.EnumUnderlyingTypeFullName);
+                    writer.WriteLine("if (!" + (isAsync ? "await reader.ReadAsync(" + ctVar + ")" + awaitSuffix : "reader.Read()") + " || reader.IsDBNull(0)) "
+                        + (isNullable ? "return null;" : "throw new global::System.InvalidOperationException(\"Sequence contains no elements.\");"));
+                    writer.WriteLine("return " + ReaderMappingEmitter.BuildTypedReadExpression(column, "0", "reader", dialect, options) + ";");
+                    return;
+                }
+
                 if (isAsync)
                 {
                     writer.Write("var " + locals["result"] + " = await cmd.ExecuteScalarAsync(").Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
@@ -463,7 +482,7 @@ internal static class MethodEmitter
     private static string FormatScalarReturnType(string elementType)
     {
         // ElementType は ReturnShapeAnalyzer の FormatType によって "int" / "string" / "Sample.Foo" のいずれか
-        return IsPrimitiveTypeKeyword(elementType) ? elementType : "global::" + elementType;
+        return ReaderMappingEmitter.FormatTypeArgument(elementType);
     }
 
     // ---------- SingleEntity ----------
@@ -530,7 +549,7 @@ internal static class MethodEmitter
         var entity = method.Entity!.Value;
         var isAsync = method.ReturnShape.IsAsync;
         var ctVar = method.CancellationTokenParamName ?? "default(global::System.Threading.CancellationToken)";
-        var entityFullName = "global::" + entity.TypeFullName;
+        var entityFullName = ReaderMappingEmitter.TypeName(entity);
         var listFullName = "global::System.Collections.Generic.List<" + entityFullName + ">";
         var emitObs = options.EmitObservability;
 
@@ -587,7 +606,7 @@ internal static class MethodEmitter
         var entity = method.Entity!.Value;
         var isAsync = method.ReturnShape.IsAsync;
         var ctVar = method.CancellationTokenParamName ?? "default(global::System.Threading.CancellationToken)";
-        var entityFullName = "global::" + entity.TypeFullName;
+        var entityFullName = ReaderMappingEmitter.TypeName(entity);
         var listFullName = "global::System.Collections.Generic.List<" + entityFullName + ">";
         var pageSizeParam = FindPageArg(method, "pageSize", "page_size");
         var pageIndexParam = FindPageArg(method, "pageIndex", "page_index");
@@ -1044,7 +1063,7 @@ internal static class MethodEmitter
                     var entity = i < method.MultipleResultSetEntities.Length
                         ? method.MultipleResultSetEntities[i]
                         : CreatePlaceholderEntity(entityFqName);
-                    var entityFullName = "global::" + entity.TypeFullName;
+                    var entityFullName = ReaderMappingEmitter.TypeName(entity);
                     var listFullName = "global::System.Collections.Generic.List<" + entityFullName + ">";
 
                     if (i > 0)
@@ -1116,11 +1135,19 @@ internal static class MethodEmitter
 
     private static System.Collections.Generic.IEnumerable<ParameterModel> FilterBindableParameters(EquatableArray<ParameterModel> parameters)
     {
+        var used = new HashSet<string>(parameters.Where(static p => p.Kind != ParameterKind.Poco).Select(static p => p.Name), System.StringComparer.Ordinal);
         for (var i = 0; i < parameters.Length; i++)
         {
             var p = parameters[i];
             if (p.IsStructuralFragment) continue;
             if (p.IsPageMagicArg) continue;
+            if (p.Kind == ParameterKind.Poco)
+            {
+                // 同じ名前を 2 回渡すと、 driver によっては例外になる。 引数そのものを優先し、 次に先に書いた引数のプロパティを使う
+                var properties = p.ExpandedProperties.Where(property => used.Add(property.SqlName)).ToArray();
+                yield return p with { ExpandedProperties = new EquatableArray<PocoPropertyBinding>(properties) };
+                continue;
+            }
             yield return p;
         }
     }
@@ -1166,12 +1193,31 @@ internal static class MethodEmitter
             var elementType = parameter.Element?.TypeName ?? ExtractElementType(parameter.TypeFullName);
             // {{if}} の中だけで使う collection は、 条件が成り立たなければ空にして parameter を渡さない
             var gate = gates.TryGetValue(name, out var condition) ? condition : null;
-            writer.Write("var ").Write(list).Write(" = ").Write(gate is null ? string.Empty : gate + " ? ").Write(name)
-                  .Write(" as global::System.Collections.Generic.IReadOnlyList<").Write(elementType).Write(">")
-                  .Write(" ?? global::System.Linq.Enumerable.ToList(").Write(name).Write(")")
-                  .Write(gate is null ? string.Empty : " : new global::System.Collections.Generic.List<" + elementType + ">()").WriteLine(";");
+            writer.Write("var ").Write(list).Write(" = global::Nullco.Abstractions.NullcoDbParameter.ToList<").Write(elementType).Write(">(")
+                  .Write(gate is null ? name : gate + " ? " + name + " : null").WriteLine(");");
             writer.Write("var ").Write(locals[name + "Names"]).Write(" = global::Nullco.Abstractions.NullcoDbParameter.ListNames(")
-                  .Write(SqlLiteralWriter.Escape(dialect.ParameterPrefix + name + "_")).Write(", ").Write(list).WriteLine(".Count);");
+                  .Write(SqlLiteralWriter.Escape(dialect.ParameterPrefix + name + "_")).Write(", ").Write(list).Write(".Count, ")
+                  .Write(SqlLiteralWriter.Escape(EmptyList(dialect, parameter))).WriteLine(");");
+        }
+    }
+
+    /// <summary>
+    /// 値が無いときに <c>IN (…)</c> の中へ書く SQL。 0 行の問い合わせなので、 IN は常に偽、 NOT IN は常に真になる。
+    /// 比べる列と型が合わないと受け付けない DB では、 要素の型を付ける。
+    /// </summary>
+    private static string EmptyList(IDialect dialect, ParameterModel parameter)
+    {
+        switch (dialect)
+        {
+            case SqlServerDialect:
+                return "SELECT CAST(NULL AS nvarchar(1)) WHERE 1 = 0";
+            case OracleDialect:
+                return "SELECT NULL FROM DUAL WHERE 1 = 0";
+            case PostgreSqlDialect when parameter.Element is { } element:
+                var type = parameter is { IsEnum: true, EnumUnderlyingTypeFullName: "long" or "uint" } ? "bigint" : dialect.ResolveTypeMapping(element.TypeFullName, parameter.IsEnum).NativeTypeName;
+                return type.Length == 0 ? "SELECT NULL WHERE 1 = 0" : "SELECT CAST(NULL AS " + type + ") WHERE 1 = 0";
+            default:
+                return "SELECT NULL WHERE 1 = 0";
         }
     }
 
@@ -1641,7 +1687,7 @@ internal static class MethodEmitter
         {
             case ReturnShapeKind.SingleEntity:
                 {
-                    var entityFullName = "global::" + method.Entity!.Value.TypeFullName;
+                    var entityFullName = ReaderMappingEmitter.TypeName(method.Entity!.Value);
                     if (isAsync)
                     {
                         sb.Append("global::System.Threading.Tasks.Task<").Append(entityFullName).Append(nullableMark).Append('>');
@@ -1654,7 +1700,7 @@ internal static class MethodEmitter
                 break;
             case ReturnShapeKind.Collection:
                 {
-                    var entityFullName = "global::" + method.Entity!.Value.TypeFullName;
+                    var entityFullName = ReaderMappingEmitter.TypeName(method.Entity!.Value);
                     var list = "global::System.Collections.Generic.List<" + entityFullName + ">";
                     if (isAsync)
                     {
@@ -1668,13 +1714,13 @@ internal static class MethodEmitter
                 break;
             case ReturnShapeKind.AsyncEnumerable:
                 {
-                    var entityFullName = "global::" + method.Entity!.Value.TypeFullName;
+                    var entityFullName = ReaderMappingEmitter.TypeName(method.Entity!.Value);
                     sb.Append("global::System.Collections.Generic.IAsyncEnumerable<").Append(entityFullName).Append('>');
                 }
                 break;
             case ReturnShapeKind.PageOfEntity:
                 {
-                    var entityFullName = "global::" + method.Entity!.Value.TypeFullName;
+                    var entityFullName = ReaderMappingEmitter.TypeName(method.Entity!.Value);
                     var pageType = "global::Nullco.Abstractions.Page<" + entityFullName + ">";
                     if (isAsync)
                     {
@@ -1820,6 +1866,10 @@ internal static class MethodEmitter
 
     private static void EmitOrdinalDeclarations(IndentedWriter writer, QueryMethodModel method, EntityShapeModel entity, NullcoBuildOptions options)
     {
+        if (entity.ConstructionMode == EntityConstructionMode.SingleValue)
+        {
+            return;
+        }
         var names = OrdinalNames(method, entity);
         if (names.Count > 0)
         {

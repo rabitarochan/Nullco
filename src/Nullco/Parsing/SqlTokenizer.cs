@@ -474,6 +474,18 @@ internal static class SqlTokenizer
         return sql.Substring(0, startPos);
     }
 
+    /// <summary>SQL の末尾の <c>;</c> と、 その後ろを除く。</summary>
+    public static string TrimStatementEnd(string sql, IReadOnlyList<SqlToken> tokens)
+    {
+        for (var i = tokens.Count - 1; i >= 0; i--)
+        {
+            if (tokens[i].Kind is SqlTokenKind.Whitespace or SqlTokenKind.LineComment or SqlTokenKind.BlockComment) continue;
+            if (tokens[i].Text != ";") break;
+            sql = sql.Substring(0, tokens[i].Position);
+        }
+        return sql;
+    }
+
     public static IReadOnlyList<StructuralPlaceholderMatch> FindStructuralPlaceholders(string sql)
     {
         if (string.IsNullOrEmpty(sql))

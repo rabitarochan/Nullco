@@ -20,6 +20,13 @@ internal static class EntityShapeAnalyzer
         var typeFullName = entityType.WithNullableAnnotation(NullableAnnotation.NotAnnotated)
             .ToDisplayString(FullyQualifiedNoGlobal);
 
+        if (ReturnShapeAnalyzer.IsScalarType(entityType))
+        {
+            var value = new EntityColumnBinding(string.Empty, "Value", FormatType(entityType), IsNullableMember(entityType),
+                IsEnum: IsEnumType(entityType), EnumUnderlyingTypeFullName: GetEnumUnderlyingTypeName(entityType));
+            return new EntityShapeModel(value.MemberTypeFullName, EntityConstructionMode.SingleValue, new EquatableArray<EntityColumnBinding>([value]));
+        }
+
         if (entityType is not INamedTypeSymbol named)
         {
             return new EntityShapeModel(typeFullName, EntityConstructionMode.InitProperties, EquatableArray<EntityColumnBinding>.Empty, TableName: null);

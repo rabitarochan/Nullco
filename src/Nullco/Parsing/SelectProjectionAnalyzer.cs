@@ -91,7 +91,7 @@ internal static class SelectProjectionAnalyzer
 
     public static string ExpandSelectStar(string sql, EntityShapeModel entity)
     {
-        if (entity.Columns.Length == 0)
+        if (entity.Columns.Length == 0 || entity.ConstructionMode == EntityConstructionMode.SingleValue)
         {
             return sql;
         }
@@ -105,7 +105,7 @@ internal static class SelectProjectionAnalyzer
 
     public static string ExpandSelectStar(string sql, IReadOnlyList<SqlToken> tokens, EntityShapeModel entity)
     {
-        if (entity.Columns.Length == 0)
+        if (entity.Columns.Length == 0 || entity.ConstructionMode == EntityConstructionMode.SingleValue)
         {
             return sql;
         }

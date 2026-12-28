@@ -123,7 +123,7 @@ public sealed class OrderByArgumentAnalyzer : DiagnosticAnalyzer
                 .ToList();
             var ordinals = method.Parameters.Where(p => ordered.Contains(p.Name)).Select(static p => p.Ordinal).ToImmutableArray();
             if (ordinals.IsEmpty
-                || QueryMethodParser.UnwrapEntityType(method.ReturnType, ReturnShapeAnalyzer.Analyze(method.ReturnType, _compilation), _compilation) is not INamedTypeSymbol entity)
+                || QueryMethodParser.UnwrapEntityType(method.ReturnType, _compilation) is not INamedTypeSymbol entity)
             {
                 return null;
             }

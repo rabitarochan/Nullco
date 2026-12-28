@@ -104,7 +104,10 @@ internal static class ReturnShapeAnalyzer
                 FormatType(type),
                 IsAsync: false,
                 IsNullable: isNullable,
-                IsCollection: false);
+                IsCollection: false) with
+            {
+                EnumUnderlyingTypeFullName = type is INamedTypeSymbol { EnumUnderlyingType: { } underlying } ? FormatType(underlying) : null,
+            };
         }
 
         if (type is INamedTypeSymbol named && !IsInSystemCollectionsGeneric(named) && (type.TypeKind == TypeKind.Class || ProjectionInterfaceAnalyzer.IsCandidate(named)))
@@ -128,9 +131,16 @@ internal static class ReturnShapeAnalyzer
             IsCollection: false);
     }
 
-    private static bool IsScalarType(ITypeSymbol type)
+    /// <summary>列を持つ型ではなく、 1 つの列の値として読む型か。</summary>
+    internal static bool IsScalarType(ITypeSymbol type)
     {
-        if (type.SpecialType == SpecialType.System_String)
+        if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
+        {
+            type = nullable.TypeArguments[0];
+        }
+        if (type.SpecialType == SpecialType.System_String || type.TypeKind == TypeKind.Enum
+            || type is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Byte }
+            || FormatType(type) is "System.Guid" or "System.DateTimeOffset" or "System.DateOnly" or "System.TimeOnly" or "System.TimeSpan")
         {
             return true;
         }

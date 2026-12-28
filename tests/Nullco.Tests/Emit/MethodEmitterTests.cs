@@ -241,8 +241,8 @@ public class MethodEmitterTests
         MethodEmitter.Emit(writer, InClauseMethod(), DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("var idsList = ids as global::System.Collections.Generic.IReadOnlyList<int>", output);
-        Assert.Contains("var idsNames = global::Nullco.Abstractions.NullcoDbParameter.ListNames(\"@ids_\", idsList.Count);", output);
+        Assert.Contains("var idsList = global::Nullco.Abstractions.NullcoDbParameter.ToList<int>(ids);", output);
+        Assert.Contains("var idsNames = global::Nullco.Abstractions.NullcoDbParameter.ListNames(\"@ids_\", idsList.Count, \"SELECT NULL WHERE 1 = 0\");", output);
         Assert.Contains("IN ({idsNames})", output);
         Assert.DoesNotContain("StringBuilder", output);
         Assert.Contains("NullcoDbParameter.AddList(cmd, \"@ids_\", idsList);", output);
@@ -605,7 +605,7 @@ public class MethodEmitterTests
 
         var output = writer.ToString();
         // IN 展開
-        Assert.Contains("var idsList = ids as global::System.Collections.Generic.IReadOnlyList<int>", output);
+        Assert.Contains("var idsList = global::Nullco.Abstractions.NullcoDbParameter.ToList<int>(ids);", output);
         Assert.Contains("\"@ids_\"", output);
         Assert.Contains("NullcoDbParameter.AddList(cmd, \"@ids_\", idsList);", output);
         // 出力順: IN 句、 orderBy の断片
