@@ -15,7 +15,7 @@ v3 までの Nullco は「SQL を属性で書く」ことに集中し、 汎用 
 | `@Embedded`、 複合 ID、 `AggregateReference`、 `@Sequence` | なし | 対応 |
 | `@Version`、 `Persistable` | なし | 対応 |
 | 監査、 entity callback、 lifecycle event、 domain event | なし | `AggregateContext` |
-| Query derivation | 等価、 Between、 Like、 In など | Spring の keyword と、 埋め込みの path、 Limit、 Slice、 Stream、 projection、 lock |
+| Query derivation | 等価、 Between、 Like、 In など | Spring の keyword と、 埋め込みの path、 Limit、 Slice、 Stream、 DTO と interface の projection、 lock |
 | `@Query` / `@Modifying` | `[NullcoQuery]` | 集約の子まで読み込む。 更新系は `bool` も返せる |
 | Query by Example、 `JdbcAggregateTemplate` の Criteria | なし | `Example<T>`、 `Criteria` / `AggregateQuery` |
 | `@Transactional` | `DbTransaction` 引数 | `NullcoTransaction` |
@@ -23,7 +23,7 @@ v3 までの Nullco は「SQL を属性で書く」ことに集中し、 汎用 
 | `@Lock` | なし | `[NullcoLock]`、 `LockMode` |
 | `JdbcCustomConversions` | `INullcoTypeHandler<T>` | 集約でも同じものを使う |
 
-対応しないもの: interface projection、 MyBatis 連携、 Liquibase の changeset 生成、 埋め込みの中の関連、 generic / 入れ子の repository class。
+対応しないもの: 子テーブルの projection、 dynamic projection、 MyBatis 連携、 Liquibase の changeset 生成、 埋め込みの中の関連、 generic / 入れ子の repository class。
 
 ## B. 決定事項
 
@@ -47,9 +47,11 @@ v3 までの Nullco は「SQL を属性で書く」ことに集中し、 汎用 
 | D-16 | 子の INSERT は 1 文に複数行をまとめ、 parameter は 400 個までにする。 Oracle は `INSERT ALL` を使う | 5 つの DB で計測した。 2000 個では SQLite と SQL Server が SQL の解析に時間を取られて遅くなる。 netstandard2.0 では `DbBatch` を使えない |
 | D-17 | ID を DB が採番する行、 ルートの UPDATE、 version のあるルートの DELETE は 1 件ずつ実行する | 採番された ID と行の対応を保証できない DB がある。 楽観ロックの競合を集約ごとに判定する |
 | D-18 | 複数件の保存と削除では、 保存後と削除後の callback と event を、 まとめた書き込みがすべて終わってから呼ぶ | 子を書き終える前に、 保存済みと通知しない |
-| D-19 | SpEL にあたる機能は、 `[NullcoQuery]` の SQL に `@(C# の式)` と書く。 結果は必ず parameter にし、 SQL には入れない | 新しい式言語を作らずに、 型までビルド時に検査できる。 SQL は定数のまま残り、 式からのインジェクションが起きない |
-| D-20 | 式の型は、 メソッドに式を仮の本体として付けた構文木で調べる。 同じ file の式はまとめて調べる | 本体のない partial メソッドでは、 元の構文木のまま式だけを調べても引数が見えない |
-| D-21 | 式は 1 回の呼び出しで 1 回だけ評価し、 `{{if}}` の中の値は条件が成り立つときだけ評価する | 件数と行の SQL で値がずれない。 `null` を条件で除いてから使える |
+| D-19 | projection の interface は、 generator が private な record で実装する。 実装のないプロパティだけを列とし、 式の属性は設けない | proxy もリフレクションも要らない。 計算する値は C# の実装つきメンバーで書け、 使う列もコンパイル時に決まる |
+| D-20 | null になりうる埋め込みを projection で読むときは、 埋め込みの全列を SELECT する | 選んだ列だけで判断すると、 集約では null でない埋め込みが null になることがある |
+| D-21 | SpEL にあたる機能は、 `[NullcoQuery]` の SQL に `@(C# の式)` と書く。 結果は必ず parameter にし、 SQL には入れない | 新しい式言語を作らずに、 型までビルド時に検査できる。 SQL は定数のまま残り、 式からのインジェクションが起きない |
+| D-22 | 式の型は、 メソッドに式を仮の本体として付けた構文木で調べる。 同じ file の式はまとめて調べる | 本体のない partial メソッドでは、 元の構文木のまま式だけを調べても引数が見えない |
+| D-23 | 式は 1 回の呼び出しで 1 回だけ評価し、 `{{if}}` の中の値は条件が成り立つときだけ評価する | 件数と行の SQL で値がずれない。 `null` を条件で除いてから使える |
 
 netstandard2.0 だけを対象とする方針 (ADR 001) は変えていない。 このため、 非同期メソッドでも transaction の開始と commit は同期 API を呼ぶ。
 

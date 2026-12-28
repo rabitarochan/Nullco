@@ -107,7 +107,7 @@ internal static class ReturnShapeAnalyzer
                 IsCollection: false);
         }
 
-        if (type is INamedTypeSymbol named && !IsInSystemCollectionsGeneric(named) && type.TypeKind == TypeKind.Class)
+        if (type is INamedTypeSymbol named && !IsInSystemCollectionsGeneric(named) && (type.TypeKind == TypeKind.Class || ProjectionInterfaceAnalyzer.IsCandidate(named)))
         {
             return new ReturnShape(
                 ReturnShapeKind.SingleEntity,

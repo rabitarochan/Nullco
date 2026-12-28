@@ -20,7 +20,7 @@ public class DiagnosticsTests : GeneratorTestBase
             "NLC001", "NLC002", "NLC003", "NLC004", "NLC005", "NLC006",
             "NLC007", "NLC008", "NLC009", "NLC010", "NLC011",
             "NLC013",
-            "NLC016", "NLC017", "NLC018", "NLC019", "NLC020", "NLC021", "NLC022",
+            "NLC016", "NLC017", "NLC018", "NLC019", "NLC020", "NLC021", "NLC022", "NLC023",
             "NLC024",
         };
         var actual = d.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)

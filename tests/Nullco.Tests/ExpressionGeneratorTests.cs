@@ -83,6 +83,15 @@ public class ExpressionGeneratorTests : GeneratorTestBase
         => Assert.Contains("NullcoDbParameter.Add(cmd, \"@id\", id);", Generate(Repository("\"SELECT id, name FROM rows WHERE id = @(id)\"", "Row? Find(int id)")));
 
     [Fact]
+    public void Works_with_an_interface_projection()
+        => Assert.Contains(
+            "SELECT id, name FROM rows WHERE id = @currentUserId",
+            Generate(Repository(
+                "\"SELECT id, name FROM rows WHERE id = @(currentUser.Id) {{if name?.Length > 0}} AND name = @(name.Trim()) {{/if}}\"",
+                "List<IRowName> Find(string? name)",
+                "public interface IRowName { int Id { get; } string Name { get; } string Label => Id + Name; }")));
+
+    [Fact]
     public void Oracle_uses_its_own_parameter_prefix()
     {
         var code = Generate(

@@ -161,6 +161,14 @@ internal static class Diagnostics
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
 
+    public static readonly DiagnosticDescriptor Nlc023ProjectionInterfaceInvalid = new(
+        id: "NLC023",
+        title: "Projection interface cannot be implemented",
+        messageFormat: "Projection interface '{0}' cannot be implemented: {1}",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
     // SQL の @(…) に書かれた C# の式が正しくない。
     public static readonly DiagnosticDescriptor Nlc024ExpressionInvalid = new(
         id: "NLC024",

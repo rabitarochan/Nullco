@@ -20,6 +20,7 @@ internal sealed class AggregateRepositoryEmitter
     private readonly NullcoBuildOptions _options;
     private readonly IndentedWriter _writer = new();
     private readonly Dictionary<string, string> _entityFields = new();
+    private readonly ProjectionImplementationEmitter _implementations = new();
     private readonly SqlNames _names;
     private readonly SqlTable _root;
     private readonly AggregateSqlEmitter _sql;
@@ -197,6 +198,11 @@ internal sealed class AggregateRepositoryEmitter
                 {
                     EmitProjection(projection, projectionIndex++);
                 }
+            }
+            if (!_implementations.IsEmpty)
+            {
+                _writer.WriteLine();
+                _implementations.Emit(_writer);
             }
         }
     }
@@ -391,19 +397,33 @@ internal sealed class AggregateRepositoryEmitter
 
     private void EmitProjection(ProjectionModel projection, int index)
     {
-        var members = projection.Values
-            .Select((v, i) => (Name: AggregateSymbols.Identifier(projection.MemberNames[i]), Value: Read(v, Index(i))))
-            .ToList();
-        var expression = New(
-            projection.TypeFullName,
-            members.Take(projection.ConstructorArgumentCount).Select(static m => m.Name + ": " + m.Value).ToList(),
-            members.Skip(projection.ConstructorArgumentCount).Select(static m => m.Name + " = " + m.Value).ToList());
         _writer.WriteLine();
-        _writer.WriteLine("public static readonly " + Ns + "ProjectionMapping<" + projection.TypeFullName + "> Projection" + Index(index) + " = new(");
+        _writer.WriteLine("public static readonly " + Ns + "ProjectionMapping<" + projection.Root.TypeFullName + "> Projection" + Index(index) + " = new(");
         using (_writer.BeginScope())
         {
             _writer.WriteLine("new[] { " + string.Join(", ", projection.Paths.Select(Literal)) + " },");
-            WriteLines("static r => " + expression + ");");
+            WriteLines("static r => " + Construct(projection.Root) + ");");
+        }
+    }
+
+    private string Construct(ProjectionTypeModel type)
+    {
+        var members = type.Members.Select(m => (Name: AggregateSymbols.Identifier(m.Name), Value: ValueOf(m))).ToList();
+        return New(
+            type.Implementation is { } implementation ? _implementations.Register(implementation) : type.TypeFullName,
+            members.Take(type.ConstructorArgumentCount).Select(static m => m.Name + ": " + m.Value).ToList(),
+            members.Skip(type.ConstructorArgumentCount).Select(static m => m.Name + " = " + m.Value).ToList());
+
+        string ValueOf(ProjectionMemberModel member)
+        {
+            if (member.Nested is not { } nested)
+            {
+                return Read(member.Value!, Index(member.Column));
+            }
+            var created = Construct(nested);
+            return member.NullColumns.Length == 0
+                ? created
+                : "(" + string.Join(" && ", member.NullColumns.Select(static c => "r.IsDBNull(" + Index(c) + ")")) + ") ? default(" + member.TypeName + ") : " + created;
         }
     }
 

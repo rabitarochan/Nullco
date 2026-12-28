@@ -26,4 +26,6 @@ internal readonly record struct EntityShapeModel(
     string TypeFullName,
     EntityConstructionMode ConstructionMode,
     EquatableArray<EntityColumnBinding> Columns,
-    string? TableName = null);
+    string? TableName = null,
+    // 型が projection の interface のとき、 代わりに生成して読み込む record。
+    ProjectionImplementationModel? Implementation = null);

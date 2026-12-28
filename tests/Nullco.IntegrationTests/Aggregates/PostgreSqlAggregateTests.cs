@@ -23,6 +23,9 @@ public partial class PostgreSqlOrderRepository(DbConnection connection, Aggregat
     [NullcoQuery("SELECT * FROM purchase_orders WHERE id = @id")]
     public partial PurchaseOrder? FindRaw(long id);
 
+    [NullcoQuery("SELECT id, customer, created_by FROM purchase_orders WHERE id = @id")]
+    public partial IOrderHeadline? FindHeadline(long id);
+
     [NullcoQuery("UPDATE purchase_orders SET customer = @customer WHERE id = @id")]
     public partial Task<bool> RenameAsync(long id, string customer);
 
