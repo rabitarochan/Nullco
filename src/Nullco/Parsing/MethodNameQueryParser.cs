@@ -50,7 +50,7 @@ internal enum DerivedPredicateOperator
 
 internal static class MethodNameQueryParser
 {
-    internal readonly record struct MethodParam(string Name, string TypeFullName);
+    internal readonly record struct MethodParam(string Name, string TypeFullName, bool IsNullable = false);
 
     internal readonly record struct DerivedParameter(string ParamName, string ColumnName);
 
@@ -304,7 +304,7 @@ internal static class MethodNameQueryParser
         {
             var orderBySuffix = rest.Substring(orderByIdx + "OrderBy".Length);
             rest = rest.Substring(0, orderByIdx);
-            orderByClause = BuildOrderByClause(orderBySuffix, entity, dialect);
+            orderByClause = BuildOrderByClause(orderBySuffix, entity, dialect, isCustomNaming);
             if (orderByClause is null)
             {
                 failureReason = "OrderBy property '" + orderBySuffix + "' not found on entity '" + entityClassName + "'";
@@ -332,7 +332,7 @@ internal static class MethodNameQueryParser
         var whereSb = new StringBuilder();
         var derived = new List<DerivedParameter>(predicates?.Count ?? 0);
         var wraps = new List<DerivedWrapParameter>();
-        var paramCursor = 0; // method.Parameters の消費位置 (Between は 2 個消費する等)
+        var arguments = predicates is null ? [] : AssignParameters(predicates, parameters, updateSetParamName);
 
         for (var i = 0; predicates is not null && i < predicates.Count; i++)
         {
@@ -359,9 +359,8 @@ internal static class MethodNameQueryParser
             // DefaultDialect は素 (user_name) を返す。 SQL キーワード (AND/OR/IS NULL/BETWEEN/LIKE 等)
             // は quote 対象外で、 column 名のみを quote する。
             // v3.2 PR#13: Custom NamingConvention 有効時は sentinel を埋め、 emit 段で runtime convert に切替。
-            var quotedCol = isCustomNaming
-                ? MakeColumnSentinel(column.Value.MemberName)
-                : dialect.QuoteIdentifier(column.Value.ColumnName);
+            var quotedCol = ColumnSql(column.Value, dialect, isCustomNaming);
+            var p = arguments[i].Length == 1 ? arguments[i][0] : (MethodParam?)null;
             switch (pred.Operator)
             {
                 case DerivedPredicateOperator.IsNull:
@@ -372,24 +371,21 @@ internal static class MethodNameQueryParser
                     break;
                 case DerivedPredicateOperator.Between:
                     {
-                        // Between は 2 引数を順序で取る。 名前一致は試みず、 cursor から先頭 2 個を low/high として消費する。
-                        var pLow = TakeOrdered(parameters, ref paramCursor);
-                        var pHigh = TakeOrdered(parameters, ref paramCursor);
-                        if (pLow is null || pHigh is null)
+                        if (arguments[i].Length != 2)
                         {
                             failureReason = "Between predicate '" + pred.PropName + "' requires 2 method parameters";
                             return null;
                         }
+                        var (low, high) = (arguments[i][0], arguments[i][1]);
                         whereSb.Append(quotedCol).Append(" BETWEEN ")
-                               .Append(dialect.ParameterPrefix).Append(pLow.Value.Name)
-                               .Append(" AND ").Append(dialect.ParameterPrefix).Append(pHigh.Value.Name);
-                        derived.Add(new DerivedParameter(pLow.Value.Name, column.Value.ColumnName));
-                        derived.Add(new DerivedParameter(pHigh.Value.Name, column.Value.ColumnName));
+                               .Append(dialect.ParameterPrefix).Append(low.Name)
+                               .Append(" AND ").Append(dialect.ParameterPrefix).Append(high.Name);
+                        derived.Add(new DerivedParameter(low.Name, column.Value.ColumnName));
+                        derived.Add(new DerivedParameter(high.Name, column.Value.ColumnName));
                         break;
                     }
                 case DerivedPredicateOperator.Like:
                     {
-                        var p = MatchParamByName(parameters, ToCamel(pred.PropName));
                         if (p is null) { failureReason = MissingParamReason(pred); return null; }
                         whereSb.Append(quotedCol).Append(" LIKE ").Append(dialect.ParameterPrefix).Append(p.Value.Name);
                         derived.Add(new DerivedParameter(p.Value.Name, column.Value.ColumnName));
@@ -397,7 +393,6 @@ internal static class MethodNameQueryParser
                     }
                 case DerivedPredicateOperator.NotLike:
                     {
-                        var p = MatchParamByName(parameters, ToCamel(pred.PropName));
                         if (p is null) { failureReason = MissingParamReason(pred); return null; }
                         whereSb.Append(quotedCol).Append(" NOT LIKE ").Append(dialect.ParameterPrefix).Append(p.Value.Name);
                         derived.Add(new DerivedParameter(p.Value.Name, column.Value.ColumnName));
@@ -405,7 +400,6 @@ internal static class MethodNameQueryParser
                     }
                 case DerivedPredicateOperator.In:
                     {
-                        var p = MatchParamByName(parameters, ToCamel(pred.PropName));
                         if (p is null) { failureReason = MissingParamReason(pred); return null; }
                         whereSb.Append(quotedCol).Append(" IN (").Append(dialect.ParameterPrefix).Append(p.Value.Name).Append(')');
                         derived.Add(new DerivedParameter(p.Value.Name, column.Value.ColumnName));
@@ -413,7 +407,6 @@ internal static class MethodNameQueryParser
                     }
                 case DerivedPredicateOperator.NotIn:
                     {
-                        var p = MatchParamByName(parameters, ToCamel(pred.PropName));
                         if (p is null) { failureReason = MissingParamReason(pred); return null; }
                         whereSb.Append(quotedCol).Append(" NOT IN (").Append(dialect.ParameterPrefix).Append(p.Value.Name).Append(')');
                         derived.Add(new DerivedParameter(p.Value.Name, column.Value.ColumnName));
@@ -421,9 +414,8 @@ internal static class MethodNameQueryParser
                     }
                 case DerivedPredicateOperator.NotEqual:
                     {
-                        var p = MatchParamByName(parameters, ToCamel(pred.PropName));
                         if (p is null) { failureReason = MissingParamReason(pred); return null; }
-                        whereSb.Append(quotedCol).Append(" != ").Append(dialect.ParameterPrefix).Append(p.Value.Name);
+                        AppendEquality(whereSb, quotedCol, dialect, p.Value, isNegated: true);
                         derived.Add(new DerivedParameter(p.Value.Name, column.Value.ColumnName));
                         break;
                     }
@@ -431,7 +423,6 @@ internal static class MethodNameQueryParser
                 case DerivedPredicateOperator.EndsWith:
                 case DerivedPredicateOperator.Contains:
                     {
-                        var p = MatchParamByName(parameters, ToCamel(pred.PropName));
                         if (p is null) { failureReason = MissingParamReason(pred); return null; }
                         var wrapKind = pred.Operator switch
                         {
@@ -450,9 +441,10 @@ internal static class MethodNameQueryParser
                         // "wrap" + PascalCase(src) + Suffix へ変更 (letter 始まり + camelCase 慣習)。
                         // "wrap" prefix は Nullco 内部生成変数識別子として user parameter との衝突を回避する。
                         var localName = "wrap" + PascalizeFirstChar(p.Value.Name) + suffix;
-                        whereSb.Append(quotedCol).Append(" LIKE ").Append(dialect.ParameterPrefix).Append(localName);
+                        whereSb.Append(quotedCol).Append(" LIKE ").Append(dialect.ParameterPrefix).Append(localName).Append(" ESCAPE '!'");
                         derived.Add(new DerivedParameter(localName, column.Value.ColumnName));
-                        wraps.Add(new DerivedWrapParameter(localName, p.Value.Name, wrapKind));
+                        var wrap = new DerivedWrapParameter(localName, p.Value.Name, wrapKind);
+                        if (!wraps.Contains(wrap)) wraps.Add(wrap);
                         break;
                     }
                 case DerivedPredicateOperator.LessThan:
@@ -460,9 +452,6 @@ internal static class MethodNameQueryParser
                 case DerivedPredicateOperator.GreaterThan:
                 case DerivedPredicateOperator.GreaterThanOrEqual:
                     {
-                        // 「AgeGreaterThanAndAgeLessThan(int min, int max)」のように同じプロパティが並ぶと
-                        // 名前では対応づけられないため、 一致しなければ述語の並び順で解決する
-                        var p = MatchParamByName(parameters, ToCamel(pred.PropName)) ?? MatchParamByPosition(parameters, predicates, i);
                         if (p is null) { failureReason = MissingParamReason(pred); return null; }
                         var comparison = pred.Operator switch
                         {
@@ -492,15 +481,13 @@ internal static class MethodNameQueryParser
                 default:
                     {
                         var paramName = ToCamel(pred.PropName);
-                        var matched = MatchParamByName(parameters, paramName);
-                        if (matched is null)
+                        if (p is null)
                         {
                             failureReason = "no method parameter matches predicate '" + pred.PropName + "' (expected parameter named '" + paramName + "')";
                             return null;
                         }
-                        whereSb.Append(quotedCol).Append(" = ")
-                               .Append(dialect.ParameterPrefix).Append(matched.Value.Name);
-                        derived.Add(new DerivedParameter(matched.Value.Name, column.Value.ColumnName));
+                        AppendEquality(whereSb, quotedCol, dialect, p.Value, isNegated: false);
+                        derived.Add(new DerivedParameter(p.Value.Name, column.Value.ColumnName));
                         break;
                     }
             }
@@ -526,11 +513,11 @@ internal static class MethodNameQueryParser
         // v3.2 PR#12: table 名も dialect 経由で quote。 PostgreSql/Oracle で mixed-case
         // table 名 (例 "UserAccount") が正しく case-preserving に emit されるために必要。
         // v3.2 PR#13: Custom NamingConvention 有効時は sentinel を埋め、 emit 段で runtime convert に切替。
-        var quotedTable = isCustomNaming
+        var quotedTable = isCustomNaming && string.IsNullOrEmpty(entity.TableName)
             ? MakeTableSentinel(entityClassName)
             : dialect.QuoteIdentifier(tableName);
         var updateSetColumnQuoted = updateSetColumn is { } setCol
-            ? (isCustomNaming ? MakeColumnSentinel(setCol.MemberName) : dialect.QuoteIdentifier(setCol.ColumnName))
+            ? ColumnSql(setCol, dialect, isCustomNaming)
             : string.Empty;
         var whereClause = hasAllOnly ? string.Empty : " WHERE " + whereSb.ToString();
         var baseSql = verb switch
@@ -583,30 +570,80 @@ internal static class MethodNameQueryParser
     }
 
     /// <summary>
-    /// Between 等の多項述語向け: 位置で先頭から順に引数を消費する (low/high の順序が重要)。
+    /// 述語ごとに method の引数を割り当てる。 先に名前で対応づけ、 名前では決まらないもの (範囲の 2 つの値、 同じプロパティに対する
+    /// 複数の条件、 比較、 複数形の名前の collection) には、 残った引数を並び順に割り当てる。
+    /// 割り当てられなければ空にする。
     /// </summary>
-    private static MethodParam? TakeOrdered(IReadOnlyList<MethodParam> parameters, ref int paramCursor)
+    private static MethodParam[][] AssignParameters(List<Predicate> predicates, IReadOnlyList<MethodParam> parameters, string? updateSetParameter)
     {
-        if (paramCursor < parameters.Count)
+        var assigned = new MethodParam[predicates.Count][];
+        var remaining = new List<MethodParam>();
+        foreach (var parameter in parameters)
         {
-            var p = parameters[paramCursor];
-            paramCursor++;
-            return p;
+            if (parameter.Name != updateSetParameter) remaining.Add(parameter);
         }
-        return null;
-    }
 
-    /// <summary>述語が消費する引数の数を数え、 <paramref name="index"/> 番目の述語に対応する引数を返す。 総数が合わなければ null。</summary>
-    private static MethodParam? MatchParamByPosition(IReadOnlyList<MethodParam> parameters, List<Predicate> predicates, int index)
-    {
-        var position = 0;
-        var total = 0;
         for (var i = 0; i < predicates.Count; i++)
         {
-            if (i == index) position = total;
-            total += ArgumentCount(predicates[i].Operator);
+            assigned[i] = [];
+            if (ArgumentCount(predicates[i].Operator) != 1 || IsRepeated(predicates, i))
+            {
+                continue;
+            }
+            if (MatchParamByName(remaining, ToCamel(predicates[i].PropName)) is { } named)
+            {
+                assigned[i] = [named];
+                remaining.Remove(named);
+            }
         }
-        return total == parameters.Count ? parameters[position] : null;
+
+        for (var i = 0; i < predicates.Count; i++)
+        {
+            var count = ArgumentCount(predicates[i].Operator);
+            if (count == 0 || assigned[i].Length > 0)
+            {
+                continue;
+            }
+            if (remaining.Count >= count && (count == 2 || IsRepeated(predicates, i) || CanMatchByPosition(predicates[i].Operator)))
+            {
+                assigned[i] = remaining.GetRange(0, count).ToArray();
+                remaining.RemoveRange(0, count);
+            }
+            else if (count == 1 && MatchParamByName(parameters, ToCamel(predicates[i].PropName)) is { } shared)
+            {
+                // 1 つの引数を複数の条件で使う
+                assigned[i] = [shared];
+            }
+        }
+        return assigned;
+    }
+
+    /// <summary>同じプロパティに、 引数を取る条件がほかにもあるか。</summary>
+    private static bool IsRepeated(List<Predicate> predicates, int index)
+    {
+        for (var i = 0; i < predicates.Count; i++)
+        {
+            if (i != index && ArgumentCount(predicates[i].Operator) > 0
+                && string.Equals(predicates[i].PropName, predicates[index].PropName, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool CanMatchByPosition(DerivedPredicateOperator op) => op is
+        DerivedPredicateOperator.LessThan or DerivedPredicateOperator.LessThanOrEqual
+        or DerivedPredicateOperator.GreaterThan or DerivedPredicateOperator.GreaterThanOrEqual
+        or DerivedPredicateOperator.In or DerivedPredicateOperator.NotIn;
+
+    /// <summary>null を渡せる引数は、 値が null なら <c>IS NULL</c> で比べる。 <c>= NULL</c> はどの行にも一致しない。</summary>
+    private static void AppendEquality(StringBuilder sql, string column, IDialect dialect, MethodParam parameter, bool isNegated)
+    {
+        var comparison = column + (isNegated ? " != " : " = ") + dialect.ParameterPrefix + parameter.Name;
+        sql.Append(parameter.IsNullable
+            ? "{{if " + parameter.Name + " == null}}" + column + (isNegated ? " IS NOT NULL" : " IS NULL") + "{{else}}" + comparison + "{{/if}}"
+            : comparison);
     }
 
     /// <summary>述語が消費するメソッド引数の数。</summary>
@@ -657,7 +694,7 @@ internal static class MethodNameQueryParser
     /// 例: "CreatedAtDescThenByName" → "created_at DESC, name ASC"
     /// 単一キーの場合は従来通り 1 要素を出す。 一つでもキー解決失敗があれば null。
     /// </summary>
-    private static string? BuildOrderByClause(string suffix, EntityShapeModel entity, IDialect dialect)
+    private static string? BuildOrderByClause(string suffix, EntityShapeModel entity, IDialect dialect, bool isCustomNaming)
     {
         if (suffix.Length == 0)
         {
@@ -703,7 +740,7 @@ internal static class MethodNameQueryParser
             if (i > 0) sb.Append(", ");
             // v3.2 PR#12: ORDER BY 句の column 名も dialect 経由で quote する。
             // ASC/DESC は SQL キーワードなので quote 対象外。
-            sb.Append(dialect.QuoteIdentifier(col.Value.ColumnName)).Append(' ').Append(direction);
+            sb.Append(ColumnSql(col.Value, dialect, isCustomNaming)).Append(' ').Append(direction);
         }
         return sb.ToString();
     }
@@ -1004,6 +1041,12 @@ internal static class MethodNameQueryParser
         return NamingConvention.Convert(namingKind, entityClassName);
     }
 
+    /// <summary>SQL に書く列名。 独自の命名規則で変換する名前は、 emit 段で変換する目印にする。 [NullcoColumn] の名前は変換しない。</summary>
+    private static string ColumnSql(EntityColumnBinding column, IDialect dialect, bool isCustomNaming)
+        => isCustomNaming && column.ExplicitColumnName is null
+            ? MakeColumnSentinel(column.MemberName)
+            : dialect.QuoteIdentifier(column.ColumnName);
+
     private static string BuildSelectList(EntityShapeModel entity, IDialect dialect, bool isCustomNaming = false)
     {
         // v3.2 PR#12: SELECT list の各 column 名を dialect 経由で quote する。
@@ -1014,14 +1057,7 @@ internal static class MethodNameQueryParser
         for (var i = 0; i < entity.Columns.Length; i++)
         {
             if (i > 0) sb.Append(", ");
-            if (isCustomNaming)
-            {
-                sb.Append(MakeColumnSentinel(entity.Columns[i].MemberName));
-            }
-            else
-            {
-                sb.Append(dialect.QuoteIdentifier(entity.Columns[i].ColumnName));
-            }
+            sb.Append(ColumnSql(entity.Columns[i], dialect, isCustomNaming));
         }
         return sb.ToString();
     }

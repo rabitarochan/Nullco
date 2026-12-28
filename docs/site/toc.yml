@@ -6,5 +6,7 @@
   href: aggregates.md
 - name: Expressions
   href: expressions.md
+- name: SQLite
+  href: sqlite.md
 - name: API Reference
   href: api/

@@ -138,6 +138,8 @@ internal static class QueryMethodParser
             preDiagnostics.AddRange(expressions.Diagnostics);
         }
 
+        string? unexpandedSql = null;
+
         EntityShapeModel? entity = null;
         var returnsAggregate = false;
         if (returnShape.Kind == ReturnShapeKind.SingleEntity
@@ -163,6 +165,7 @@ internal static class QueryMethodParser
             var expanded = SelectProjectionAnalyzer.ExpandSelectStar(sql, sqlTokens, shape);
             if (!ReferenceEquals(expanded, sql) && !string.Equals(expanded, sql, System.StringComparison.Ordinal))
             {
+                unexpandedSql = sql;
                 sql = expanded;
                 sqlTokens = SqlTokenizer.Tokenize(sql);
             }
@@ -214,7 +217,8 @@ internal static class QueryMethodParser
             BindDiagnostics: combinedDiagnostics,
             HasMethodLevelError: hasMethodLevelError,
             ContainingDialectName: dialectName,
-            QueryFilePath: queryFilePath);
+            QueryFilePath: queryFilePath,
+            UnexpandedSql: unexpandedSql);
     }
 
     /// <summary>

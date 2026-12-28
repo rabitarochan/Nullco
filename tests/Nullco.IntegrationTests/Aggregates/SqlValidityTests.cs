@@ -219,8 +219,16 @@ public abstract class SqlValidityTests : IAsyncLifetime
         Assert.NotNull(plain.FirstByIsActive(true));
         Assert.Equal(3, plain.FindByAgeGreaterThanOrderById(20, 2, 0).TotalCount);
         Assert.Equal(3, plain.CountByAgeGreaterThan(20));
+        Assert.Equal(new[] { "Alice" }, Names(plain.FindByIsActiveAndAgeBetween(true, 25, 35)));
+        Assert.Equal(new[] { "Alice", "dave" }, Names(plain.FindByNameOrName("Alice", "dave")));
+        Assert.Equal(new[] { "bob" }, Names(plain.FindByEmail(null)));
+        Assert.Equal(new[] { "Alice" }, Names(plain.FindByEmail("a@x")));
+        Assert.Equal(3, plain.FindByEmailNot(null).Count);
+        Assert.Equal(1, plain.FindByEmailOrderByName(null, 10, 0).TotalCount);
+        Assert.Equal(new[] { "bob", "dave" }, Names(plain.FindByAgeIn(new[] { 20, 50 })));
         Assert.Equal(1, plain.DeleteByAgeLessThan(30));
         foreach (var value in HostileValues) Assert.Empty(plain.FindByNameStartingWith("<" + value));
+        foreach (var value in new[] { "%", "_", "!", "[a-z]", "[^x]" }) Assert.Empty(plain.FindByNameContaining(value));
     }
 
     [SkippableFact]

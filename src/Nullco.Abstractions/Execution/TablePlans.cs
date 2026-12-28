@@ -236,6 +236,15 @@ internal sealed class ChildPlan<TParent, TChild> : ChildPlan<TParent>
             return;
         }
 
+        // set の要素が record なら、 採番された ID を入れると hash が変わり、 set から見つからなくなる。
+        // 変わった set は、 保存の後と、 失敗して ID を元に戻した後に入れ直す
+        var hashes = _relation.KeyCodec is null ? children.ConvertAll(static child => child.GetHashCode()) : null;
+        var rebuilt = new List<(TParent Parent, List<ChildItem<TChild>> Items)>();
+        session.OnFailure(() =>
+        {
+            foreach (var (parent, items) in rebuilt) _relation.SetItems(parent, items);
+        });
+
         await _rows.InsertAsync(session, children, new LinkColumns(_sql.LinkParameters, _linkCodecs, links)).ConfigureAwait(false);
         if (_children.Length > 0)
         {
@@ -253,13 +262,14 @@ internal sealed class ChildPlan<TParent, TChild> : ChildPlan<TParent>
         var next = 0;
         for (var i = 0; i < parents.Count; i++)
         {
-            parents[i] = ReplaceItems(session, parents[i], itemsByParent[i], children, next);
+            parents[i] = ReplaceItems(session, parents[i], itemsByParent[i], children, next, hashes, rebuilt);
             next += itemsByParent[i].Count;
         }
     }
 
-    /// <summary>採番などで別の instance になった子があれば、 親に設定し直す。</summary>
-    private TParent ReplaceItems(DbSession session, TParent parent, List<ChildItem<TChild>> originals, List<TChild> children, int start)
+    /// <summary>採番などで別の instance になった子や、 hash が変わった子があれば、 親に設定し直す。</summary>
+    private TParent ReplaceItems(DbSession session, TParent parent, List<ChildItem<TChild>> originals, List<TChild> children, int start,
+        List<int>? hashes, List<(TParent Parent, List<ChildItem<TChild>> Items)> rebuilt)
     {
         List<ChildItem<TChild>>? items = null;
         for (var i = 0; i < originals.Count; i++)
@@ -268,6 +278,10 @@ internal sealed class ChildPlan<TParent, TChild> : ChildPlan<TParent>
             {
                 items ??= new List<ChildItem<TChild>>(originals);
                 items[i] = items[i] with { Value = children[start + i] };
+            }
+            else if (hashes is not null && hashes[start + i] != children[start + i].GetHashCode())
+            {
+                items ??= new List<ChildItem<TChild>>(originals);
             }
         }
         if (items is null)
@@ -278,6 +292,7 @@ internal sealed class ChildPlan<TParent, TChild> : ChildPlan<TParent>
         if (ReferenceEquals(updated, parent))
         {
             session.OnFailure(() => _relation.SetItems(parent, originals));
+            if (hashes is not null) rebuilt.Add((parent, originals));
         }
         return updated;
     }

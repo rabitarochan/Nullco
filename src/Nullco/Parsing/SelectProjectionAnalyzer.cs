@@ -133,35 +133,38 @@ internal static class SelectProjectionAnalyzer
             return sql;
         }
 
-        var selectIdx = FindOutermostStatementSelectIndex(tokens);
-        if (selectIdx < 0)
+        // UNION などでつないだ SELECT は、 列の並びを揃える必要がある。 どれか 1 つでも * だけでなければ、 書かれたとおりに実行する
+        var stars = new List<SqlToken>();
+        foreach (var select in FindStatementSelects(tokens))
         {
-            return sql;
+            var first = SkipTrivia(tokens, select + 1);
+            var next = SkipTrivia(tokens, first + 1);
+            if (first >= tokens.Count
+                || tokens[first].Kind != SqlTokenKind.Other
+                || tokens[first].Text != "*"
+                || (next < tokens.Count && !IsSelectListTerminator(tokens[next])))
+            {
+                return sql;
+            }
+            stars.Add(tokens[first]);
         }
 
-        var first = SkipTrivia(tokens, selectIdx + 1);
-        if (first >= tokens.Count
-            || tokens[first].Kind != SqlTokenKind.Other
-            || tokens[first].Text != "*")
-        {
-            return sql;
-        }
-
-        var star = tokens[first];
         var columnList = string.Join(", ", entityColumnNames);
-        return sql.Substring(0, star.Position)
-            + columnList
-            + sql.Substring(star.Position + star.Length);
+        for (var i = stars.Count - 1; i >= 0; i--)
+        {
+            sql = sql.Substring(0, stars[i].Position) + columnList + sql.Substring(stars[i].Position + stars[i].Length);
+        }
+        return sql;
     }
 
     /// <summary>
-    /// 文の最外 (= 括弧深度 0) で最後に出現する SELECT を返す。
-    /// CTE (WITH name AS (...) SELECT ...) は CTE 定義の括弧をスキップしたうえで本体 SELECT を採用する。
-    /// サブクエリ内の SELECT (FROM (...) sub) は対象外。
+    /// 最後の文の、 括弧の外にある SELECT の位置。 UNION などでつないだものは全て返す。
+    /// CTE の定義と副問い合わせの SELECT は含まない。
     /// </summary>
-    private static int FindOutermostStatementSelectIndex(IReadOnlyList<SqlToken> tokens)
+    private static List<int> FindStatementSelects(IReadOnlyList<SqlToken> tokens)
     {
-        var found = -1;
+        var found = new List<int>();
+        var isNewStatement = false;
         var depth = 0;
         for (var i = 0; i < tokens.Count; i++)
         {
@@ -170,12 +173,15 @@ internal static class SelectProjectionAnalyzer
             {
                 if (t.Text == "(") depth++;
                 else if (t.Text == ")") depth--;
+                else if (t.Text == ";" && depth == 0) isNewStatement = true;
             }
             else if (depth == 0
                 && t.Kind == SqlTokenKind.Keyword
                 && string.Equals(t.Text, "SELECT", System.StringComparison.OrdinalIgnoreCase))
             {
-                found = i;
+                if (isNewStatement) found.Clear();
+                isNewStatement = false;
+                found.Add(i);
             }
         }
         return found;

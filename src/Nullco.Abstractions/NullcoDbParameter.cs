@@ -117,6 +117,53 @@ public static class NullcoDbParameter
         }
     }
 
+    /// <summary>各値を <paramref name="convert"/> で変換して、 IN 句の値を追加する。</summary>
+    public static void AddList<T>(DbCommand command, string prefix, IReadOnlyList<T> values, Func<T, object?> convert)
+    {
+        if (values == null) throw new ArgumentNullException(nameof(values));
+        if (convert == null) throw new ArgumentNullException(nameof(convert));
+
+        for (var i = 0; i < values.Count; i++)
+        {
+            Add(command, prefix + i.ToString(CultureInfo.InvariantCulture), values[i] is null ? null : convert(values[i]));
+        }
+    }
+
+    /// <summary>値の渡し方を <paramref name="handler"/> に任せて、 IN 句の値を追加する。</summary>
+    public static void AddList<T>(DbCommand command, string prefix, IReadOnlyList<T> values, INullcoTypeHandler<T> handler)
+    {
+        if (values == null) throw new ArgumentNullException(nameof(values));
+
+        for (var i = 0; i < values.Count; i++)
+        {
+            var parameter = Create(command, prefix + i.ToString(CultureInfo.InvariantCulture), handler);
+            if (values[i] is null) parameter.Value = DBNull.Value;
+            else handler.Set(parameter, values[i]);
+            command.Parameters.Add(parameter);
+        }
+    }
+
+    /// <inheritdoc cref="AddList{T}(DbCommand, string, IReadOnlyList{T}, INullcoTypeHandler{T})"/>
+    public static void AddList<T>(DbCommand command, string prefix, IReadOnlyList<T?> values, INullcoTypeHandler<T> handler)
+        where T : struct
+    {
+        if (values == null) throw new ArgumentNullException(nameof(values));
+
+        for (var i = 0; i < values.Count; i++)
+        {
+            Add(command, prefix + i.ToString(CultureInfo.InvariantCulture), values[i], handler);
+        }
+    }
+
+    /// <summary>LIKE の <c>%</c> と <c>_</c> を文字として扱わせる。 SQL には <c>ESCAPE '!'</c> を付ける。 <c>null</c> は空文字列になる。</summary>
+    /// <param name="value">利用者が渡した文字列。</param>
+    /// <param name="escapeBrackets"><c>[</c> も特別に扱う SQL Server なら <c>true</c>。</param>
+    public static string EscapeLike(string? value, bool escapeBrackets = false)
+    {
+        var escaped = (value ?? string.Empty).Replace("!", "!!").Replace("%", "!%").Replace("_", "!_");
+        return escapeBrackets ? escaped.Replace("[", "![") : escaped;
+    }
+
     /// <summary>IN 句に書く parameter 名の並び (<c>@ids_0,@ids_1</c>) を返す。</summary>
     public static string ListNames(string prefix, int count)
     {

@@ -25,7 +25,9 @@ internal readonly record struct ReturnShape(
     bool IsCollection,
     // v3.2 PR#14: MultipleResultSetTuple の場合のみ意味を持つ。
     // 各要素は tuple 各要素の "IReadOnlyList<T>" の T (fully-qualified, no global::) 名。
-    EquatableArray<string> MultipleResultSetElementTypes = default)
+    EquatableArray<string> MultipleResultSetElementTypes = default,
+    // SingleEntity の型が、 null にならないと宣言されている。 nullable が無効な code では false。
+    bool RequiresRow = false)
 {
     public ReturnShape(ReturnShapeKind Kind, string ElementType, bool IsAsync, bool IsNullable, bool IsCollection)
         : this(Kind, ElementType, IsAsync, IsNullable, IsCollection, EquatableArray<string>.Empty)

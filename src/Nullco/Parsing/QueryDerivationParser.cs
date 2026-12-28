@@ -123,12 +123,14 @@ internal static class QueryDerivationParser
         // 実 dialect から取得する (PostgreSql で ":userName"、 SqlServer で "@userName" を emit するため)。
         // 解決不能 (未登録名) の場合は安全側として DefaultDialect に fall-back する。
         var derivedDialect = DialectRegistry.Resolve(dialectName) ?? DefaultDialect.Instance;
+        var derivationParameters = method.Parameters
+                .Where(p => !IsCancellationToken(p, compilation) && !IsDbTransaction(p, compilation))
+                .Where(p => returnShape.Kind != ReturnShapeKind.PageOfEntity || !ParameterBinder.IsPageArgument(p))
+                .Select(p => new MethodNameQueryParser.MethodParam(p.Name, p.Type.ToDisplayString(), ParameterBinder.IsNullableParameter(p.Type)))
+                .ToArray();
         var derived = MethodNameQueryParser.TryParse(
             methodName: method.Name,
-            parameters: method.Parameters
-                .Where(p => !IsCancellationToken(p, compilation) && !IsDbTransaction(p, compilation))
-                .Select(p => new MethodNameQueryParser.MethodParam(p.Name, p.Type.ToDisplayString()))
-                .ToArray(),
+            parameters: derivationParameters,
             entity: entity.Value,
             namingKind: namingKind,
             dialect: derivedDialect,
@@ -212,6 +214,8 @@ internal static class QueryDerivationParser
                 sourceParamNames.Add(derivedWraps[i].SourceParamName);
                 wrapLocalNames.Add(derivedWraps[i].LocalVarName);
             }
+            // 同じ引数を = などにも使うなら、 元の引数も渡す
+            sourceParamNames.ExceptWith(SqlTokenizer.ExtractPlaceholderNames(sql));
             adjustedParameters = AdjustParametersForWraps(bind.Parameters, derivedWraps, sourceParamNames);
             adjustedDiagnostics = FilterWrapDiagnostics(bind.Diagnostics, sourceParamNames, wrapLocalNames);
         }
@@ -242,7 +246,8 @@ internal static class QueryDerivationParser
             BindDiagnostics: combined,
             HasMethodLevelError: hasMethodLevelError,
             ContainingDialectName: dialectName,
-            QueryFilePath: null);
+            QueryFilePath: null,
+            Derivation: new DerivationSource(new EquatableArray<MethodNameQueryParser.MethodParam>(derivationParameters), entityClassName ?? string.Empty, entity.Value));
     }
 
     private static EntityShapeModel? TryInferEntityFromSiblings(INamedTypeSymbol containingType, Compilation compilation, NamingConventionKind namingKind, out string? entityClassName)
