@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Threading.Tasks;
 using Nullco.Abstractions;
 
 namespace Nullco.IntegrationTests.Aggregates;
@@ -71,6 +72,8 @@ public interface IValueRowQueries
     Guid Token(long id);
 
     byte[]? Data(long id);
+
+    ValueTask<IReadOnlyList<long>> ByData(byte[] data, params long[] ids);
 }
 
 [NullcoDialect("Sqlite")]
@@ -131,6 +134,9 @@ public partial class SqliteValueRowRepository(DbConnection connection) : IValueR
 
     [NullcoQuery("SELECT data FROM value_rows WHERE id = @id")]
     public partial byte[]? Data(long id);
+
+    [NullcoQuery("SELECT id FROM value_rows WHERE id IN (SELECT id FROM value_rows WHERE data = @data) AND id IN (@ids)")]
+    public partial ValueTask<IReadOnlyList<long>> ByData(byte[] data, params long[] ids);
 }
 
 [NullcoDialect("PostgreSql")]
@@ -191,6 +197,9 @@ public partial class PostgreSqlValueRowRepository(DbConnection connection) : IVa
 
     [NullcoQuery("SELECT data FROM value_rows WHERE id = @id")]
     public partial byte[]? Data(long id);
+
+    [NullcoQuery("SELECT id FROM value_rows WHERE id IN (SELECT id FROM value_rows WHERE data = @data) AND id IN (@ids) AND $$it's @x$$ <> '{{1,2}}'")]
+    public partial ValueTask<IReadOnlyList<long>> ByData(byte[] data, params long[] ids);
 }
 
 [NullcoDialect("MySql")]
@@ -251,6 +260,9 @@ public partial class MySqlValueRowRepository(DbConnection connection) : IValueRo
 
     [NullcoQuery("SELECT data FROM value_rows WHERE id = @id")]
     public partial byte[]? Data(long id);
+
+    [NullcoQuery("SELECT id FROM value_rows WHERE id IN (SELECT id FROM value_rows WHERE data = @data) AND id IN (@ids)")]
+    public partial ValueTask<IReadOnlyList<long>> ByData(byte[] data, params long[] ids);
 }
 
 [NullcoDialect("SqlServer")]
@@ -311,4 +323,7 @@ public partial class SqlServerValueRowRepository(DbConnection connection) : IVal
 
     [NullcoQuery("SELECT data FROM value_rows WHERE id = @id")]
     public partial byte[]? Data(long id);
+
+    [NullcoQuery("DECLARE @wanted varbinary(max) = @data; SELECT id FROM value_rows WHERE id IN (SELECT id FROM value_rows WHERE data = @wanted) AND id IN (@ids)")]
+    public partial ValueTask<IReadOnlyList<long>> ByData(byte[] data, params long[] ids);
 }

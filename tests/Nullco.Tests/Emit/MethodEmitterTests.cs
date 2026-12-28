@@ -73,7 +73,6 @@ public class MethodEmitterTests
         MethodEmitter.Emit(writer, SyncSingleEntityMethod(), DefaultDialect.Instance, connectionMemberName: "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("public partial global::Sample.User? FindById(int id)", output);
         Assert.Contains("using var cmd = _connection.CreateCommand();", output);
         Assert.Contains("cmd.CommandText = \"SELECT id, name, email FROM users WHERE id = @id\";", output);
         Assert.Contains("NullcoDbParameter.Add(cmd, \"@id\", ", output);
@@ -96,7 +95,6 @@ public class MethodEmitterTests
         MethodEmitter.Emit(writer, AsyncSingleEntityMethod(), DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("public async partial global::System.Threading.Tasks.Task<global::Sample.User?> FindByIdAsync(int id, global::System.Threading.CancellationToken ct)", output);
         Assert.Contains("await using var cmd = _connection.CreateCommand();", output);
         Assert.Contains("await _connection.OpenAsync(ct).ConfigureAwait(false);", output);
         Assert.Contains("await using var reader = await cmd.ExecuteReaderAsync(global::System.Data.CommandBehavior.SingleRow, ct).ConfigureAwait(false);", output);
@@ -125,7 +123,6 @@ public class MethodEmitterTests
 
         var output = writer.ToString();
         Assert.Contains("default(global::System.Threading.CancellationToken)", output);
-        Assert.Contains("public async partial global::System.Threading.Tasks.Task<global::Sample.User?> FindByIdAsync(int id)", output);
     }
 
     private static QueryMethodModel SyncCollectionMethod() =>
@@ -194,7 +191,6 @@ public class MethodEmitterTests
         MethodEmitter.Emit(writer, SyncCollectionMethod(), DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("public partial global::System.Collections.Generic.List<global::Sample.User> All()", output);
         Assert.Contains("var result = new global::System.Collections.Generic.List<global::Sample.User>();", output);
         Assert.Contains("while (reader.Read())", output);
         Assert.Contains("result.Add(", output);
@@ -210,7 +206,6 @@ public class MethodEmitterTests
         MethodEmitter.Emit(writer, AsyncCollectionMethod(), DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("public async partial global::System.Threading.Tasks.Task<global::System.Collections.Generic.List<global::Sample.User>> AllAsync(", output);
         Assert.Contains("await using var cmd", output);
         Assert.Contains("await _connection.OpenAsync(ct).ConfigureAwait(false);", output);
         Assert.Contains("await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);", output);
@@ -226,7 +221,6 @@ public class MethodEmitterTests
         MethodEmitter.Emit(writer, AsyncEnumerableMethod(), DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("public async partial global::System.Collections.Generic.IAsyncEnumerable<global::Sample.User> StreamAll(", output);
         Assert.Contains("await using var cmd", output);
         Assert.Contains("await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);", output);
         Assert.Contains("while (await reader.ReadAsync(ct).ConfigureAwait(false))", output);
@@ -265,7 +259,6 @@ public class MethodEmitterTests
         MethodEmitter.Emit(writer, method, DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("global::System.Data.Common.DbTransaction? tx", output);
         Assert.Contains("if (tx is not null) cmd.Transaction = tx;", output);
     }
 
@@ -374,7 +367,6 @@ public class MethodEmitterTests
         MethodEmitter.Emit(writer, ScalarCountMethod(), DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("public partial int Count()", output);
         Assert.Contains("cmd.CommandText = \"SELECT COUNT(*) FROM users\";", output);
         Assert.Contains("var result = cmd.ExecuteScalar();", output);
         Assert.Contains("if (result is null or global::System.DBNull) throw new global::System.InvalidOperationException(", output);
@@ -403,7 +395,6 @@ public class MethodEmitterTests
         MethodEmitter.Emit(writer, method, DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("public partial string? FindName(int id)", output);
         Assert.Contains("var result = cmd.ExecuteScalar();", output);
         Assert.Contains("if (result is null or global::System.DBNull) return default(string?);", output);
         Assert.Contains("return (string)result;", output);
@@ -417,7 +408,6 @@ public class MethodEmitterTests
         MethodEmitter.Emit(writer, NonQueryDeleteMethod(), DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("public partial int Delete(int id)", output);
         Assert.Contains("cmd.CommandText = \"DELETE FROM users WHERE id = @id\";", output);
         // v3.3 PR#17 H-11: ExecuteNonQuery 結果は __nullcoActivity.SetTag("nullco.rows.affected", ...) に積むため
         // var __result = cmd.ExecuteNonQuery(); + return __result; の 2 段形に変わった。
@@ -433,7 +423,6 @@ public class MethodEmitterTests
         MethodEmitter.Emit(writer, AsyncTaskUpdateMethod(), DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("public async partial global::System.Threading.Tasks.Task UpdateNameAsync(int id, string name, global::System.Threading.CancellationToken ct)", output);
         Assert.Contains("await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);", output);
         Assert.DoesNotContain("return ", output);
     }
@@ -445,7 +434,6 @@ public class MethodEmitterTests
         MethodEmitter.Emit(writer, PocoInsertMethod(), DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("public partial int Insert(global::Sample.User user)", output);
         Assert.Contains("NullcoDbParameter.Add(cmd, \"@id\", user.Id);", output);
         Assert.Contains(", user.Email);", output);
         // v3.3 PR#17 H-11: rows.affected tag emit のため 2 段化
@@ -649,7 +637,6 @@ public class MethodEmitterTests
         var output = writer.ToString();
         Assert.Contains("cmd.CommandText = \"sp_get_user\";", output);
         Assert.Contains("cmd.CommandType = global::System.Data.CommandType.StoredProcedure;", output);
-        Assert.Contains("public partial global::Sample.User? GetUser(int id)", output);
         Assert.Contains("NullcoDbParameter.Add(cmd, \"@id\", ", output);
         Assert.Contains("using var reader = cmd.ExecuteReader(global::System.Data.CommandBehavior.SingleRow);", output);
     }
@@ -664,7 +651,6 @@ public class MethodEmitterTests
         var output = writer.ToString();
         Assert.Contains("cmd.CommandText = \"sp_get_user\";", output);
         Assert.Contains("cmd.CommandType = global::System.Data.CommandType.StoredProcedure;", output);
-        Assert.Contains("public async partial global::System.Threading.Tasks.Task<global::Sample.User?> GetUserAsync(int id, global::System.Threading.CancellationToken ct)", output);
         Assert.Contains("await using var reader = await cmd.ExecuteReaderAsync(global::System.Data.CommandBehavior.SingleRow, ct).ConfigureAwait(false);", output);
     }
 
@@ -697,7 +683,6 @@ public class MethodEmitterTests
         var output = writer.ToString();
         Assert.Contains("cmd.CommandText = \"sp_insert_user\";", output);
         Assert.Contains("cmd.CommandType = global::System.Data.CommandType.StoredProcedure;", output);
-        Assert.Contains("public partial int InsertUser(string name)", output);
         // v3.3 PR#17 H-11: rows.affected tag emit のため 2 段化
         Assert.Contains("var result = cmd.ExecuteNonQuery();", output);
         Assert.Contains("return result;", output);
@@ -726,7 +711,6 @@ public class MethodEmitterTests
         var output = writer.ToString();
         Assert.Contains("cmd.CommandText = \"sp_list_users\";", output);
         Assert.Contains("cmd.CommandType = global::System.Data.CommandType.StoredProcedure;", output);
-        Assert.Contains("public partial global::System.Collections.Generic.List<global::Sample.User> ListUsers()", output);
         Assert.Contains("var result = new global::System.Collections.Generic.List<global::Sample.User>", output);
     }
 
@@ -772,7 +756,6 @@ public class MethodEmitterTests
         Assert.DoesNotContain("totalOut.ParameterName", output);
         Assert.DoesNotContain("totalOut.Value", output);
         // signature にも DbParameter 型として現れる
-        Assert.Contains("global::System.Data.Common.DbParameter totalOut", output);
     }
 
     [Fact]
@@ -818,7 +801,6 @@ public class MethodEmitterTests
 
         var output = writer.ToString();
         // signature
-        Assert.Contains("public partial (global::System.Collections.Generic.IReadOnlyList<global::Sample.User>, global::System.Collections.Generic.IReadOnlyList<global::Sample.Order>) GetUserAndOrders(int id)", output);
         // CommandType / SP 名
         Assert.Contains("cmd.CommandText = \"sp_get_user_and_orders\";", output);
         Assert.Contains("cmd.CommandType = global::System.Data.CommandType.StoredProcedure;", output);
@@ -859,7 +841,6 @@ public class MethodEmitterTests
         MethodEmitter.Emit(writer, method, DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("public async partial global::System.Threading.Tasks.Task<(global::System.Collections.Generic.IReadOnlyList<global::Sample.User>, global::System.Collections.Generic.IReadOnlyList<global::Sample.User>)> GetUserAndOrdersAsync(global::System.Threading.CancellationToken ct)", output);
         Assert.Contains("await reader.NextResultAsync(ct).ConfigureAwait(false);", output);
         Assert.Contains("await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);", output);
         Assert.Contains("return (result0, result1);", output);
@@ -1029,7 +1010,6 @@ public class MethodEmitterTests
         MethodEmitter.Emit(writer, InsertReturningIntMethod(), DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("public partial int InsertReturningId(string name)", output);
         Assert.Contains("cmd.CommandText = \"INSERT INTO users (name) VALUES (@name) RETURNING id\";", output);
         // RETURNING があるので Scalar 経路 (ExecuteScalar)
         Assert.Contains("var result = cmd.ExecuteScalar();", output);
@@ -1059,7 +1039,6 @@ public class MethodEmitterTests
         MethodEmitter.Emit(writer, method, DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("public async partial global::System.Threading.Tasks.Task<long> InsertReturningIdAsync(string name, global::System.Threading.CancellationToken ct)", output);
         Assert.Contains("await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);", output);
         Assert.DoesNotContain("ExecuteNonQuery", output);
     }
@@ -1094,7 +1073,6 @@ public class MethodEmitterTests
         MethodEmitter.Emit(writer, InsertReturningEntityMethod(), DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("public partial global::Sample.User? InsertReturningUser(", output);
         Assert.Contains("using var reader = cmd.ExecuteReader(global::System.Data.CommandBehavior.SingleRow);", output);
         Assert.Contains("if (!reader.Read()) return null;", output);
         Assert.Contains("return new global::Sample.User(", output);
@@ -1128,7 +1106,6 @@ public class MethodEmitterTests
         MethodEmitter.Emit(writer, method, DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("public partial void InsertReturningVoid(string name)", output);
         Assert.Contains("cmd.ExecuteNonQuery();", output);
         Assert.DoesNotContain("ExecuteScalar", output);
         Assert.DoesNotContain("ExecuteReader", output);
@@ -1156,7 +1133,6 @@ public class MethodEmitterTests
         MethodEmitter.Emit(writer, method, DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("public partial int DeleteReturningId(int id)", output);
         Assert.Contains("var result = cmd.ExecuteScalar();", output);
         Assert.DoesNotContain("ExecuteNonQuery", output);
     }

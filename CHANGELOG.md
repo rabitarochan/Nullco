@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `{{if …}}` accepts any C# condition, such as `{{if filter.Ids is { Count: > 0 }}}`. Existing conditions keep working.
 - Diagnostic NLC024 reports an expression that cannot be used, at its position in the SQL.
 - `[NullcoQuery]` methods can return a list, page or `IAsyncEnumerable` of single values, such as `List<int>` or `Page<string?>`. A single `Guid`, enum, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan` or `byte[]` can be returned too.
+- `[NullcoQuery]` and `[NullcoStoredProcedure]` methods can be written in nested and generic classes and in records. All containing types must be `partial`; NLC002 names the one that is not.
+- Methods can return `ValueTask<T>`, `IReadOnlyList<T>`, `IEnumerable<T>`, `ICollection<T>` and similar interfaces that `List<T>` implements.
 
 ### Changed
 
@@ -49,6 +51,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - SQL of a method that returns `Page<T>` may end with `;`.
 - Methods that return a single `DateTime` work on SQLite.
 - Very small `decimal` values and times without fractions of a second are read on SQLite.
+- Arrays such as `long[] ids`, `params` arrays, `byte[]`, `object` and `in` parameters compile.
+- Methods with any accessibility, and `virtual`, `override`, `sealed` and `new` methods, compile. The generated part repeats the declaration as you wrote it.
+- Parameters may be named like a C# keyword (`@class`) or like a variable of the generated code (`cmd`, `reader`).
+- Columns of enum, `DateOnly`, `DateTimeOffset`, `byte[]`, unsigned integer and `TimeSpan` types are read with every dialect.
+- A class with a constructor may have read-only computed properties.
+- Subqueries in `WHERE`, `EXISTS (SELECT …)`, `extract(year FROM x)` and similar SQL no longer cause NLC008.
+- `@`, `:` and `{{` inside quoted identifiers, string literals and PostgreSQL `$$…$$` are left alone, and so are `@@IDENTITY` and variables declared with `DECLARE`. Previously they were reported as missing arguments or invalid conditions.
+- Stored procedure methods can return tuples with named elements, and send enum arguments with their conversion.
 - A `HashSet` of records still finds its elements after `Save` assigns their IDs.
 
 ## [0.2.0-preview.1] - 2026-12-27

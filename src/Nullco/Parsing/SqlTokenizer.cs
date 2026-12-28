@@ -41,6 +41,7 @@ internal static class SqlTokenizer
         s_tokenizeCounts.AddOrUpdate(sql, 1, static (_, v) => v + 1);
 
         var tokens = new List<SqlToken>();
+        var subscriptDepth = 0;
         var i = 0;
         while (i < sql.Length)
         {
@@ -54,43 +55,23 @@ internal static class SqlTokenizer
                 continue;
             }
 
-            if (c == '-' && i + 1 < sql.Length && sql[i + 1] == '-')
+            var quoted = SkipQuoted(sql, i, out var quotedKind);
+            if (quoted > i)
             {
-                var start = i;
-                i += 2;
-                while (i < sql.Length && sql[i] != '\n') i++;
-                tokens.Add(new SqlToken(SqlTokenKind.LineComment, start, i - start, sql.Substring(start, i - start)));
+                tokens.Add(new SqlToken(quotedKind, i, quoted - i, sql.Substring(i, quoted - i)));
+                i = quoted;
                 continue;
             }
+            if (c == '[') subscriptDepth++;
+            if (c == ']' && subscriptDepth > 0) subscriptDepth--;
 
-            if (c == '/' && i + 1 < sql.Length && sql[i + 1] == '*')
+            if (c == '@' && i + 2 < sql.Length && sql[i + 1] == '@' && IsIdentStart(sql[i + 2]))
             {
+                // SQL Server と MySQL の @@IDENTITY などは、 parameter ではない
                 var start = i;
                 i += 2;
-                // NOTE: v2.0 ではネストブロックコメントは非対応 (Postgres 等)。 最初の */ で閉じる。
-                while (i + 1 < sql.Length && !(sql[i] == '*' && sql[i + 1] == '/')) i++;
-                if (i + 1 < sql.Length) i += 2;
-                else i = sql.Length;
-                tokens.Add(new SqlToken(SqlTokenKind.BlockComment, start, i - start, sql.Substring(start, i - start)));
-                continue;
-            }
-
-            if (c == '\'')
-            {
-                var start = i;
-                i++;
-                while (i < sql.Length)
-                {
-                    if (sql[i] == '\'')
-                    {
-                        // '' は単一引用符のエスケープ
-                        if (i + 1 < sql.Length && sql[i + 1] == '\'') { i += 2; continue; }
-                        i++;
-                        break;
-                    }
-                    i++;
-                }
-                tokens.Add(new SqlToken(SqlTokenKind.StringLiteral, start, i - start, sql.Substring(start, i - start)));
+                while (i < sql.Length && IsIdentPart(sql[i])) i++;
+                tokens.Add(new SqlToken(SqlTokenKind.Identifier, start, i - start, sql.Substring(start, i - start)));
                 continue;
             }
 
@@ -107,7 +88,10 @@ internal static class SqlTokenizer
                 i += 2;
                 continue;
             }
+            // PostgreSQL の配列の範囲 (tags[1:n]) の : は、 parameter の印ではない
+            var isSlice = c == ':' && subscriptDepth > 0 && (IsIdentPart(sql[i - 1]) || sql[i - 1] is ')' or ']');
             if ((c == '@' || c == ':' || c == '$')
+                && !isSlice
                 && i + 1 < sql.Length
                 && (IsIdentStart(sql[i + 1]) || (c == '$' && char.IsDigit(sql[i + 1]))))
             {
@@ -129,7 +113,8 @@ internal static class SqlTokenizer
             if (IsIdentStart(c))
             {
                 var start = i;
-                while (i < sql.Length && IsIdentPart(sql[i])) i++;
+                // v$session や #work$1 のように、 識別子の途中には $ と # も書ける
+                while (i < sql.Length && (IsIdentPart(sql[i]) || sql[i] is '$' or '#')) i++;
                 var text = sql.Substring(start, i - start);
                 var kind = IsKeyword(text) ? SqlTokenKind.Keyword : SqlTokenKind.Identifier;
                 tokens.Add(new SqlToken(kind, start, i - start, text));
@@ -146,7 +131,121 @@ internal static class SqlTokenizer
             tokens.Add(new SqlToken(SqlTokenKind.Other, i, 1, c.ToString()));
             i++;
         }
+        ExcludeDeclaredVariables(tokens);
         return tokens;
+    }
+
+    /// <summary>
+    /// <paramref name="start"/> から始まる comment、 文字列、 引用符で囲んだ識別子の直後の位置。 どれでもなければ <paramref name="start"/>。
+    /// 中に書かれた <c>@name</c> や <c>{{</c> は、 parameter や条件ではない。
+    /// </summary>
+    internal static int SkipQuoted(string sql, int start, out SqlTokenKind kind)
+    {
+        var c = sql[start];
+        var next = start + 1 < sql.Length ? sql[start + 1] : '\0';
+        kind = SqlTokenKind.StringLiteral;
+        switch (c)
+        {
+            case '-' when next == '-':
+                kind = SqlTokenKind.LineComment;
+                var lineEnd = sql.IndexOf('\n', start);
+                return lineEnd < 0 ? sql.Length : lineEnd;
+            case '/' when next == '*':
+                kind = SqlTokenKind.BlockComment;
+                var commentEnd = sql.IndexOf("*/", start + 2, StringComparison.Ordinal);
+                return commentEnd < 0 ? sql.Length : commentEnd + 2;
+            case '\'':
+                // PostgreSQL の E'…' では \ の次の文字が引用符でも終わらない
+                var hasEscapes = start > 0 && sql[start - 1] is 'e' or 'E' && (start < 2 || !IsIdentPart(sql[start - 2]));
+                var end = FindClosingQuote(sql, start, '\'', hasEscapes);
+                return end < 0 ? sql.Length : end;
+            case '$' when start == 0 || !IsIdentPart(sql[start - 1]):
+                return SkipDollarQuoted(sql, start);
+            case '"' or '`':
+                kind = SqlTokenKind.Identifier;
+                return Math.Max(start, FindClosingQuote(sql, start, c, hasEscapes: false));
+            case '[' when !IsSubscript(sql, start):
+                kind = SqlTokenKind.Identifier;
+                return Math.Max(start, FindClosingQuote(sql, start, ']', hasEscapes: false));
+            default:
+                return start;
+        }
+    }
+
+    /// <summary>閉じる引用符の直後の位置。 2 つ続く引用符は文字として読む。 無ければ -1。</summary>
+    private static int FindClosingQuote(string sql, int start, char quote, bool hasEscapes)
+    {
+        for (var i = start + 1; i < sql.Length; i++)
+        {
+            if (hasEscapes && sql[i] == '\\') i++;
+            else if (sql[i] == quote)
+            {
+                if (i + 1 >= sql.Length || sql[i + 1] != quote) return i + 1;
+                i++;
+            }
+        }
+        return -1;
+    }
+
+    /// <summary>PostgreSQL の <c>$$…$$</c> と <c>$tag$…$tag$</c>。</summary>
+    private static int SkipDollarQuoted(string sql, int start)
+    {
+        var tagEnd = start + 1;
+        while (tagEnd < sql.Length && IsIdentPart(sql[tagEnd]) && !(tagEnd == start + 1 && char.IsDigit(sql[tagEnd]))) tagEnd++;
+        if (tagEnd >= sql.Length || sql[tagEnd] != '$') return start;
+        var tag = sql.Substring(start, tagEnd - start + 1);
+        var close = sql.IndexOf(tag, tagEnd + 1, StringComparison.Ordinal);
+        return close < 0 ? start : close + tag.Length;
+    }
+
+    /// <summary>SQL Server の <c>[name]</c> ではなく、 PostgreSQL の配列 (<c>tags[1]</c>、 <c>ARRAY[…]</c>) の括弧か。</summary>
+    private static bool IsSubscript(string sql, int start)
+    {
+        if (start + 1 < sql.Length && sql[start + 1] is '@' or ':' or '$' or '[' or ']') return true;
+        if (start > 0 && (IsIdentPart(sql[start - 1]) || sql[start - 1] is ')' or ']' or '[' or '"')) return true;
+        var end = start;
+        while (end > 0 && char.IsWhiteSpace(sql[end - 1])) end--;
+        return end >= 5 && string.Compare(sql, end - 5, "ARRAY", 0, 5, StringComparison.OrdinalIgnoreCase) == 0;
+    }
+
+    /// <summary>SQL の中で宣言した変数 (<c>DECLARE @total int</c> や <c>@row := 0</c>) は、 method の引数を探さない。</summary>
+    private static void ExcludeDeclaredVariables(List<SqlToken> tokens)
+    {
+        HashSet<string>? declared = null;
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            if (tokens[i].Kind == SqlTokenKind.Identifier && Eq(tokens[i].Text, "DECLARE"))
+            {
+                var depth = 0;
+                var expectsName = true;
+                for (i++; i < tokens.Count && tokens[i].Text != ";"; i++)
+                {
+                    var token = tokens[i];
+                    if (token.Kind is SqlTokenKind.Whitespace or SqlTokenKind.LineComment or SqlTokenKind.BlockComment) continue;
+                    if (token.Text == "(") depth++;
+                    else if (token.Text == ")") depth--;
+                    if (expectsName && token.Kind != SqlTokenKind.Placeholder) break;
+                    if (expectsName) (declared ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Add(token.Text);
+                    expectsName = depth == 0 && token.Text == ",";
+                }
+            }
+            else if (tokens[i].Kind == SqlTokenKind.Placeholder && tokens[i].Text[0] == '@')
+            {
+                var colon = SkipTrivia(tokens, i + 1);
+                if (colon + 1 < tokens.Count && tokens[colon].Text == ":" && tokens[colon + 1].Text == "=")
+                {
+                    (declared ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Add(tokens[i].Text);
+                }
+            }
+        }
+        if (declared is null) return;
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            if (tokens[i].Kind == SqlTokenKind.Placeholder && declared.Contains(tokens[i].Text))
+            {
+                tokens[i] = tokens[i] with { Kind = SqlTokenKind.Identifier };
+            }
+        }
     }
 
     public static bool StartsWithSelect(string sql)

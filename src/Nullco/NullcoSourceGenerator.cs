@@ -118,7 +118,7 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             .Select(static (m, _) => m!.Value);
 
         // [NullcoQuery] と [NullcoQueryFile] が同一 method に両方付いている場合の de-dup:
-        // inline SQL (rawMethodsFromQuery) を優先する。 method 識別は (Ns, Class, Arity, MethodName) で行う。
+        // inline SQL (rawMethodsFromQuery) を優先する。 method 識別は (Ns, Class, Shape, MethodName) で行う。
         // Query Derivation は [NullcoQuery] / [NullcoQueryFile] のいずれもない method にのみ適用される
         // (= 自明に競合しない) ので、 単純連結で OK。
         // v3.2 PR#14: [NullcoStoredProcedure] は最後にマージし、 inline SQL ([NullcoQuery]) / [NullcoQueryFile] と
@@ -219,8 +219,8 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             var source = TypeNameShortener.Shorten(RepositoryEmitter.Emit(repo, dialect, options), repo.Namespace, repo.ReservedNames, CollectExpressionTypes(repo));
 
             var hintName = string.IsNullOrEmpty(repo.Namespace)
-                ? $"{repo.ClassName}.g.cs"
-                : $"{repo.Namespace}.{repo.ClassName}.g.cs";
+                ? $"{repo.TypeShape.QualifiedName}.g.cs"
+                : $"{repo.Namespace}.{repo.TypeShape.QualifiedName}.g.cs";
             spc.AddSource(hintName, SourceText.From(source, Encoding.UTF8));
         });
 
@@ -471,17 +471,17 @@ public class NullcoSourceGenerator : IIncrementalGenerator
         ImmutableArray<RawQueryMethod> inlineQueries,
         ImmutableArray<RawQueryMethod> fileQueries)
     {
-        // 同一 method (Ns, Class, Arity, MethodName) について
+        // 同一 method (Ns, Class, Shape, MethodName) について
         // inline SQL ([NullcoQuery]) が勝つ。 file 側は捨てる。
-        var inlineKeys = new HashSet<(string Ns, string Class, int Arity, string Method)>();
+        var inlineKeys = new HashSet<(string Ns, string Class, RepositoryTypeShape Shape, string Method)>();
         foreach (var m in inlineQueries)
         {
-            inlineKeys.Add((m.ContainingNamespace, m.ContainingClassName, m.ContainingArity, m.Method.MethodName));
+            inlineKeys.Add((m.ContainingNamespace, m.ContainingClassName, m.ContainingShape, m.Method.MethodName));
             yield return m;
         }
         foreach (var m in fileQueries)
         {
-            var key = (m.ContainingNamespace, m.ContainingClassName, m.ContainingArity, m.Method.MethodName);
+            var key = (m.ContainingNamespace, m.ContainingClassName, m.ContainingShape, m.Method.MethodName);
             if (inlineKeys.Contains(key))
             {
                 continue;
@@ -588,7 +588,7 @@ public class NullcoSourceGenerator : IIncrementalGenerator
         var ns = type.ContainingNamespace is { IsGlobalNamespace: false } nsSym
             ? nsSym.ToDisplayString()
             : string.Empty;
-        return new RepositoryConnection(ns, type.Name, type.Arity, resolution, LoggerFieldName: loggerField, ReservedNames: ReservedNamesCollector.Collect(type));
+        return new RepositoryConnection(ns, type.Name, RepositoryTypeShapeReader.Read(type), resolution, LoggerFieldName: loggerField, ReservedNames: ReservedNamesCollector.Collect(type));
     }
 
     private static IEnumerable<RepositoryModel> GroupIntoRepositories(
@@ -602,13 +602,13 @@ public class NullcoSourceGenerator : IIncrementalGenerator
 
         // v3.3 PR#17 H-11: Connection + LoggerFieldName をまとめて引くために、
         // 解決済 RepositoryConnection ごとマップする (loggerField は ConnectionResolution に含まれない)。
-        var connectionMap = new Dictionary<(string Ns, string Name, int Arity), RepositoryConnection>();
+        var connectionMap = new Dictionary<(string Ns, string Name, RepositoryTypeShape Shape), RepositoryConnection>();
         if (!connections.IsDefaultOrEmpty)
         {
             for (var i = 0; i < connections.Length; i++)
             {
                 var c = connections[i];
-                var ckey = (c.ContainingNamespace, c.ContainingClassName, c.ContainingArity);
+                var ckey = (c.ContainingNamespace, c.ContainingClassName, c.ContainingShape);
                 // partial class は複数 syntax 宣言から重複して入る。最初に Diagnostic なしを優先採用
                 if (!connectionMap.TryGetValue(ckey, out var existing))
                 {
@@ -626,11 +626,11 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             }
         }
 
-        var groups = new Dictionary<(string Ns, string Name, int Arity), List<RawQueryMethod>>();
-        var order = new List<(string Ns, string Name, int Arity)>();
+        var groups = new Dictionary<(string Ns, string Name, RepositoryTypeShape Shape), List<RawQueryMethod>>();
+        var order = new List<(string Ns, string Name, RepositoryTypeShape Shape)>();
         foreach (var item in items)
         {
-            var key = (item.ContainingNamespace, item.ContainingClassName, item.ContainingArity);
+            var key = (item.ContainingNamespace, item.ContainingClassName, item.ContainingShape);
             if (!groups.TryGetValue(key, out var list))
             {
                 list = new List<RawQueryMethod>();
@@ -726,6 +726,7 @@ public class NullcoSourceGenerator : IIncrementalGenerator
                 containingNamespace: first.ContainingNamespace,
                 containingClassName: first.ContainingClassName,
                 containingAccessibility: first.ContainingAccessibility,
+                typeShape: first.ContainingShape,
                 connection: connection,
                 methods: methods.Count == 0
                     ? EquatableArray<QueryMethodModel>.Empty

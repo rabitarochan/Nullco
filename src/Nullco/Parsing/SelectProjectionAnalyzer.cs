@@ -23,11 +23,13 @@ internal static class SelectProjectionAnalyzer
             return new SelectProjectionResult(IsSelectStar: false, ColumnNames: System.Array.Empty<string>());
         }
 
-        var i = FindSelectIndex(tokens);
-        if (i < 0)
+        // UNION などでつないだ結果の列名は、 最初の SELECT で決まる
+        var selects = FindStatementSelects(tokens);
+        if (selects.Count == 0)
         {
             return new SelectProjectionResult(IsSelectStar: false, ColumnNames: System.Array.Empty<string>());
         }
+        var i = selects[0];
 
         // SELECT の直後を見て、 SELECT * かどうかを判定
         var first = SkipTrivia(tokens, i + 1);
@@ -41,46 +43,54 @@ internal static class SelectProjectionAnalyzer
         // SELECT 句末 (FROM 等) までを , で区切って各 item の Identifier を抽出
         var columns = new List<string>();
         var itemStart = first;
+        var depth = 0;
         var pos = first;
-        while (pos < tokens.Count)
+        for (; pos < tokens.Count; pos++)
         {
             var t = tokens[pos];
-            if (IsSelectListTerminator(t))
-            {
-                AppendColumnFromItem(tokens, itemStart, pos, columns);
-                break;
-            }
-            if (t.Kind == SqlTokenKind.Punctuation && t.Text == ",")
+            if (t.Text == "(") depth++;
+            else if (t.Text == ")") depth--;
+            else if (depth == 0 && EndsSelectList(t)) break;
+            else if (depth == 0 && t.Text == ",")
             {
                 AppendColumnFromItem(tokens, itemStart, pos, columns);
                 itemStart = pos + 1;
             }
-            pos++;
         }
-        if (pos >= tokens.Count)
-        {
-            AppendColumnFromItem(tokens, itemStart, pos, columns);
-        }
+        AppendColumnFromItem(tokens, itemStart, pos, columns);
 
         return new SelectProjectionResult(IsSelectStar: false, ColumnNames: columns);
     }
 
     private static void AppendColumnFromItem(IReadOnlyList<SqlToken> tokens, int start, int endExclusive, List<string> columns)
     {
-        // item 末尾から逆走して最後の Identifier を採用 (= alias を優先、無ければ列名)
-        for (var i = endExclusive - 1; i >= start; i--)
+        // 別名か列名だけで終わる項目の名前を採用する。 式の途中の識別子は、 列名ではない
+        var words = new List<SqlToken>();
+        for (var i = start; i < endExclusive; i++)
         {
-            var t = tokens[i];
-            if (t.Kind == SqlTokenKind.Whitespace || t.Kind == SqlTokenKind.LineComment || t.Kind == SqlTokenKind.BlockComment) continue;
-            if (t.Kind == SqlTokenKind.Identifier)
-            {
-                columns.Add(t.Text);
-                return;
-            }
-            // 末尾が Identifier 以外 (式や関数呼び出し等) はスキップ
+            if (tokens[i].Kind is not (SqlTokenKind.Whitespace or SqlTokenKind.LineComment or SqlTokenKind.BlockComment)) words.Add(tokens[i]);
+        }
+        if (words.Count == 0 || words[words.Count - 1] is not { Kind: SqlTokenKind.Identifier } last
+            || last.Text[0] is '"' or '`' or '[' or '@' || Is(last, "END") || Is(last, "NULL"))
+        {
             return;
         }
+        var isName = words.Count == 1
+            || words[words.Count - 2] is { Kind: SqlTokenKind.Identifier or SqlTokenKind.Keyword or SqlTokenKind.StringLiteral or SqlTokenKind.Placeholder } or { Text: "." or ")" or "]" }
+            || char.IsDigit(words[words.Count - 2].Text[0]);
+        if (isName)
+        {
+            columns.Add(last.Text);
+        }
     }
+
+    private static bool Is(SqlToken token, string word) => string.Equals(token.Text, word, System.StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>FROM の無い SELECT も、 次の句か次の SELECT の前で終わる。</summary>
+    private static bool EndsSelectList(SqlToken token)
+        => token.Text == ";" || IsSelectListTerminator(token)
+            || (token.Kind is SqlTokenKind.Keyword or SqlTokenKind.Identifier
+                && (Is(token, "UNION") || Is(token, "EXCEPT") || Is(token, "INTERSECT") || Is(token, "INTO") || Is(token, "WHERE") || Is(token, "ORDER") || Is(token, "LIMIT")));
 
     private static bool IsSelectListTerminator(SqlToken t)
     {
@@ -182,21 +192,6 @@ internal static class SelectProjectionAnalyzer
                 if (isNewStatement) found.Clear();
                 isNewStatement = false;
                 found.Add(i);
-            }
-        }
-        return found;
-    }
-
-    private static int FindSelectIndex(IReadOnlyList<SqlToken> tokens)
-    {
-        // 最終的な (最後に出現する) SELECT を採用 (CTE の WITH ... AS (...) SELECT も末尾の SELECT 句のみを対象に)
-        var found = -1;
-        for (var i = 0; i < tokens.Count; i++)
-        {
-            if (tokens[i].Kind == SqlTokenKind.Keyword
-                && string.Equals(tokens[i].Text, "SELECT", System.StringComparison.OrdinalIgnoreCase))
-            {
-                found = i;
             }
         }
         return found;

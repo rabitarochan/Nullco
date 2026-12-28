@@ -105,6 +105,17 @@ public abstract class ValueRowTests : IAsyncLifetime
     }
 
     [SkippableFact]
+    public async Task Arrays_and_bytes_can_be_arguments()
+    {
+        var queries = Seed();
+
+        Assert.Equal([1], await queries.ByData([1, 2, 3], 1, 2));
+        Assert.Empty(await queries.ByData([1, 2, 3], 2));
+        Assert.Empty(await queries.ByData([1, 2, 3]));
+        Assert.Empty(await queries.ByData([9], 1, 2));
+    }
+
+    [SkippableFact]
     public void Null_arguments_can_be_tested_in_SQL()
     {
         var queries = Seed();

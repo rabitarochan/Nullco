@@ -1,4 +1,5 @@
 using Microsoft.CodeAnalysis;
+using Nullco.Aggregates;
 using Nullco.Models;
 using Nullco.Naming;
 using System.Collections.Generic;
@@ -56,7 +57,7 @@ internal static class ParameterBinder
             // CancellationToken
             if (ctSymbol is not null && SymbolEqualityComparer.Default.Equals(p.Type, ctSymbol))
             {
-                ctName ??= p.Name;
+                ctName ??= AggregateSymbols.Identifier(p.Name);
                 signatureParams.Add(new MethodSignatureParameter(
                     Name: p.Name,
                     TypeFullName: CancellationTokenMetadataName,
@@ -70,7 +71,7 @@ internal static class ParameterBinder
             if (txSymbol is not null && InheritsFromOrEquals(p.Type, txSymbol))
             {
                 txCount++;
-                txName ??= p.Name;
+                txName ??= AggregateSymbols.Identifier(p.Name);
                 signatureParams.Add(new MethodSignatureParameter(
                     Name: p.Name,
                     TypeFullName: DbTransactionMetadataName,
@@ -186,10 +187,6 @@ internal static class ParameterBinder
         {
             element = nullable.TypeArguments[0];
         }
-        if (element is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Byte })
-        {
-            return false;
-        }
         return element.IsRefLikeType
             || element.IsAnonymousType
             || element.TypeKind is TypeKind.Delegate or TypeKind.Pointer
@@ -206,7 +203,7 @@ internal static class ParameterBinder
     /// <summary>IN 句に渡せる collection の要素の型。 collection でなければ null。</summary>
     private static ITypeSymbol? FindElementType(ITypeSymbol type)
     {
-        if (type.SpecialType == SpecialType.System_String)
+        if (type.SpecialType == SpecialType.System_String || type is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Byte })
         {
             return null;
         }
@@ -537,7 +534,7 @@ internal static class ParameterBinder
                 keySqlName = prop.Name;
             }
 
-            var access = parameter.Name + "." + prop.Name;
+            var access = AggregateSymbols.Identifier(parameter.Name) + "." + AggregateSymbols.Identifier(prop.Name);
             var typeFullName = FormatType(prop.Type);
             var isNullable = IsNullableParameter(prop.Type);
             var isEnum = IsEnumType(prop.Type);
@@ -552,6 +549,11 @@ internal static class ParameterBinder
     private static bool IsIEnumerableLike(ITypeSymbol type)
     {
         if (type.SpecialType == SpecialType.System_String)
+        {
+            return false;
+        }
+        // byte[] は 1 つの値として渡す
+        if (type is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Byte })
         {
             return false;
         }

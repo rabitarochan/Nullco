@@ -170,12 +170,13 @@ internal static class QueryDerivationParser
                     TransactionParamName: stubBind.TransactionParamName,
                     DialectTypeName: null,
                     Location: derivLocation,
+                    Signature: MethodSignature.Build(method, methodNode, returnShape),
                     DerivationFailureReason: failureReason);
                 return new RawQueryMethod(
                     ContainingNamespace: ns,
                     ContainingClassName: containingType.Name,
-                    ContainingAccessibility: containingType.DeclaredAccessibility.ToString().ToLowerInvariant(),
-                    ContainingArity: containingType.Arity,
+                    ContainingAccessibility: SyntaxFacts.GetText(containingType.DeclaredAccessibility),
+                    ContainingShape: RepositoryTypeShapeReader.Read(containingType),
                     Method: stubMethod,
                     BindDiagnostics: new EquatableArray<DiagnosticInfo>(new[] { diag }),
                     HasMethodLevelError: false,
@@ -189,14 +190,9 @@ internal static class QueryDerivationParser
 
         // partial / parent partial チェック
         var preDiagnostics = new List<DiagnosticInfo>();
-        if (!ContainingClassIsPartial(containingType))
+        if (RepositoryTypeShapeReader.FindNonPartial(containingType) is { } nonPartial)
         {
-            var classLocation = containingType.Locations.FirstOrDefault();
-            var classLocationInfo = classLocation is null ? (LocationInfo?)null : LocationInfo.CreateFrom(classLocation);
-            preDiagnostics.Add(new DiagnosticInfo(
-                NullcoDiagnostics.Nlc002ClassNotPartial,
-                classLocationInfo,
-                new EquatableArray<string>(new[] { containingType.ToDisplayString() })));
+            preDiagnostics.Add(nonPartial);
         }
 
         var bind = ParameterBinder.Bind(method, sql, compilation, cancellationToken, isPageReturnShape: returnShape.Kind == ReturnShapeKind.PageOfEntity);
@@ -236,6 +232,7 @@ internal static class QueryDerivationParser
             TransactionParamName: bind.TransactionParamName,
             DialectTypeName: null,
             Location: location,
+            Signature: MethodSignature.Build(method, methodNode, returnShape),
             DerivedWrapParameters: derivedWraps,
             IsDerivedFromMethodName: true);
 
@@ -245,8 +242,8 @@ internal static class QueryDerivationParser
         return new RawQueryMethod(
             ContainingNamespace: ns,
             ContainingClassName: containingType.Name,
-            ContainingAccessibility: containingType.DeclaredAccessibility.ToString().ToLowerInvariant(),
-            ContainingArity: containingType.Arity,
+            ContainingAccessibility: SyntaxFacts.GetText(containingType.DeclaredAccessibility),
+            ContainingShape: RepositoryTypeShapeReader.Read(containingType),
             Method: queryMethod,
             BindDiagnostics: combined,
             HasMethodLevelError: hasMethodLevelError,
@@ -344,20 +341,6 @@ internal static class QueryDerivationParser
             }
         }
         return type.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
-    }
-
-    private static bool ContainingClassIsPartial(INamedTypeSymbol type)
-    {
-        foreach (var declRef in type.DeclaringSyntaxReferences)
-        {
-            var node = declRef.GetSyntax();
-            if (node is TypeDeclarationSyntax decl
-                && decl.Modifiers.Any(t => t.IsKind(SyntaxKind.PartialKeyword)))
-            {
-                return true;
-            }
-        }
-        return false;
     }
 
     private static string? TryGetNullcoDialectName(INamedTypeSymbol type)

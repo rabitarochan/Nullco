@@ -6,7 +6,7 @@ internal readonly record struct RawQueryMethod(
     string ContainingNamespace,
     string ContainingClassName,
     string ContainingAccessibility,
-    int ContainingArity,
+    RepositoryTypeShape ContainingShape,
     QueryMethodModel Method,
     EquatableArray<DiagnosticInfo> BindDiagnostics,
     bool HasMethodLevelError,

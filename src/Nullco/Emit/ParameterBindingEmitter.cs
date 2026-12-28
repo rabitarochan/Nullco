@@ -1,3 +1,4 @@
+using Nullco.Aggregates;
 using Nullco.Dialects;
 using Nullco.Models;
 using System.Collections.Generic;
@@ -15,7 +16,7 @@ internal static class ParameterBindingEmitter
         {
             if (p.Kind == ParameterKind.Scalar)
             {
-                EmitScalar(writer, dialect, cmdVarName, p.Name, p.Name, p.TypeFullName, p.IsNullable, p.IsEnum, options, p.EnumUnderlyingTypeFullName);
+                EmitScalar(writer, dialect, cmdVarName, p.Name, AggregateSymbols.Identifier(p.Name), p.TypeFullName, p.IsNullable, p.IsEnum, options, p.EnumUnderlyingTypeFullName);
                 continue;
             }
 
@@ -39,7 +40,7 @@ internal static class ParameterBindingEmitter
             if (p.Kind == ParameterKind.DbParameterRaw)
             {
                 writer.Write("global::Nullco.Abstractions.NullcoDbParameter.SafeAdd(")
-                      .Write(cmdVarName).Write(", ").Write(p.Name).WriteLine(");");
+                      .Write(cmdVarName).Write(", ").Write(AggregateSymbols.Identifier(p.Name)).WriteLine(");");
                 continue;
             }
 

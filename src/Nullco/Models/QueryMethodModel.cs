@@ -13,6 +13,8 @@ internal readonly record struct QueryMethodModel(
     string? TransactionParamName,
     string? DialectTypeName,
     LocationInfo Location,
+    // 実装側の宣言。 宣言側と同じ修飾子と型で書く。
+    string Signature = "",
     EquatableArray<SqlToken> SqlTokens = default,
     string? DerivationFailureReason = null,
     // v3.2 PR#10: StartsWith/EndsWith/Contains 述語のための wrap parameter 群。

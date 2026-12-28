@@ -28,17 +28,10 @@ internal static class SqlExpressionScanner
         var i = 0;
         while (i < sql.Length)
         {
-            if (sql[i] == '\'')
+            var quoted = SqlTokenizer.SkipQuoted(sql, i, out _);
+            if (quoted > i)
             {
-                i = SkipPast(sql, "'", i + 1);
-            }
-            else if (StartsWith(sql, i, "--"))
-            {
-                i = SkipPast(sql, "\n", i + 2);
-            }
-            else if (StartsWith(sql, i, "/*"))
-            {
-                i = SkipPast(sql, "*/", i + 2);
+                i = quoted;
             }
             else if (StartsWith(sql, i, ValueOpen))
             {

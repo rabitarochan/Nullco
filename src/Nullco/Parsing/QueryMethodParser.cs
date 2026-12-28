@@ -99,14 +99,9 @@ internal static class QueryMethodParser
                 new EquatableArray<string>(new[] { method.Name })));
         }
 
-        if (!ContainingClassIsPartial(containingType))
+        if (RepositoryTypeShapeReader.FindNonPartial(containingType) is { } nonPartial)
         {
-            var classLocation = containingType.Locations.FirstOrDefault();
-            var classLocationInfo = classLocation is null ? (LocationInfo?)null : LocationInfo.CreateFrom(classLocation);
-            preDiagnostics.Add(new DiagnosticInfo(
-                NullcoDiagnostics.Nlc002ClassNotPartial,
-                classLocationInfo,
-                new EquatableArray<string>(new[] { containingType.ToDisplayString() })));
+            preDiagnostics.Add(nonPartial);
         }
 
         if (string.IsNullOrWhiteSpace(sql) && queryFilePath is null)
@@ -191,6 +186,7 @@ internal static class QueryMethodParser
             TransactionParamName: bind.TransactionParamName,
             DialectTypeName: null,
             Location: location,
+            Signature: MethodSignature.Build(method, methodNode, returnShape),
             SqlTokens: sqlTokensCache,
             UseConnectionName: useConnectionName,
             ReturnsAggregate: returnsAggregate,
@@ -208,8 +204,8 @@ internal static class QueryMethodParser
         return new RawQueryMethod(
             ContainingNamespace: ns,
             ContainingClassName: containingType.Name,
-            ContainingAccessibility: containingType.DeclaredAccessibility.ToString().ToLowerInvariant(),
-            ContainingArity: containingType.Arity,
+            ContainingAccessibility: SyntaxFacts.GetText(containingType.DeclaredAccessibility),
+            ContainingShape: RepositoryTypeShapeReader.Read(containingType),
             Method: queryMethod,
             BindDiagnostics: combinedDiagnostics,
             HasMethodLevelError: hasMethodLevelError,
@@ -251,14 +247,9 @@ internal static class QueryMethodParser
                 location,
                 new EquatableArray<string>(new[] { method.Name })));
         }
-        if (!ContainingClassIsPartial(containingType))
+        if (RepositoryTypeShapeReader.FindNonPartial(containingType) is { } nonPartial)
         {
-            var classLocation = containingType.Locations.FirstOrDefault();
-            var classLocationInfo = classLocation is null ? (LocationInfo?)null : LocationInfo.CreateFrom(classLocation);
-            preDiagnostics.Add(new DiagnosticInfo(
-                NullcoDiagnostics.Nlc002ClassNotPartial,
-                classLocationInfo,
-                new EquatableArray<string>(new[] { containingType.ToDisplayString() })));
+            preDiagnostics.Add(nonPartial);
         }
         if (string.IsNullOrWhiteSpace(spName))
         {
@@ -297,23 +288,12 @@ internal static class QueryMethodParser
         var multiResultEntities = EquatableArray<EntityShapeModel>.Empty;
         if (returnShape.Kind == ReturnShapeKind.MultipleResultSetTuple)
         {
-            var fqNames = returnShape.MultipleResultSetElementTypes;
-            var entities = new EntityShapeModel[fqNames.Length];
-            for (var i = 0; i < fqNames.Length; i++)
+            var elements = FindResultSetTypes(method.ReturnType);
+            foreach (var element in elements)
             {
-                var t = compilation.GetTypeByMetadataName(fqNames[i]);
-                if (t is null)
-                {
-                    // 型解決失敗 — 0 列 placeholder で型エラー無しに留め、 実 mapping は v3.3 で再評価
-                    entities[i] = new EntityShapeModel(fqNames[i], EntityConstructionMode.PositionalRecord, EquatableArray<EntityColumnBinding>.Empty);
-                }
-                else
-                {
-                    entities[i] = EntityShapeAnalyzer.Analyze(t, compilation);
-                    AppendProjectionInterfaceDiagnostics(t, location, preDiagnostics);
-                }
+                AppendProjectionInterfaceDiagnostics(element, location, preDiagnostics);
             }
-            multiResultEntities = new EquatableArray<EntityShapeModel>(entities);
+            multiResultEntities = new EquatableArray<EntityShapeModel>(elements.Select(element => EntityShapeAnalyzer.Analyze(element, compilation)).ToArray());
         }
 
         // v3.3 PR#16 H-10: SP 経路でも [NullcoUseConnection("name")] による routing をサポートする。
@@ -330,6 +310,7 @@ internal static class QueryMethodParser
             TransactionParamName: bind.TransactionParamName,
             DialectTypeName: null,
             Location: location,
+            Signature: MethodSignature.Build(method, methodNode, returnShape),
             SqlTokens: EquatableArray<SqlToken>.Empty,
             IsStoredProcedure: true,
             StoredProcedureName: spName,
@@ -349,8 +330,8 @@ internal static class QueryMethodParser
         return new RawQueryMethod(
             ContainingNamespace: ns,
             ContainingClassName: containingType.Name,
-            ContainingAccessibility: containingType.DeclaredAccessibility.ToString().ToLowerInvariant(),
-            ContainingArity: containingType.Arity,
+            ContainingAccessibility: SyntaxFacts.GetText(containingType.DeclaredAccessibility),
+            ContainingShape: RepositoryTypeShapeReader.Read(containingType),
             Method: queryMethod,
             BindDiagnostics: combinedDiagnostics,
             HasMethodLevelError: hasMethodLevelError,
@@ -390,7 +371,7 @@ internal static class QueryMethodParser
             // CancellationToken
             if (ctSymbol is not null && SymbolEqualityComparer.Default.Equals(p.Type, ctSymbol))
             {
-                ctName ??= p.Name;
+                ctName ??= AggregateSymbols.Identifier(p.Name);
                 signatureParams.Add(new MethodSignatureParameter(
                     Name: p.Name,
                     TypeFullName: ParameterBinder.CancellationTokenMetadataName,
@@ -403,7 +384,7 @@ internal static class QueryMethodParser
             // DbTransaction
             if (txSymbol is not null && InheritsFromOrEquals(p.Type, txSymbol))
             {
-                txName ??= p.Name;
+                txName ??= AggregateSymbols.Identifier(p.Name);
                 signatureParams.Add(new MethodSignatureParameter(
                     Name: p.Name,
                     TypeFullName: ParameterBinder.DbTransactionMetadataName,
@@ -416,7 +397,7 @@ internal static class QueryMethodParser
             // DbParameter (派生含む) → raw bind 経路
             if (dbParamSymbol is not null && InheritsFromOrEquals(p.Type, dbParamSymbol))
             {
-                var typeFqName = FormatType(p.Type);
+                var typeFqName = ParameterBinder.FormatType(p.Type);
                 var isNullable = p.Type.NullableAnnotation == NullableAnnotation.Annotated && p.Type.IsReferenceType;
                 // v3.2 PR#15: [NullcoOutput] attribute 無しの場合は NLC018 warning。
                 // Raw bind 経路は変えない (既存挙動維持)、 warning emit のみ追加。
@@ -445,17 +426,12 @@ internal static class QueryMethodParser
             }
 
             // それ以外: 通常のスカラー (= IN parameter)
-            var fqName = FormatType(p.Type);
-            var nullable = IsNullableParamSpRoute(p.Type);
-            resultParams.Add(new ParameterModel(
-                Name: p.Name,
-                TypeFullName: fqName,
-                Kind: ParameterKind.Scalar,
-                IsNullable: nullable));
+            var value = ParameterBinder.CreateExpressionParameter(p.Name, p.Type, isInList: false);
+            resultParams.Add(value);
             signatureParams.Add(new MethodSignatureParameter(
                 Name: p.Name,
-                TypeFullName: fqName,
-                IsNullable: nullable,
+                TypeFullName: value.TypeFullName,
+                IsNullable: value.IsNullable,
                 Role: MethodSignatureParameterRole.Data,
                 HasEnumeratorCancellation: false,
                 DefaultValueLiteral: null));
@@ -514,45 +490,11 @@ internal static class QueryMethodParser
         return false;
     }
 
-    private static bool IsNullableParamSpRoute(ITypeSymbol type)
+    /// <summary><c>(IReadOnlyList&lt;A&gt;, IReadOnlyList&lt;B&gt;)</c> か、 それを返す Task の、 A と B。</summary>
+    private static List<ITypeSymbol> FindResultSetTypes(ITypeSymbol returnType)
     {
-        if (type is INamedTypeSymbol named && named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
-        {
-            return true;
-        }
-        return type.NullableAnnotation == NullableAnnotation.Annotated && type.IsReferenceType;
-    }
-
-    private static readonly SymbolDisplayFormat SpFullyQualifiedNoGlobal = SymbolDisplayFormat.FullyQualifiedFormat
-        .WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted);
-
-    private static string FormatType(ITypeSymbol type)
-    {
-        if (type is INamedTypeSymbol named && named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
-        {
-            return named.TypeArguments[0].WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SpFullyQualifiedNoGlobal);
-        }
-        var keyword = type.SpecialType switch
-        {
-            SpecialType.System_Boolean => "bool",
-            SpecialType.System_Byte => "byte",
-            SpecialType.System_SByte => "sbyte",
-            SpecialType.System_Char => "char",
-            SpecialType.System_Int16 => "short",
-            SpecialType.System_UInt16 => "ushort",
-            SpecialType.System_Int32 => "int",
-            SpecialType.System_UInt32 => "uint",
-            SpecialType.System_Int64 => "long",
-            SpecialType.System_UInt64 => "ulong",
-            SpecialType.System_Single => "float",
-            SpecialType.System_Double => "double",
-            SpecialType.System_Decimal => "decimal",
-            SpecialType.System_String => "string",
-            SpecialType.System_Object => "object",
-            _ => null,
-        };
-        if (keyword is not null) return keyword;
-        return type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SpFullyQualifiedNoGlobal);
+        var tuple = returnType is INamedTypeSymbol { IsTupleType: false, TypeArguments.Length: 1 } task ? task.TypeArguments[0] : returnType;
+        return ((INamedTypeSymbol)tuple).TupleElements.Select(static element => ((INamedTypeSymbol)element.Type).TypeArguments[0]).ToList();
     }
 
     /// <summary>
@@ -694,22 +636,6 @@ internal static class QueryMethodParser
             if (id is "NLC001" or "NLC002" or "NLC006" or "NLC009" or "NLC023")
             {
                 return true;
-            }
-        }
-        return false;
-    }
-
-    private static bool ContainingClassIsPartial(INamedTypeSymbol type)
-    {
-        foreach (var declRef in type.DeclaringSyntaxReferences)
-        {
-            var node = declRef.GetSyntax();
-            if (node is TypeDeclarationSyntax decl)
-            {
-                if (decl.Modifiers.Any(t => t.IsKind(SyntaxKind.PartialKeyword)))
-                {
-                    return true;
-                }
             }
         }
         return false;
