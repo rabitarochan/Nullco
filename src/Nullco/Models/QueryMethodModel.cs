@@ -34,4 +34,6 @@ internal readonly record struct QueryMethodModel(
     // 該当 name が見つからない場合は pipeline 側で NLC003 を発火し、 該当メソッドは emit スキップ。
     string? UseConnectionName = null,
     // v4: 集約 repository で集約ルートを返す query。 行の読み取りと関連の読み込みを実行時の Aggregates に任せる。
-    bool ReturnsAggregate = false);
+    bool ReturnsAggregate = false,
+    // SQL の @(…) と {{if …}} の条件に書かれた C# の式。 無ければ null。
+    QueryExpressionSet? Expressions = null);
