@@ -1,3 +1,4 @@
+using Nullco.Aggregates;
 using Nullco.Dialects;
 using Nullco.Models;
 using System.Linq;
@@ -31,7 +32,13 @@ internal static class RepositoryEmitter
             writer.Indent();
         }
 
-        writer.Write(repo.Accessibility).Write(" partial class ").WriteLine(repo.ClassName);
+        foreach (var outer in repo.TypeShape.OuterDeclarations)
+        {
+            writer.WriteLine(outer);
+            writer.WriteLine("{");
+            writer.Indent();
+        }
+        writer.Write(repo.Accessibility).Write(" partial ").Write(repo.TypeShape.Keyword ?? "class").Write(" ").Write(AggregateSymbols.Identifier(repo.ClassName)).WriteLine(repo.TypeShape.TypeParameters ?? string.Empty);
         using (writer.BeginBlock())
         {
             // v3.4 PR#23 Bug 1 (N-9): いずれかの method の entity が char column を含み、 dialect が
@@ -136,6 +143,11 @@ internal static class RepositoryEmitter
             }
         }
 
+        for (var i = 0; i < repo.TypeShape.OuterDeclarations.Length; i++)
+        {
+            writer.Dedent();
+            writer.WriteLine("}");
+        }
         if (hasNamespace)
         {
             writer.Dedent();

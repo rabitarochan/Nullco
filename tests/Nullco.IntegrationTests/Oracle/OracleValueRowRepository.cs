@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Threading.Tasks;
 using Nullco.Abstractions;
 using Nullco.IntegrationTests.Aggregates;
 
@@ -64,4 +65,7 @@ public partial class OracleValueRowRepository(DbConnection connection) : IValueR
 
     [NullcoQuery("SELECT data FROM value_rows WHERE id = :id")]
     public partial byte[]? Data(long id);
+
+    [NullcoQuery("SELECT id FROM value_rows WHERE id IN (SELECT id FROM value_rows WHERE DBMS_LOB.COMPARE(data, :data) = 0) AND id IN (:ids)")]
+    public partial ValueTask<IReadOnlyList<long>> ByData(byte[] data, params long[] ids);
 }

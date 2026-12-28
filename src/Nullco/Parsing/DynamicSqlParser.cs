@@ -208,7 +208,25 @@ internal static class DynamicSqlParser
         {
             return false;
         }
-        return sql!.IndexOf("{{", StringComparison.Ordinal) >= 0;
+        return FindTag(sql!, 0) >= 0;
+    }
+
+    /// <summary><c>{{</c> の位置。 文字列と comment の中は、 PostgreSQL の配列 (<c>'{{1,2}}'</c>) などなので対象外。</summary>
+    private static int FindTag(string sql, int from)
+    {
+        if (sql.IndexOf("{{", from, StringComparison.Ordinal) < 0)
+        {
+            return -1;
+        }
+        for (var i = from; i + 1 < sql.Length;)
+        {
+            if (sql[i] == '{' && sql[i + 1] == '{')
+            {
+                return i;
+            }
+            i = Math.Max(i + 1, SqlTokenizer.SkipQuoted(sql, i, out _));
+        }
+        return -1;
     }
 
     public static DynamicSqlTemplate Parse(string? sql)
@@ -232,7 +250,7 @@ internal static class DynamicSqlParser
 
         while (cursor < s.Length)
         {
-            var openIdx = s.IndexOf("{{", cursor, StringComparison.Ordinal);
+            var openIdx = FindTag(s, cursor);
             if (openIdx < 0)
             {
                 // 残りすべて static
@@ -289,7 +307,7 @@ internal static class DynamicSqlParser
 
             while (true)
             {
-                var nextTag = s.IndexOf("{{", scanFrom, StringComparison.Ordinal);
+                var nextTag = FindTag(s, scanFrom);
                 if (nextTag < 0)
                 {
                     return Error("'{{if}}' block opened at position " + openIdx + " is not closed");

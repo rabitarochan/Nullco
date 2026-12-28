@@ -16,20 +16,9 @@ internal static class ReservedNamesCollector
             return null;
         }
         var members = new SortedSet<string>(StringComparer.Ordinal);
-        for (var type = repository; type is not null && type.SpecialType != SpecialType.System_Object; type = type.BaseType)
+        for (var scope = repository; scope is not null; scope = scope.ContainingType)
         {
-            members.UnionWith(type.TypeParameters.Select(static p => p.Name));
-            foreach (var member in type.GetMembers())
-            {
-                if (member.CanBeReferencedByName)
-                {
-                    members.Add(member.Name);
-                }
-                if (member is IMethodSymbol method)
-                {
-                    members.UnionWith(method.Parameters.Select(static p => p.Name));
-                }
-            }
+            AddMembers(scope, members);
         }
 
         var types = new SortedSet<string>(ns.GetMembers().Select(static m => m.Name), StringComparer.Ordinal);
@@ -45,6 +34,25 @@ internal static class ReservedNamesCollector
             }
         }
         return new ReservedNames(ToArray(members), ToArray(types), ToArray(shadowed));
+    }
+
+    private static void AddMembers(INamedTypeSymbol scope, SortedSet<string> members)
+    {
+        for (var type = scope; type is not null && type.SpecialType != SpecialType.System_Object; type = type.BaseType)
+        {
+            members.UnionWith(type.TypeParameters.Select(static p => p.Name));
+            foreach (var member in type.GetMembers())
+            {
+                if (member.CanBeReferencedByName)
+                {
+                    members.Add(member.Name);
+                }
+                if (member is IMethodSymbol method)
+                {
+                    members.UnionWith(method.Parameters.Select(static p => p.Name));
+                }
+            }
+        }
     }
 
     private static EquatableArray<string> ToArray(SortedSet<string> names) => new(names.ToArray());

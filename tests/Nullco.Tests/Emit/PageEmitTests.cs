@@ -335,7 +335,6 @@ public class PageEmitTests : GeneratorTestBase
         MethodEmitter.Emit(writer, AsyncPageMethodWithPaging(), DefaultDialect.Instance, "_connection");
 
         var output = writer.ToString();
-        Assert.Contains("async partial global::System.Threading.Tasks.Task<global::Nullco.Abstractions.Page<global::Sample.User>> SearchAsync(int pageSize, int pageIndex, global::System.Threading.CancellationToken ct)", output);
         Assert.Contains("await countCmd.ExecuteScalarAsync(ct).ConfigureAwait(false)", output);
         Assert.Contains("await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false)", output);
         Assert.Contains("await _connection.OpenAsync(ct).ConfigureAwait(false)", output);

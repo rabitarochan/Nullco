@@ -77,14 +77,14 @@ public class RepositoryEmitterTests
     {
         var repo = Repo(new EquatableArray<QueryMethodModel>(new[]
         {
-            Method("FindById", async: false),
-            Method("FindByIdAsync", async: true),
+            Method("FindById", async: false) with { Signature = "public partial User? FindById(int id)" },
+            Method("FindByIdAsync", async: true) with { Signature = "public async partial Task<User?> FindByIdAsync(int id)" },
         }));
 
         var source = RepositoryEmitter.Emit(repo, DefaultDialect.Instance);
 
-        Assert.Contains("public partial global::Sample.User? FindById", source);
-        Assert.Contains("public async partial global::System.Threading.Tasks.Task<global::Sample.User?> FindByIdAsync", source);
+        Assert.Contains("public partial User? FindById(int id)", source);
+        Assert.Contains("public async partial Task<User?> FindByIdAsync(int id)", source);
     }
 
     // ---------- v3.4 PR#23 Bug 1 (N-9): __NullcoCharFromText helper emission ----------
