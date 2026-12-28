@@ -132,14 +132,13 @@ internal static class MethodEmitter
     /// <summary>
     /// v3.3 PR#16 H-10: factory メンバー (Func&lt;DbConnection&gt;) から connection を取り出す local 宣言を emit する。
     /// 仕様: sync 経路 = <c>using var connection = &lt;factoryMember&gt;();</c>、
-    /// async 経路 = <c>await using var connection = &lt;factoryMember&gt;();</c>。
+    /// async 経路 = <c>await using var connection = &lt;factoryMember&gt;();</c> (.NET Framework では <c>using</c>)。
     /// factoryMemberName が null の場合は no-op (factory ではない通常メンバー経路)。
     /// </summary>
-    private static void EmitFactoryPreamble(IndentedWriter writer, string connection, string? factoryMemberName, bool isAsync)
+    private static void EmitFactoryPreamble(IndentedWriter writer, string connection, string? factoryMemberName, bool isAsync, NullcoBuildOptions options)
     {
         if (factoryMemberName is null) return;
-        var prefix = isAsync ? "await using" : "using";
-        writer.Write(prefix).Write(" var ").Write(connection).Write(" = ").Write(factoryMemberName).WriteLine("();");
+        writer.Write(options.UsingKeyword(isAsync)).Write(" var ").Write(connection).Write(" = ").Write(factoryMemberName).WriteLine("();");
     }
 
     // ---------- 計測 ----------
@@ -309,7 +308,7 @@ internal static class MethodEmitter
         {
             WrapWithObservability(writer, method, obs, options, allowCatch: true, () =>
             {
-                EmitFactoryPreamble(writer, connection, factoryMemberName, isAsync);
+                EmitFactoryPreamble(writer, connection, factoryMemberName, isAsync, options);
                 EmitDerivedWrapPreamble(writer, method);
                 EmitCommandSetup(writer, method, dialect, connection, isAsync, options, obs);
                 EmitDbStatementTagIfEnabled(writer, options, obs, "cmd");
@@ -373,7 +372,7 @@ internal static class MethodEmitter
         {
             WrapWithObservability(writer, method, obs, options, allowCatch: true, () =>
             {
-                EmitFactoryPreamble(writer, connection, factoryMemberName, isAsync);
+                EmitFactoryPreamble(writer, connection, factoryMemberName, isAsync, options);
                 EmitDerivedWrapPreamble(writer, method);
                 EmitCommandSetup(writer, method, dialect, connection, isAsync, options, obs);
                 EmitDbStatementTagIfEnabled(writer, options, obs, "cmd");
@@ -456,7 +455,7 @@ internal static class MethodEmitter
         {
             WrapWithObservability(writer, method, obs, options, allowCatch: true, () =>
             {
-                EmitFactoryPreamble(writer, connection, factoryMemberName, isAsync);
+                EmitFactoryPreamble(writer, connection, factoryMemberName, isAsync, options);
                 EmitOrderByWarnings(writer, method, options, obs);
                 EmitDerivedWrapPreamble(writer, method);
                 EmitCommandSetup(writer, method, dialect, connection, isAsync, options, obs);
@@ -472,7 +471,7 @@ internal static class MethodEmitter
 
                 if (isAsync)
                 {
-                    writer.Write("await using var reader = await cmd.ExecuteReaderAsync(global::System.Data.CommandBehavior.SingleRow, ")
+                    writer.Write(options.UsingKeyword(isAsync: true)).Write(" var reader = await cmd.ExecuteReaderAsync(global::System.Data.CommandBehavior.SingleRow, ")
                           .Write(ctVar)
                           .Write(")").Write(awaitSuffix).WriteLine(";");
                     writer.Write("if (!await reader.ReadAsync(").Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(") return null;");
@@ -509,7 +508,7 @@ internal static class MethodEmitter
         {
             WrapWithObservability(writer, method, obs, options, allowCatch: true, () =>
             {
-                EmitFactoryPreamble(writer, connection, factoryMemberName, isAsync);
+                EmitFactoryPreamble(writer, connection, factoryMemberName, isAsync, options);
                 EmitOrderByWarnings(writer, method, options, obs);
                 EmitDerivedWrapPreamble(writer, method);
                 EmitCommandSetup(writer, method, dialect, connection, isAsync, options, obs);
@@ -529,7 +528,7 @@ internal static class MethodEmitter
 
                 if (isAsync)
                 {
-                    writer.Write("await using var reader = await cmd.ExecuteReaderAsync(")
+                    writer.Write(options.UsingKeyword(isAsync: true)).Write(" var reader = await cmd.ExecuteReaderAsync(")
                           .Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
                 }
                 else
@@ -560,7 +559,7 @@ internal static class MethodEmitter
         var listFullName = "global::System.Collections.Generic.List<" + entityFullName + ">";
         var pageSizeParam = FindPageArg(method, "pageSize", "page_size");
         var pageIndexParam = FindPageArg(method, "pageIndex", "page_index");
-        var usingPrefix = isAsync ? "await using" : "using";
+        var usingPrefix = options.UsingKeyword(isAsync);
         var rewrite = SqlRewriter.Analyze(method.Sql, GetCachedTokens(method), method.Parameters);
         var emitObs = options.EmitObservability;
 
@@ -569,7 +568,7 @@ internal static class MethodEmitter
         {
             WrapWithObservability(writer, method, obs, options, allowCatch: true, () =>
             {
-                EmitFactoryPreamble(writer, connection, factoryMemberName, isAsync);
+                EmitFactoryPreamble(writer, connection, factoryMemberName, isAsync, options);
                 EmitOrderByWarnings(writer, method, options, obs);
                 EmitDerivedWrapPreamble(writer, method);
                 EmitListSetup(writer, method, rewrite, dialect, obs.Locals);
@@ -609,7 +608,7 @@ internal static class MethodEmitter
                 else
                 {
                     writer.WriteLine(isAsync
-                        ? "await using var reader = await cmd.ExecuteReaderAsync(" + ctVar + ")" + awaitSuffix + ";"
+                        ? options.UsingKeyword(isAsync) + " var reader = await cmd.ExecuteReaderAsync(" + ctVar + ")" + awaitSuffix + ";"
                         : "using var reader = cmd.ExecuteReader();");
                     EmitOrdinalDeclarations(writer, method, entity, options);
                     writer.Write("var " + locals["items"] + " = new ").Write(listFullName).WriteLine("();");
@@ -663,7 +662,7 @@ internal static class MethodEmitter
             // 例外時の QueriesErrors / SetStatus(Error) は emit しない (catch 不可)。
             WrapWithObservability(writer, method, obs, options, allowCatch: false, () =>
             {
-                EmitFactoryPreamble(writer, connection, factoryMemberName, isAsync: true);
+                EmitFactoryPreamble(writer, connection, factoryMemberName, isAsync: true, options);
                 EmitOrderByWarnings(writer, method, options, obs);
                 EmitDerivedWrapPreamble(writer, method);
                 EmitCommandSetup(writer, method, dialect, connection, isAsync: true, options, obs);
@@ -681,7 +680,7 @@ internal static class MethodEmitter
                     return;
                 }
 
-                writer.Write("await using var reader = await cmd.ExecuteReaderAsync(")
+                writer.Write(options.UsingKeyword(isAsync: true)).Write(" var reader = await cmd.ExecuteReaderAsync(")
                       .Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(";");
 
                 EmitOrdinalDeclarations(writer, method, entity, options);
@@ -736,7 +735,7 @@ internal static class MethodEmitter
         // Stored Procedure は SQL の解析と動的 SQL を通さず、 名前を直接渡す
         if (method.IsStoredProcedure)
         {
-            writer.Write(isAsync ? "await using" : "using").Write(" var cmd = ").Write(connection).WriteLine(".CreateCommand();");
+            writer.Write(options.UsingKeyword(isAsync)).Write(" var cmd = ").Write(connection).WriteLine(".CreateCommand();");
             writer.Write("cmd.CommandText = ").Write(SqlLiteralWriter.Escape(method.StoredProcedureName ?? method.Sql)).WriteLine(";");
             writer.WriteLine("cmd.CommandType = global::System.Data.CommandType.StoredProcedure;");
             EmitTransaction(writer, method.TransactionParamName, "cmd");
@@ -747,7 +746,7 @@ internal static class MethodEmitter
         var rewrite = SqlRewriter.Analyze(method.Sql, GetCachedTokens(method), method.Parameters);
         EmitListSetup(writer, method, rewrite, dialect, obs.Locals);
         EmitDynamicSqlSetup(writer, method, rewrite, obs.Locals);
-        writer.Write(isAsync ? "await using" : "using").Write(" var cmd = ").Write(connection).WriteLine(".CreateCommand();");
+        writer.Write(options.UsingKeyword(isAsync)).Write(" var cmd = ").Write(connection).WriteLine(".CreateCommand();");
         EmitCommandText(writer, method, rewrite, dialect, options, obs, "cmd", SqlPurpose.Query);
         EmitTransaction(writer, method.TransactionParamName, "cmd");
         EmitParameters(writer, method, rewrite, dialect, options, obs.Locals, "cmd");
@@ -959,7 +958,7 @@ internal static class MethodEmitter
     {
         var isAsync = method.ReturnShape.IsAsync;
         var ctVar = method.CancellationTokenParamName ?? "default(global::System.Threading.CancellationToken)";
-        var usingPrefix = isAsync ? "await using" : "using";
+        var usingPrefix = options.UsingKeyword(isAsync);
         var elementTypes = method.ReturnShape.MultipleResultSetElementTypes;
 
         EmitSignature(writer, method);
@@ -967,7 +966,7 @@ internal static class MethodEmitter
         {
             WrapWithObservability(writer, method, obs, options, allowCatch: true, () =>
             {
-                EmitFactoryPreamble(writer, connection, factoryMemberName, isAsync);
+                EmitFactoryPreamble(writer, connection, factoryMemberName, isAsync, options);
                 EmitCommandSetup(writer, method, dialect, connection, isAsync, options, obs);
                 EmitDbStatementTagIfEnabled(writer, options, obs, "cmd");
                 EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);

@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - NLC005, NLC013, NLC018 and NLC020 can be turned off or changed in severity with `.editorconfig`, and turned off with `#pragma warning disable`. Previously only `NoWarn` and `.globalconfig` had an effect. Errors that point at a line of your code follow the same settings.
+- Async methods compile for .NET Framework and `netstandard2.0`. The generated code used `await using` on ADO.NET types that do not support it there (CS8417). It now uses `using` on those targets.
 
 ## [0.2.0-preview.1] - 2026-12-27
 

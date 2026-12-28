@@ -58,7 +58,9 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             .Combine(scanResult)
             .Select(static (pair, _) => MergeScanIntoOptions(pair.Left, pair.Right))
             .Combine(context.ParseOptionsProvider)
-            .Select(static (pair, _) => pair.Left with { UseRawStrings = pair.Right is not CSharpParseOptions { LanguageVersion: < LanguageVersion.CSharp11 } });
+            .Select(static (pair, _) => pair.Left with { UseRawStrings = pair.Right is not CSharpParseOptions { LanguageVersion: < LanguageVersion.CSharp11 } })
+            .Combine(context.CompilationProvider.Select(static (compilation, _) => SupportsAsyncDispose(compilation)))
+            .Select(static (pair, _) => pair.Left with { SupportsAsyncDispose = pair.Right });
 
         var namingKindProvider = optionsProvider
             .Select(static (options, _) => options.NamingConventionKind);
@@ -506,6 +508,14 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             TypeHandlers = scan.TypeHandlers,
         };
     }
+
+    /// <summary>
+    /// ターゲットフレームワークの名前ではなく型で判断する。 3 つの型は .NET Core 3.0 / netstandard2.1 で同時に IAsyncDisposable になったため、
+    /// DbCommand だけを見る。
+    /// </summary>
+    private static bool SupportsAsyncDispose(Compilation compilation)
+        => compilation.GetTypeByMetadataName("System.Data.Common.DbCommand") is not { } command
+            || command.AllInterfaces.Any(static i => i.ToDisplayString() == "System.IAsyncDisposable");
 
     private static RepositoryConnection? ResolveRepositoryConnection(GeneratorSyntaxContext context, System.Threading.CancellationToken cancellationToken)
     {
