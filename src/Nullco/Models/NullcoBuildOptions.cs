@@ -21,9 +21,15 @@ internal readonly record struct NullcoBuildOptions(
     // NullcoEmitSqlInActivity=false で false にできる。 他の tag (db.system / db.operation 等) は影響を受けない。
     bool EmitSqlInActivity = true,
     // 生成先の C# が raw string literal ("""...""") を使えるか。 C# 10 以前では verbatim string で SQL を出力する。
-    bool UseRawStrings = true)
+    bool UseRawStrings = true,
+    // 生成先の DbConnection / DbCommand / DbDataReader が IAsyncDisposable か。
+    // netstandard2.0 と .NET Framework では違うため、 非同期メソッドでも await using を使えない。
+    bool SupportsAsyncDispose = true)
 {
     public static NullcoBuildOptions Empty => new(null, null);
+
+    /// <summary>ADO.NET の接続、 command、 reader を破棄するための using 宣言の書き出し。</summary>
+    public string UsingKeyword(bool isAsync) => isAsync && SupportsAsyncDispose ? "await using" : "using";
 
     public NamingConventionKind NamingConventionKind
         => Nullco.Naming.NamingConvention.Resolve(NamingConvention);

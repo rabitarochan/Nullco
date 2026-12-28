@@ -25,6 +25,9 @@ jobs:
             9.0.x
       - name: Test
         run: dotnet test tests/Nullco.Tests/Nullco.Tests.csproj -c Release --logger "console;verbosity=normal"
+      # The integration tests only use the netstandard2.0 build of this project.
+      - name: Check that generated code compiles for .NET Framework
+        run: dotnet build tests/Nullco.NetFrameworkSample/Nullco.NetFrameworkSample.csproj -c Release
 
   integration:
     name: Integration tests (SQLite, PostgreSQL, MySQL, SQL Server, Oracle)
