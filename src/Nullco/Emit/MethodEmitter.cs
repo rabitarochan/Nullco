@@ -257,31 +257,15 @@ internal static class MethodEmitter
         {
             // v4: 更新系 SQL の bool は「1 行以上変更したか」。 SELECT や WITH は従来どおり値として読む
             return ExtractSqlOperation(method) is "INSERT" or "UPDATE" or "DELETE" or "MERGE"
-                && !SqlTokenizer.ContainsReturning(GetCachedTokens(method));
+                && !SqlTokenizer.ReturnsRows(GetCachedTokens(method));
         }
-        if (et is not ("int" or "long"))
-        {
-            return false;
-        }
-        // v3.4 PR#24: SELECT 始まり、 もしくは PostgreSql の `... RETURNING ...` を含む場合は
-        // result set があるので ExecuteScalar 経路 (= !IsRowCountScalar) に流す。
-        // N-4 cache 健全性: token 列を一度だけ走査するため cache 済 tokens を利用する。
-        var tokens = GetCachedTokens(method);
-        if (SqlTokenizer.StartsWithSelect(tokens))
-        {
-            return false;
-        }
-        if (SqlTokenizer.ContainsReturning(tokens))
-        {
-            return false;
-        }
-        return true;
+        return et is "int" or "long" && !SqlTokenizer.ReturnsRows(GetCachedTokens(method));
     }
 
     /// <summary>SQL を組み立てる前に、 parameter に渡す値と条件を local 変数に入れる。</summary>
-    private static void EmitPreamble(IndentedWriter writer, QueryMethodModel method)
+    private static void EmitPreamble(IndentedWriter writer, QueryMethodModel method, IDialect dialect)
     {
-        EmitDerivedWrapPreamble(writer, method);
+        EmitDerivedWrapPreamble(writer, method, dialect);
         EmitExpressions(writer, method);
     }
 
@@ -313,19 +297,22 @@ internal static class MethodEmitter
     }
 
     // v3.2 PR#10: StartsWith/EndsWith/Contains 述語の wrap 変数を method body 冒頭で emit する。
-    // 例: var wrapNameStartsWith = (name ?? "") + "%"; (v3.4 hotfix-B 以降は letter 始まり、 Oracle bind 名規則準拠)
+    // 例: var wrapNameStartsWith = NullcoDbParameter.EscapeLike(name) + "%"; (v3.4 hotfix-B 以降は letter 始まり、 Oracle bind 名規則準拠)
     // SQL リテラル連結 (||/+) を避けるため、 全 dialect で同一動作する C# 側 wrap 戦略を採用。
-    private static void EmitDerivedWrapPreamble(IndentedWriter writer, QueryMethodModel method)
+    private static void EmitDerivedWrapPreamble(IndentedWriter writer, QueryMethodModel method, IDialect dialect)
     {
+        // SQL Server の LIKE は [ も特別に扱う
+        var escapeEnd = dialect is SqlServerDialect ? ", escapeBrackets: true)" : ")";
         var wraps = method.DerivedWrapParameters;
         for (var i = 0; i < wraps.Length; i++)
         {
             var w = wraps[i];
+            var text = "global::Nullco.Abstractions.NullcoDbParameter.EscapeLike(" + w.SourceParamName + escapeEnd;
             var expr = w.Kind switch
             {
-                Nullco.Parsing.DerivedWrapKind.StartsWith => "(" + w.SourceParamName + " ?? \"\") + \"%\"",
-                Nullco.Parsing.DerivedWrapKind.EndsWith => "\"%\" + (" + w.SourceParamName + " ?? \"\")",
-                Nullco.Parsing.DerivedWrapKind.Contains => "\"%\" + (" + w.SourceParamName + " ?? \"\") + \"%\"",
+                Nullco.Parsing.DerivedWrapKind.StartsWith => text + " + \"%\"",
+                Nullco.Parsing.DerivedWrapKind.EndsWith => "\"%\" + " + text,
+                Nullco.Parsing.DerivedWrapKind.Contains => "\"%\" + " + text + " + \"%\"",
                 _ => w.SourceParamName,
             };
             writer.Write("var ").Write(w.LocalVarName).Write(" = ").Write(expr).WriteLine(";");
@@ -347,7 +334,7 @@ internal static class MethodEmitter
             WrapWithObservability(writer, method, obs, options, allowCatch: true, () =>
             {
                 EmitFactoryPreamble(writer, connection, factoryMemberName, isAsync, options);
-                EmitPreamble(writer, method);
+                EmitPreamble(writer, method, dialect);
                 EmitCommandSetup(writer, method, dialect, connection, isAsync, options, obs);
                 EmitDbStatementTagIfEnabled(writer, options, obs, "cmd");
                 EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
@@ -411,7 +398,7 @@ internal static class MethodEmitter
             WrapWithObservability(writer, method, obs, options, allowCatch: true, () =>
             {
                 EmitFactoryPreamble(writer, connection, factoryMemberName, isAsync, options);
-                EmitPreamble(writer, method);
+                EmitPreamble(writer, method, dialect);
                 EmitCommandSetup(writer, method, dialect, connection, isAsync, options, obs);
                 EmitDbStatementTagIfEnabled(writer, options, obs, "cmd");
                 EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
@@ -495,7 +482,7 @@ internal static class MethodEmitter
             {
                 EmitFactoryPreamble(writer, connection, factoryMemberName, isAsync, options);
                 EmitOrderByWarnings(writer, method, options, obs);
-                EmitPreamble(writer, method);
+                EmitPreamble(writer, method, dialect);
                 EmitCommandSetup(writer, method, dialect, connection, isAsync, options, obs);
                 EmitDbStatementTagIfEnabled(writer, options, obs, "cmd");
                 EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
@@ -503,7 +490,8 @@ internal static class MethodEmitter
                 if (method.ReturnsAggregate)
                 {
                     EmitMaterializeAggregates(writer, locals["result"], connection, isAsync, ctVar, awaitSuffix);
-                    writer.WriteLine("return " + locals["result"] + ".Count == 0 ? null : " + locals["result"] + "[0];");
+                    writer.WriteLine("if (" + locals["result"] + ".Count == 0) " + NoRowStatement(method));
+                    writer.WriteLine("return " + locals["result"] + "[0];");
                     return;
                 }
 
@@ -512,12 +500,12 @@ internal static class MethodEmitter
                     writer.Write(options.UsingKeyword(isAsync: true)).Write(" var reader = await cmd.ExecuteReaderAsync(global::System.Data.CommandBehavior.SingleRow, ")
                           .Write(ctVar)
                           .Write(")").Write(awaitSuffix).WriteLine(";");
-                    writer.Write("if (!await reader.ReadAsync(").Write(ctVar).Write(")").Write(awaitSuffix).WriteLine(") return null;");
+                    writer.Write("if (!await reader.ReadAsync(").Write(ctVar).Write(")").Write(awaitSuffix).Write(") ").WriteLine(NoRowStatement(method));
                 }
                 else
                 {
                     writer.WriteLine("using var reader = cmd.ExecuteReader(global::System.Data.CommandBehavior.SingleRow);");
-                    writer.WriteLine("if (!reader.Read()) return null;");
+                    writer.WriteLine("if (!reader.Read()) " + NoRowStatement(method));
                 }
 
                 EmitOrdinalDeclarations(writer, method, entity, options);
@@ -528,6 +516,12 @@ internal static class MethodEmitter
             });
         }
     }
+
+    /// <summary>行が無いときの文。 null にならない戻り値の型なら、 null を黙って返さず例外にする。</summary>
+    private static string NoRowStatement(QueryMethodModel method)
+        => method.ReturnShape.RequiresRow
+            ? "throw new global::System.InvalidOperationException(" + SqlLiteralWriter.Escape("'" + method.MethodName + "' returned no rows. Make the return type nullable if the row may be missing.") + ");"
+            : "return null;";
 
     // ---------- Collection ----------
     private static void EmitCollection(IndentedWriter writer, QueryMethodModel method, IDialect dialect, string connection, string? factoryMemberName, string awaitSuffix, NullcoBuildOptions options, ObservabilityContext obs)
@@ -548,7 +542,7 @@ internal static class MethodEmitter
             {
                 EmitFactoryPreamble(writer, connection, factoryMemberName, isAsync, options);
                 EmitOrderByWarnings(writer, method, options, obs);
-                EmitPreamble(writer, method);
+                EmitPreamble(writer, method, dialect);
                 EmitCommandSetup(writer, method, dialect, connection, isAsync, options, obs);
                 EmitDbStatementTagIfEnabled(writer, options, obs, "cmd");
                 EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
@@ -608,7 +602,7 @@ internal static class MethodEmitter
             {
                 EmitFactoryPreamble(writer, connection, factoryMemberName, isAsync, options);
                 EmitOrderByWarnings(writer, method, options, obs);
-                EmitPreamble(writer, method);
+                EmitPreamble(writer, method, dialect);
                 EmitListSetup(writer, method, rewrite, dialect, obs.Locals);
                 EmitDynamicSqlSetup(writer, method, rewrite, obs.Locals);
                 EmitOpenConnection(writer, connection, isAsync, ctVar, awaitSuffix);
@@ -702,7 +696,7 @@ internal static class MethodEmitter
             {
                 EmitFactoryPreamble(writer, connection, factoryMemberName, isAsync: true, options);
                 EmitOrderByWarnings(writer, method, options, obs);
-                EmitPreamble(writer, method);
+                EmitPreamble(writer, method, dialect);
                 EmitCommandSetup(writer, method, dialect, connection, isAsync: true, options, obs);
                 EmitDbStatementTagIfEnabled(writer, options, obs, "cmd");
                 EmitOpenConnection(writer, connection, isAsync: true, ctVar, awaitSuffix);
@@ -803,7 +797,7 @@ internal static class MethodEmitter
             // スカラーパラメータ (structural fragment は除外)
             ParameterBindingEmitter.Emit(writer, FilterBindableParameters(method.Parameters), dialect, cmdVar, options);
         }
-        EmitListParameters(writer, method, rewrite, dialect, locals, cmdVar);
+        EmitListParameters(writer, method, rewrite, dialect, options, cmdVar, locals);
     }
 
     private static void EmitParameter(IndentedWriter writer, IDialect dialect, string name, string value)
@@ -949,7 +943,7 @@ internal static class MethodEmitter
             var (open, close) = CountWrapper(dialect, isMultiLine: true);
             writer.WriteLine(purpose switch
             {
-                SqlPurpose.PageCount => SqlLiteralWriter.Escape(open) + " + " + locals["sql"] + ".ToString() + " + SqlLiteralWriter.Escape(close) + ";",
+                SqlPurpose.PageCount => SqlLiteralWriter.Escape(open) + " + " + locals["sql"] + (FindTrailingOrderBy(method) is null ? ".ToString()" : ".ToString(0, " + locals["countLength"] + ")") + " + " + SqlLiteralWriter.Escape(close) + ";",
                 SqlPurpose.PageItems => locals["sql"] + ".ToString() + " + SqlLiteralWriter.Escape(LimitSuffix(dialect)) + ";",
                 _ => locals["sql"] + ".ToString();",
             });
@@ -1169,7 +1163,7 @@ internal static class MethodEmitter
                 continue;
             }
             var list = locals[name + "List"];
-            var elementType = ExtractElementType(parameter.TypeFullName);
+            var elementType = parameter.Element?.TypeName ?? ExtractElementType(parameter.TypeFullName);
             // {{if}} の中だけで使う collection は、 条件が成り立たなければ空にして parameter を渡さない
             var gate = gates.TryGetValue(name, out var condition) ? condition : null;
             writer.Write("var ").Write(list).Write(" = ").Write(gate is null ? string.Empty : gate + " ? ").Write(name)
@@ -1285,6 +1279,13 @@ internal static class MethodEmitter
             if (b.Kind == DynamicBlockKind.Static)
             {
                 if (string.IsNullOrEmpty(b.Text)) continue;
+                if (i == template.Blocks.Count - 1 && FindTrailingOrderBy(method) is { } orderBy)
+                {
+                    EmitSbAppend(writer, method, locals, b.Text.Substring(0, orderBy));
+                    writer.WriteLine("var " + locals["countLength"] + " = " + locals["sql"] + ".Length;");
+                    EmitSbAppend(writer, method, locals, b.Text.Substring(orderBy));
+                    continue;
+                }
                 EmitSbAppend(writer, method, locals, b.Text);
             }
             else // If
@@ -1310,6 +1311,26 @@ internal static class MethodEmitter
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Page の件数を数える SQL で除く ORDER BY の、 最後の断片の中での位置。 件数に並び順は要らず、 SQL Server は副問い合わせの ORDER BY を受け付けない。
+    /// Page ではないか、 除ける ORDER BY が無ければ null。
+    /// </summary>
+    private static int? FindTrailingOrderBy(QueryMethodModel method)
+    {
+        if (method.ReturnShape.Kind != ReturnShapeKind.PageOfEntity)
+        {
+            return null;
+        }
+        var last = DynamicSqlParser.Parse(method.Sql).Blocks.LastOrDefault();
+        if (last is not { Kind: DynamicBlockKind.Static })
+        {
+            return null;
+        }
+        var counted = SqlTokenizer.StripTrailingOrderBy(method.Sql, GetCachedTokens(method)).Length;
+        var start = method.Sql.Length - last.Text.Length;
+        return counted >= start && counted < method.Sql.Length ? counted - start : null;
     }
 
     /// <summary>
@@ -1510,7 +1531,7 @@ internal static class MethodEmitter
         return list.ToArray();
     }
 
-    private static void EmitListParameters(IndentedWriter writer, QueryMethodModel method, SqlRewriteResult rewrite, IDialect dialect, LocalNames locals, string cmdVar)
+    private static void EmitListParameters(IndentedWriter writer, QueryMethodModel method, SqlRewriteResult rewrite, IDialect dialect, NullcoBuildOptions options, string cmdVar, LocalNames locals)
     {
         var bound = new HashSet<string>(System.StringComparer.Ordinal);
         foreach (var expansion in rewrite.Expansions)
@@ -1519,16 +1540,10 @@ internal static class MethodEmitter
             {
                 continue;
             }
-            var list = locals[expansion.ParamName + "List"];
-            if (dialect.ResolveTypeMapping("System.Guid").StorageKind == TypeStorageKind.BlobStored
-                && FindParameter(method, expansion.ParamName) is { } parameter && parameter.TypeFullName.Contains("System.Guid"))
+            if (FindParameter(method, expansion.ParamName) is { } parameter)
             {
-                // Oracle の driver は Guid を受け付けないため、 RAW(16) に入る byte[] で渡す
-                list = "global::System.Linq.Enumerable.ToList(global::System.Linq.Enumerable.Select(" + list
-                    + ", static x => x is global::System.Guid guid ? guid.ToByteArray() : null))";
+                ParameterBindingEmitter.EmitList(writer, parameter, locals[expansion.ParamName + "List"], dialect, cmdVar, options);
             }
-            writer.Write("global::Nullco.Abstractions.NullcoDbParameter.AddList(").Write(cmdVar).Write(", ")
-                  .Write(SqlLiteralWriter.Escape(dialect.ParameterPrefix + expansion.ParamName + "_")).Write(", ").Write(list).WriteLine(");");
         }
     }
 

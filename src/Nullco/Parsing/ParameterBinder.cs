@@ -88,11 +88,9 @@ internal static class ParameterBinder
             var expandedProps = (!isStructural && kind == ParameterKind.Poco)
                 ? BuildPocoExpansion(p, placeholders)
                 : EquatableArray<PocoPropertyBinding>.Empty;
-            var isEnum = !isStructural && kind == ParameterKind.Scalar && IsEnumType(p.Type);
-            var isPageMagic = isPageReturnShape
-                && kind == ParameterKind.Scalar
-                && p.Type.SpecialType == SpecialType.System_Int32
-                && IsPageMagicArgName(p.Name);
+            var elementType = kind == ParameterKind.InClauseCollection ? FindElementType(p.Type) : null;
+            var isEnum = !isStructural && (elementType is not null ? IsEnumType(elementType) : kind == ParameterKind.Scalar && IsEnumType(p.Type));
+            var isPageMagic = isPageReturnShape && IsPageArgument(p);
             // 式の中だけで使う引数は、 それ自体を parameter として渡さない
             var isUsedOnlyInExpression = expressions is not null
                 && expressions.UsedArguments.Contains(p.Name)
@@ -110,7 +108,8 @@ internal static class ParameterBinder
                     IsEnum: isEnum,
                     IsStructuralFragment: isStructural,
                     IsPageMagicArg: isPageMagic,
-                    EnumUnderlyingTypeFullName: isEnum ? GetEnumUnderlyingTypeName(p.Type) : null));
+                    EnumUnderlyingTypeFullName: isEnum ? GetEnumUnderlyingTypeName(elementType ?? p.Type) : null,
+                    Element: elementType is null ? null : CreateElement(elementType)));
             }
             signatureParams.Add(new MethodSignatureParameter(
                 Name: p.Name,
@@ -158,7 +157,12 @@ internal static class ParameterBinder
         }
         if (isInList && FindElementType(type) is { } element)
         {
-            return new ParameterModel(name, "System.Collections.Generic.IEnumerable<" + element.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + ">", ParameterKind.InClauseCollection, IsNullable: false);
+            return new ParameterModel(name, "System.Collections.Generic.IEnumerable<" + element.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + ">", ParameterKind.InClauseCollection, IsNullable: false) with
+            {
+                IsEnum = IsEnumType(element),
+                EnumUnderlyingTypeFullName = GetEnumUnderlyingTypeName(element),
+                Element = CreateElement(element),
+            };
         }
         var isEnum = IsEnumType(type);
         return new ParameterModel(
@@ -192,6 +196,12 @@ internal static class ParameterBinder
             || FindElementType(element) is not null
             || (element.TypeKind is TypeKind.Class or TypeKind.Struct or TypeKind.Interface && element.DeclaringSyntaxReferences.Length > 0);
     }
+
+    private static CollectionElement CreateElement(ITypeSymbol type)
+        => new(
+            type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier)),
+            FormatType(type),
+            type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T);
 
     /// <summary>IN 句に渡せる collection の要素の型。 collection でなければ null。</summary>
     private static ITypeSymbol? FindElementType(ITypeSymbol type)
@@ -394,6 +404,10 @@ internal static class ParameterBinder
         return set;
     }
 
+    /// <summary>Page を返す method の、 件数やページ番号を渡す引数か。</summary>
+    internal static bool IsPageArgument(IParameterSymbol parameter)
+        => parameter.Type.SpecialType == SpecialType.System_Int32 && IsPageMagicArgName(parameter.Name);
+
     private static bool IsPageMagicArgName(string name)
     {
         return string.Equals(name, "pageSize", System.StringComparison.OrdinalIgnoreCase)
@@ -489,13 +503,9 @@ internal static class ParameterBinder
         }
 
         var bindings = new List<PocoPropertyBinding>();
-        foreach (var member in named.GetMembers())
+        foreach (var prop in InheritedProperties.Get(named))
         {
-            if (member is not IPropertySymbol prop)
-            {
-                continue;
-            }
-            if (prop.IsStatic || prop.IsImplicitlyDeclared)
+            if (prop.IsImplicitlyDeclared)
             {
                 continue;
             }
@@ -531,7 +541,7 @@ internal static class ParameterBinder
             var typeFullName = FormatType(prop.Type);
             var isNullable = IsNullableParameter(prop.Type);
             var isEnum = IsEnumType(prop.Type);
-            bindings.Add(new PocoPropertyBinding(keySqlName, access, typeFullName, isNullable, prop.Name, isEnum));
+            bindings.Add(new PocoPropertyBinding(keySqlName, access, typeFullName, isNullable, prop.Name, isEnum, GetEnumUnderlyingTypeName(prop.Type)));
         }
 
         return bindings.Count == 0
@@ -620,7 +630,7 @@ internal static class ParameterBinder
         return "int";
     }
 
-    private static bool IsNullableParameter(ITypeSymbol type)
+    internal static bool IsNullableParameter(ITypeSymbol type)
     {
         if (type is INamedTypeSymbol named && named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
         {

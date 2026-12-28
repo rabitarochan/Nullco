@@ -41,7 +41,7 @@ internal static class EntityShapeAnalyzer
         // 1) positional record: primary constructor parameters drive columns
         if (named.IsRecord && TryGetPositionalRecord(named, out var primaryCtor))
         {
-            var allProps = named.GetMembers().OfType<IPropertySymbol>().ToList();
+            var allProps = InheritedProperties.Get(named);
             var columns = primaryCtor!.Parameters
                 .Select(p =>
                 {
@@ -58,17 +58,19 @@ internal static class EntityShapeAnalyzer
                         EnumUnderlyingTypeFullName: GetEnumUnderlyingTypeName(p.Type),
                         ConstructorParameterName: p.Name);
                 })
-                .ToArray();
-            return new EntityShapeModel(typeFullName, EntityConstructionMode.PositionalRecord, new EquatableArray<EntityColumnBinding>(columns), tableName);
+                .ToList();
+            var constructorColumns = columns.Count;
+            var constructorMembers = new HashSet<string>(primaryCtor.Parameters.Select(static p => p.Name), System.StringComparer.OrdinalIgnoreCase);
+            // 本体に書いた property も読む。 子の一覧などの collection は、 列だと明示したものだけを読む
+            columns.AddRange(allProps
+                .Where(p => IsMapped(p) && HasPublicSetter(p) && !constructorMembers.Contains(p.Name)
+                    && (!IsCollection(p.Type) || TryGetExplicitColumnName(p) is not null))
+                .Select(p => ToColumn(p, namingKind, constructorParameterName: null)));
+            var mode = columns.Count == constructorColumns ? EntityConstructionMode.PositionalRecord : EntityConstructionMode.CtorAndProps;
+            return new EntityShapeModel(typeFullName, mode, new EquatableArray<EntityColumnBinding>(columns.ToArray()), tableName);
         }
 
-        var properties = named.GetMembers()
-            .OfType<IPropertySymbol>()
-            .Where(static p => !p.IsStatic && !p.IsImplicitlyDeclared && p.DeclaredAccessibility == Accessibility.Public)
-            .Where(static p => p.SetMethod is { DeclaredAccessibility: Accessibility.Public }
-                              || p.GetMethod is { DeclaredAccessibility: Accessibility.Public })
-            .Where(static p => !p.GetAttributes().Any(static a => a.AttributeClass?.ToDisplayString() == NullcoTransientAttributeMetadataName))
-            .ToList();
+        var properties = InheritedProperties.Get(named).Where(IsMapped).ToList();
 
         // 2) ctor + props: explicit ctor whose parameters all map to existing public properties (or extra props are settable)
         if (TryGetExplicitCtor(named, properties, out var ctor))
@@ -85,7 +87,8 @@ internal static class EntityShapeAnalyzer
             }
             foreach (var p in properties)
             {
-                if (!ctorParamNames.Contains(p.Name))
+                // 計算で求める property のように、 値を設定できないものは列ではない
+                if (!ctorParamNames.Contains(p.Name) && HasPublicSetter(p))
                 {
                     ordered.Add(p);
                 }
@@ -112,7 +115,7 @@ internal static class EntityShapeAnalyzer
         // 3) init/set properties: parameterless ctor (or implicit), all init/set
         {
             var columns = properties
-                .Where(static p => p.SetMethod is { DeclaredAccessibility: Accessibility.Public })
+                .Where(HasPublicSetter)
                 .Select(p =>
                 {
                     var explicitColumn = TryGetExplicitColumnName(p);
@@ -129,6 +132,21 @@ internal static class EntityShapeAnalyzer
             return new EntityShapeModel(typeFullName, EntityConstructionMode.InitProperties, new EquatableArray<EntityColumnBinding>(columns), tableName);
         }
     }
+
+    private static bool IsMapped(IPropertySymbol property)
+        => !property.IsImplicitlyDeclared
+            && property.DeclaredAccessibility == Accessibility.Public
+            && (HasPublicSetter(property) || property.GetMethod is { DeclaredAccessibility: Accessibility.Public })
+            && !property.GetAttributes().Any(static a => a.AttributeClass?.ToDisplayString() == NullcoTransientAttributeMetadataName);
+
+    private static bool HasPublicSetter(IPropertySymbol property)
+        => property.SetMethod is { DeclaredAccessibility: Accessibility.Public };
+
+    private static bool IsCollection(ITypeSymbol type)
+        => type.SpecialType != SpecialType.System_String
+            && type is not IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Byte }
+            && (type.TypeKind == TypeKind.Array || type.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T
+                || type.AllInterfaces.Any(static i => i.SpecialType == SpecialType.System_Collections_IEnumerable));
 
     private static EntityColumnBinding ToColumn(IPropertySymbol property, NamingConventionKind namingKind, string? constructorParameterName)
     {
@@ -184,6 +202,7 @@ internal static class EntityShapeAnalyzer
             return false;
         }
 
+        var properties = InheritedProperties.Get(type);
         // record の primary ctor は declaring syntax から判定するのが確実だが、 ここでは
         // 「ctor の各パラメータと同名の public property が自動生成されている」ことで判定
         foreach (var ctor in type.InstanceConstructors)
@@ -193,7 +212,7 @@ internal static class EntityShapeAnalyzer
                 continue;
             }
             var allParamsHaveProperty = ctor.Parameters.All(p =>
-                type.GetMembers().OfType<IPropertySymbol>().Any(prop =>
+                properties.Any(prop =>
                     string.Equals(prop.Name, p.Name, System.StringComparison.OrdinalIgnoreCase)));
             if (allParamsHaveProperty)
             {

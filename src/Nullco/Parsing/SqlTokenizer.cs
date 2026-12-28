@@ -242,6 +242,65 @@ internal static class SqlTokenizer
         return false;
     }
 
+    /// <summary>
+    /// SQL のどれかの文が行を返すか。 返さなければ、 整数の戻り値は変更した行数になる。
+    /// <c>INSERT …; SELECT last_insert_rowid()</c> のように、 変更の後で値を読む SQL も行を返す。
+    /// </summary>
+    public static bool ReturnsRows(IReadOnlyList<SqlToken> tokens)
+    {
+        string? verb = null;
+        var isFirst = true;
+        var hasValues = false;
+        var hasPendingOutput = false;
+        var depth = 0;
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            var t = tokens[i];
+            if (t.Kind == SqlTokenKind.Punctuation)
+            {
+                if (t.Text == "(") depth++;
+                else if (t.Text == ")") depth--;
+                else if (t.Text == ";" && depth == 0)
+                {
+                    if (hasPendingOutput) return true;
+                    verb = null;
+                    isFirst = true;
+                    hasValues = false;
+                }
+                continue;
+            }
+            // CTE の定義や副問い合わせの中は、 結果に関係しない
+            if (depth != 0 || t.Kind is not (SqlTokenKind.Identifier or SqlTokenKind.Keyword))
+            {
+                continue;
+            }
+            if (Eq(t.Text, "SELECT") || (isFirst && Eq(t.Text, "VALUES")))
+            {
+                // INSERT INTO … SELECT は行の元で、 VALUES (…) の後の SELECT は次の文
+                if (verb != "INSERT" || hasValues) return true;
+            }
+            else if (Eq(t.Text, "VALUES"))
+            {
+                hasValues = true;
+            }
+            else if (Eq(t.Text, "RETURNING") || (Eq(t.Text, "OUTPUT") && verb is not null))
+            {
+                hasPendingOutput = true;
+            }
+            else if (Eq(t.Text, "INTO") && hasPendingOutput)
+            {
+                // 変数や表に書き出すなら、 行は返らない
+                hasPendingOutput = false;
+            }
+            else if (verb is null && (Eq(t.Text, "INSERT") || Eq(t.Text, "UPDATE") || Eq(t.Text, "DELETE") || Eq(t.Text, "MERGE") || Eq(t.Text, "EXEC") || Eq(t.Text, "EXECUTE")))
+            {
+                verb = t.Text.ToUpperInvariant();
+            }
+            isFirst = false;
+        }
+        return hasPendingOutput;
+    }
+
     public static IReadOnlyList<string> ExtractPlaceholderNames(string sql)
     {
         if (string.IsNullOrEmpty(sql))

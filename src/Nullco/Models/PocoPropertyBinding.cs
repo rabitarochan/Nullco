@@ -6,4 +6,5 @@ internal readonly record struct PocoPropertyBinding(
     string TypeFullName,
     bool IsNullable,
     string PropertyName = "",
-    bool IsEnum = false);
+    bool IsEnum = false,
+    string? EnumUnderlyingTypeFullName = null);

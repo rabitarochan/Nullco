@@ -114,7 +114,10 @@ internal static class ReturnShapeAnalyzer
                 FormatType(type),
                 IsAsync: false,
                 IsNullable: isNullable,
-                IsCollection: false);
+                IsCollection: false) with
+            {
+                RequiresRow = type.NullableAnnotation == NullableAnnotation.NotAnnotated,
+            };
         }
 
         return new ReturnShape(

@@ -139,6 +139,18 @@ public partial class OraclePlainMemberRepository(DbConnection connection) : IPla
 
     public partial Page<Member> FindByAgeGreaterThanOrderById(int age, int pageSize, int pageIndex);
 
+    public partial List<Member> FindByIsActiveAndAgeBetween(bool isActive, int low, int high);
+
+    public partial List<Member> FindByNameOrName(string name, string other);
+
+    public partial List<Member> FindByEmail(string? email);
+
+    public partial List<Member> FindByEmailNot(string? email);
+
+    public partial Page<Member> FindByEmailOrderByName(string? email, int pageSize, int pageIndex);
+
+    public partial List<Member> FindByAgeIn(IReadOnlyList<int> ages);
+
     public partial int CountByAgeGreaterThan(int age);
 
     public partial int DeleteByAgeLessThan(int age);

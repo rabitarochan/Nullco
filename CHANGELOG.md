@@ -19,12 +19,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `@(` in the SQL of `[NullcoQuery]` now starts a C# expression. In `.sql` files it is an error (NLC024). If you use PostgreSQL's absolute value operator as `@(x)`, write `abs(x)` or `@ (x)` instead.
+- A method whose return type is a non-nullable class, such as `User Get(int id)`, throws `InvalidOperationException` when no row is found. Previously it returned `null` despite its type. Declare `User?` to get `null`.
+- A public settable property in the body of a positional record is now read as a column. Previously it silently kept its default value. Mark it with `[NullcoTransient]` if it is not a column. Collections are skipped.
+- `SELECT *` followed by more columns, or combined with other column lists by `UNION`, is sent as written instead of being partly expanded.
 
 ### Fixed
 
 - NLC005, NLC013, NLC018 and NLC020 can be turned off or changed in severity with `.editorconfig`, and turned off with `#pragma warning disable`. Previously only `NoWarn` and `.globalconfig` had an effect. Errors that point at a line of your code follow the same settings.
 - Async methods compile for .NET Framework and `netstandard2.0`. The generated code used `await using` on ADO.NET types that do not support it there (CS8417). It now uses `using` on those targets.
 - `IN (@list)` and `{@name}` are expanded in SQL that contains `{{if}}`. Previously they were sent to the database as written.
+- `INSERT …; SELECT last_insert_rowid()` and similar SQL (`SCOPE_IDENTITY()`, `OUTPUT INSERTED.id`) returns the selected value from `int`, `long` and `bool` methods. Previously it returned the number of affected rows.
+- Methods derived from their names:
+  - `FindByStatusAndAgeBetween(status, low, high)` and conditions that use the same property twice send each argument to the right condition.
+  - A `null` argument for a nullable parameter matches rows where the column is `NULL`.
+  - `Containing`, `StartingWith` and `EndingWith` treat `%` and `_` in the argument as plain characters.
+  - `FindByIdIn(ids)` works; the argument no longer has to be named `id`.
+  - The SQL follows the `NullcoDialect` MSBuild property and the naming convention everywhere, including the table name, `WHERE` and `ORDER BY`.
+- Properties inherited from a base class are read from results and sent as parameters.
+- Values in an `IN (@list)` are converted like single values, so lists of `Guid`, `DateTime`, enums and types with an `INullcoTypeHandler` match on SQLite and other databases that store them in another form.
+- Enums with a `long` or other non-`int` underlying type are no longer truncated when sent from a parameter object.
+- `SELECT * … UNION SELECT *` lists the columns in the same order in every branch.
+- A `HashSet` of records still finds its elements after `Save` assigns their IDs.
 
 ## [0.2.0-preview.1] - 2026-12-27
 

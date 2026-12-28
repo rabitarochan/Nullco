@@ -68,7 +68,7 @@ public class NullcoSourceGenerator : IIncrementalGenerator
         // v3.2 PR#13: Custom NamingConvention (MSBuild "Custom:Ns.Type") の有効性を別 provider で配信。
         // NamingConventionRewriter で sentinel 化を分岐するために使う。
         var namingFlagProvider = optionsProvider
-            .Select(static (options, _) => (Kind: options.NamingConventionKind, IsCustom: options.IsCustomNamingConvention));
+            .Select(static (options, _) => (Kind: options.NamingConventionKind, IsCustom: options.IsCustomNamingConvention, options.DefaultDialect));
 
         var rawMethodsFromQuery = context.SyntaxProvider
             .ForAttributeWithMetadataName(
@@ -136,10 +136,10 @@ public class NullcoSourceGenerator : IIncrementalGenerator
 
         // 命名規約は MSBuild プロパティに依存するため、 ForAttributeWithMetadataName の transform 内では
         // 注入できない (transform は context only)。 ここで Combine + Rewrite し、 デフォルトの snake_case
-        // で解析済みの RawQueryMethod を実際の規約に書き換える。 規約が SnakeCase の場合は no-op。
+        // で解析済みの RawQueryMethod を実際の規約に書き換える。 メソッド名からの SQL は dialect にも依存するため、 同じく組み立て直す。
         var rawMethods = rawMethodsDefault
             .Combine(namingFlagProvider)
-            .Select(static (pair, _) => NamingConventionRewriter.Rewrite(pair.Left, pair.Right.Kind, pair.Right.IsCustom));
+            .Select(static (pair, _) => NamingConventionRewriter.Rewrite(pair.Left, pair.Right.Kind, pair.Right.IsCustom, pair.Right.DefaultDialect));
 
         var connections = context.SyntaxProvider
             .CreateSyntaxProvider(
@@ -380,6 +380,10 @@ public class NullcoSourceGenerator : IIncrementalGenerator
             ? EquatableArray<SqlToken>.Empty
             : new EquatableArray<SqlToken>(TokensArray(expandedSql));
         var newMethod = raw.Method with { Sql = expandedSql, SqlTokens = tokens };
+        if (expandedSql != resolvedSql)
+        {
+            raw = raw with { UnexpandedSql = resolvedSql };
+        }
         // 型の検査に要る compilation をここでは使えない (使うと編集のたびに全 .sql を解析し直す)
         foreach (var expression in SqlExpressionScanner.Scan(resolvedSql, options: null))
         {

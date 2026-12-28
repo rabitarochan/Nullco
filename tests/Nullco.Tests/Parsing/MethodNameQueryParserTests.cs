@@ -550,7 +550,7 @@ public class MethodNameQueryParserTests
             entityClassName: "User");
 
         Assert.NotNull(result);
-        Assert.EndsWith("WHERE name LIKE @wrapNameStartsWith", result!.Value.Sql);
+        Assert.EndsWith("WHERE name LIKE @wrapNameStartsWith ESCAPE '!'", result!.Value.Sql);
         Assert.Single(result!.Value.Parameters);
         Assert.Equal("wrapNameStartsWith", result.Value.Parameters[0].ParamName);
     }
@@ -567,7 +567,7 @@ public class MethodNameQueryParserTests
             entityClassName: "User");
 
         Assert.NotNull(result);
-        Assert.EndsWith("WHERE name LIKE @wrapNameEndsWith", result!.Value.Sql);
+        Assert.EndsWith("WHERE name LIKE @wrapNameEndsWith ESCAPE '!'", result!.Value.Sql);
     }
 
     [Fact]
@@ -582,7 +582,7 @@ public class MethodNameQueryParserTests
             entityClassName: "User");
 
         Assert.NotNull(result);
-        Assert.EndsWith("WHERE name LIKE @wrapNameContains", result!.Value.Sql);
+        Assert.EndsWith("WHERE name LIKE @wrapNameContains ESCAPE '!'", result!.Value.Sql);
     }
 
     [Fact]
@@ -630,7 +630,7 @@ public class MethodNameQueryParserTests
         Assert.Equal("name", wraps[0].SourceParamName);
         Assert.Equal(DerivedWrapKind.StartsWith, wraps[0].Kind);
         // SQL placeholder 名と local 名が完全一致すること
-        Assert.EndsWith("WHERE name LIKE @wrapNameStartsWith", result.Value.Sql);
+        Assert.EndsWith("WHERE name LIKE @wrapNameStartsWith ESCAPE '!'", result.Value.Sql);
         Assert.Equal("wrapNameStartsWith", result.Value.Parameters[0].ParamName);
     }
 
@@ -646,7 +646,7 @@ public class MethodNameQueryParserTests
             entityClassName: "User");
 
         Assert.NotNull(result);
-        Assert.EndsWith("WHERE email LIKE @wrapEmailEndsWith", result!.Value.Sql);
+        Assert.EndsWith("WHERE email LIKE @wrapEmailEndsWith ESCAPE '!'", result!.Value.Sql);
         Assert.Equal("wrapEmailEndsWith", result.Value.WrapParameters[0].LocalVarName);
     }
 
@@ -662,7 +662,7 @@ public class MethodNameQueryParserTests
             entityClassName: "User");
 
         Assert.NotNull(result);
-        Assert.EndsWith("WHERE phone LIKE @wrapPhoneContains", result!.Value.Sql);
+        Assert.EndsWith("WHERE phone LIKE @wrapPhoneContains ESCAPE '!'", result!.Value.Sql);
         Assert.Equal("wrapPhoneContains", result.Value.WrapParameters[0].LocalVarName);
     }
 
@@ -690,7 +690,7 @@ public class MethodNameQueryParserTests
             entityClassName: "SingleChar");
 
         Assert.NotNull(result);
-        Assert.EndsWith("WHERE t LIKE @wrapTStartsWith", result!.Value.Sql);
+        Assert.EndsWith("WHERE t LIKE @wrapTStartsWith ESCAPE '!'", result!.Value.Sql);
         Assert.Equal("wrapTStartsWith", result.Value.WrapParameters[0].LocalVarName);
     }
 
@@ -718,7 +718,7 @@ public class MethodNameQueryParserTests
             entityClassName: "CamelTest");
 
         Assert.NotNull(result);
-        Assert.EndsWith("WHERE created_by LIKE @wrapCreatedByContains", result!.Value.Sql);
+        Assert.EndsWith("WHERE created_by LIKE @wrapCreatedByContains ESCAPE '!'", result!.Value.Sql);
         Assert.Equal("wrapCreatedByContains", result.Value.WrapParameters[0].LocalVarName);
     }
 
@@ -756,7 +756,7 @@ public class MethodNameQueryParserTests
             entityClassName: "User");
 
         Assert.NotNull(result);
-        Assert.EndsWith("WHERE email LIKE @email OR phone LIKE @wrapPhoneStartsWith", result!.Value.Sql);
+        Assert.EndsWith("WHERE email LIKE @email OR phone LIKE @wrapPhoneStartsWith ESCAPE '!'", result!.Value.Sql);
         var wraps = result!.Value.WrapParameters;
         Assert.Single(wraps);
         Assert.Equal("wrapPhoneStartsWith", wraps[0].LocalVarName);
@@ -1193,7 +1193,7 @@ public class MethodNameQueryParserTests
             entityClassName: "User");
 
         Assert.NotNull(result);
-        Assert.EndsWith("WHERE name LIKE @wrapNameStartsWith", result!.Value.Sql);
+        Assert.EndsWith("WHERE name LIKE @wrapNameStartsWith ESCAPE '!'", result!.Value.Sql);
         Assert.Single(result!.Value.WrapParameters);
     }
 

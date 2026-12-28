@@ -24,7 +24,7 @@ internal static class ParameterBindingEmitter
                 for (var i = 0; i < p.ExpandedProperties.Length; i++)
                 {
                     var prop = p.ExpandedProperties[i];
-                    EmitScalar(writer, dialect, cmdVarName, prop.SqlName, prop.AccessExpression, prop.TypeFullName, prop.IsNullable, prop.IsEnum, options, enumUnderlyingTypeFullName: null);
+                    EmitScalar(writer, dialect, cmdVarName, prop.SqlName, prop.AccessExpression, prop.TypeFullName, prop.IsNullable, prop.IsEnum, options, prop.EnumUnderlyingTypeFullName);
                 }
                 continue;
             }
@@ -82,6 +82,26 @@ internal static class ParameterBindingEmitter
             }
         }
         return null;
+    }
+
+    /// <summary>IN 句の値を渡す。 単独の値と同じ変換をするため、 一致の結果は <c>=</c> と変わらない。</summary>
+    public static void EmitList(IndentedWriter writer, ParameterModel parameter, string list, IDialect dialect, string cmdVarName, NullcoBuildOptions options)
+    {
+        writer.Write("global::Nullco.Abstractions.NullcoDbParameter.AddList(").Write(cmdVarName).Write(", ")
+              .Write(SqlLiteralWriter.Escape(dialect.ParameterPrefix + parameter.Name + "_")).Write(", ").Write(list);
+        if (parameter.Element is { } element)
+        {
+            if (TryFindHandler(options.TypeHandlers, element.TypeFullName) is { } handlerTargetType)
+            {
+                writer.Write(", __nullcoHandler_").Write(RepositoryEmitter.SanitizeIdent(handlerTargetType));
+            }
+            else
+            {
+                var value = BuildValue(dialect, "value", element.TypeFullName, element.IsNullableValue, parameter.IsEnum, parameter.EnumUnderlyingTypeFullName);
+                if (value != "value") writer.Write(", static value => ").Write(value);
+            }
+        }
+        writer.WriteLine(");");
     }
 
     /// <summary>parameter に渡す値の式。 null は実行時に DBNull へ変わる。</summary>
