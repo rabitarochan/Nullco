@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-    <!-- Nullco.Transactions の package に同梱する source generator、 analyzer、 code fix。 単独では配布しない。 -->
+    <!-- Nullco.Transactions の package に同梱する source generator と analyzer。 単独では配布しない。 -->
     <PropertyGroup>
         <TargetFramework>netstandard2.0</TargetFramework>
         <Nullable>enable</Nullable>
@@ -9,13 +9,10 @@
         <IsRoslynComponent>true</IsRoslynComponent>
         <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
         <Configurations>Debug;Release</Configurations>
-        <!-- code fix を同じ assembly に入れるための抑止。 理由は Nullco.csproj と同じ -->
-        <NoWarn>$(NoWarn);RS1038</NoWarn>
     </PropertyGroup>
 
     <ItemGroup>
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" PrivateAssets="all" />
-        <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="4.14.0" PrivateAssets="all" />
     </ItemGroup>
 
     <ItemGroup>

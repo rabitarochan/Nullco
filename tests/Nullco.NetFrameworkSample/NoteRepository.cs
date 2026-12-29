@@ -86,7 +86,14 @@ public partial class NoteAggregateRepository : IAsyncCrudRepository<Note, long>
 }
 
 /// <summary>transaction の生成コードも、 .NET Framework でコンパイルできることを確認する。</summary>
-public partial class NoteService
+public interface INoteService
+{
+    Task<long> AddAsync(long id, string title, CancellationToken ct = default);
+
+    void Touch();
+}
+
+public class NoteService : INoteService
 {
     private readonly DbTransactionManager _transactions;
     private readonly NoteRepository _notes;
@@ -98,18 +105,14 @@ public partial class NoteService
     }
 
     [NullcoTransactional(NoRollbackFor = [typeof(TimeoutException)])]
-    public partial Task<long> AddAsync(long id, string title, CancellationToken ct = default);
-
-    private async Task<long> AddCoreAsync(long id, string title, CancellationToken ct)
+    public async Task<long> AddAsync(long id, string title, CancellationToken ct = default)
     {
         await _notes.InsertAsync(id, title, ct);
-        return await _notes.CountAsync(ct);
+        return await _transactions.RunAsync(() => _notes.CountAsync(ct), Propagation.RequiresNew, cancellationToken: ct);
     }
 
-    [NullcoTransactional(Propagation = Propagation.Mandatory)]
-    public partial void Touch();
-
-    private void TouchCore()
+    [NullcoTransactional]
+    public void Touch()
     {
     }
 }

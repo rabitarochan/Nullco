@@ -4,51 +4,68 @@
 
 Nullco とは独立したパッケージです。 Nullco の repository、 Dapper、 手書きの `DbCommand` を、 同じ transaction で使えます。
 
-## 準備
+## 使い方
 
 ```bash
 dotnet add package Nullco.Transactions --prerelease
 ```
 
-`DbTransactionManager` を、 request などの処理単位ごとに 1 つ作ります。 repository や Dapper を使う class には、 その `Connection` を渡します。
-
-```csharp
-services.AddScoped(_ => new DbTransactionManager(() => new NpgsqlConnection(connectionString)));
-services.AddScoped<DbConnection>(sp => sp.GetRequiredService<DbTransactionManager>().Connection);
-```
-
-## 使い方
-
-`partial` メソッドに属性を付け、 本体は `Core` を加えた名前のメソッドに書きます。 `PlaceAsync` の本体は `PlaceCoreAsync`、 `Place` の本体は `PlaceCore` です。
+interface を実装する class の、 transaction に入れたいメソッドに属性を付けます。
 
 ```csharp
 using Nullco.Transactions;
 
-public partial class OrderService(DbTransactionManager transactions, OrderRepository orders, AuditDao audit)
+public interface IOrderService
+{
+    Task PlaceAsync(Order order, CancellationToken cancellationToken = default);
+    Task<Order?> FindAsync(long id);
+}
+
+public class OrderService(OrderRepository orders, AuditDao audit) : IOrderService
 {
     [NullcoTransactional]
-    public partial Task PlaceAsync(Order order, CancellationToken cancellationToken);
-
-    private async Task PlaceCoreAsync(Order order, CancellationToken cancellationToken)
+    public async Task PlaceAsync(Order order, CancellationToken cancellationToken = default)
     {
         await orders.SaveAsync(order, cancellationToken); // Nullco
         await audit.WriteAsync("placed");                 // Dapper: connection.ExecuteAsync(...)
     }
+
+    public Task<Order?> FindAsync(long id) => orders.FindByIdAsync(id); // transaction なし
 }
 ```
 
-例外なく終われば commit し、 例外が出れば rollback します。 普通のメソッドに属性を付けると NLT001 になり、 IDE のコード修正で 2 つに分けられます。
+例外なく終われば commit し、 例外が出れば rollback します。 進行中の transaction があれば参加します。
 
-実行時の proxy を使わないため、 同じ class の中から呼んでも transaction が効きます。
+生成されるのは、 `OrderService` を包んで `IOrderService` を実装する `OrderServiceTransactional` と、 それを DI に登録するメソッドです。 `DbTransactionManager` は、 request などの処理単位ごとに 1 つ登録します。
 
-## 設定
+```csharp
+services.AddScoped(_ => new DbTransactionManager(() => new NpgsqlConnection(connectionString)));
+services.AddScoped<DbConnection>(sp => sp.GetRequiredService<DbTransactionManager>().Connection);
+services.AddTransactionalOrderService(); // IOrderService を登録する。 lifetime は scoped
+```
 
-| プロパティ | 意味 |
-|---|---|
-| `Propagation` | 既に transaction があるときの振る舞い (次の表) |
-| `IsolationLevel` | 開始する transaction の分離レベル。 進行中の transaction と違うレベルを指定して参加すると、 例外になる |
-| `NoRollbackFor` | commit してから投げ直す例外の型。 派生型も含む |
-| `On` | 使う `DbTransactionManager` の名前。 class に複数あるときに `On = nameof(_reporting)` のように書く |
+DI を使わない場合は、 `new OrderServiceTransactional(new OrderService(...), transactions)` と書きます。
+
+### おすすめの付け方
+
+属性は、 ユースケースの入口であるアプリケーションサービスのメソッドに付けます。 そこから呼ぶドメインサービスと repository には付けません。 付けなくても、 同じ scope の `Connection` を使えば同じ transaction に入ります。
+
+## 途中だけ別の transaction にする
+
+`RunAsync` に処理を渡します。 同期版は `Run` です。
+
+```csharp
+public class OrderService(DbTransactionManager transactions, IOrderNumbers numbers, OrderRepository orders) : IOrderService
+{
+    [NullcoTransactional]
+    public async Task PlaceAsync(Order order)
+    {
+        // 注文が rollback しても、 進めた番号は戻らない
+        order.Number = await transactions.RunAsync(() => numbers.NextAsync(), Propagation.RequiresNew);
+        await orders.SaveAsync(order);
+    }
+}
+```
 
 | `Propagation` | 進行中の transaction がある | 無い |
 |---|---|---|
@@ -57,11 +74,11 @@ public partial class OrderService(DbTransactionManager transactions, OrderReposi
 | `Nested` | savepoint を作り、 失敗したらそこまで戻す | 開始する |
 | `Mandatory` | 参加する | 例外になる |
 
-- 参加した処理が失敗すると、 呼び出し側が例外を握りつぶしても commit できません。 `TransactionRolledBackException` になります。 失敗しても続けたい処理には `Nested` を使います
+- 分離レベルも `RunAsync` で指定します。 進行中の transaction と違うレベルを指定して参加すると、 例外になります
 - `RequiresNew` は connection を同時に 2 本使います。 pool の大きさに注意してください。 SQLite は書き込む transaction を 1 つしか持てないため、 `RequiresNew` は使えません
 - `Nested` は .NET 8 以降で使えます
 
-## 属性を使わない書き方
+範囲を自分で書くこともできます。
 
 ```csharp
 await using var transaction = await transactions.BeginAsync();
@@ -70,6 +87,35 @@ await transaction.CommitAsync(); // 呼ばずに抜けると rollback
 ```
 
 `Connection.BeginTransaction()` と `NullcoTransaction.BeginAsync(connection)` もそのまま使え、 進行中の transaction があれば参加します。
+
+## 同じ class の中の呼び出し
+
+属性が効くのは、 interface を通して外から呼んだときだけです。 同じ class の中の呼び出しは、 普通のメソッド呼び出しになります。
+
+```csharp
+[NullcoTransactional]
+public Task A() => B();      // 外から A を呼ぶと、 ここで始まる
+private Task B() => C();     // A の transaction の中で動く
+[NullcoTransactional]
+public Task C() => ...;      // A の transaction の中で動く
+
+public Task D() => C();      // NLT004: 外から D を呼ぶと、 transaction なしで C が動く
+```
+
+`D` のように、 外から呼べるメソッドから transaction なしで属性付きのメソッドに届く場合は、 NLT004 で警告します。 `D` にも属性を付けるか、 `transactions.RunAsync(() => C())` と書いてください。
+
+## 例外を握りつぶすとき
+
+別の class の属性付きメソッドや `RunAsync` の処理が、 参加した transaction の中で失敗すると、 呼び出し側が例外を `catch` しても commit できません。 `TransactionRolledBackException` になります。 途中まで書いた変更を、 気付かずに commit しないためです。
+
+同じ class の中の呼び出しでは、 失敗したことが分からないため、 `catch` すると途中までの変更も commit されます。 どちらの場合も、 失敗した分だけ戻して続けるには `Nested` を使います。
+
+```csharp
+try { await transactions.RunAsync(() => PlaceAsync(order), Propagation.Nested); }
+catch (OutOfStockException) { }
+```
+
+例外を投げても変更を残すには、 `[NullcoTransactional(NoRollbackFor = [typeof(PaymentPendingException)])]` のように例外の型を指定します。 commit してから投げ直します。 派生型も含みます。
 
 ## 注意
 
@@ -84,15 +130,16 @@ await transaction.CommitAsync(); // 呼ばずに抜けると rollback
 
 | ID | 内容 |
 |---|---|
-| NLT001 | `partial` メソッドでないか、 本体がある |
-| NLT002 | 本体のメソッドが無いか、 引数か戻り値が合わない |
-| NLT003 | 使う `DbTransactionManager` を決められない |
-| NLT004 | `IAsyncEnumerable<T>`、 `yield`、 `async void` など、 メソッドが戻っても処理が終わっていない |
-| NLT005 | 本体のメソッドを直接呼んでいる (警告)。 transaction が始まらない |
+| NLT001 | class を包めない。 interface を実装していない、 generic、 abstract、 `private` など |
+| NLT002 | 属性を付けたメソッドが、 interface のメソッドを実装していない |
+| NLT003 | `IAsyncEnumerable<T>`、 `yield`、 `async void` など、 メソッドが戻っても処理が終わっていない |
+| NLT004 | 同じ class の中から、 transaction なしで属性付きのメソッドを呼んでいる (警告) |
+| NLT005 | 包む前の class を、 DI に登録したり constructor で受け取ったりしている (警告) |
 | NLT006 | `NoRollbackFor` に例外でない型がある |
 
 ## Spring との違い
 
 - すべての例外で rollback します。 Spring の既定では、 検査例外では rollback しません
+- 属性に `propagation` と `isolation` はありません。 同じ class の中から呼ぶと無視されるためです。 `RunAsync` で指定します
 - 参加するときの分離レベルの違いを、 無視せずに例外にします
 - `Supports`、 `NotSupported`、 `Never`、 `readOnly`、 `timeout` はありません

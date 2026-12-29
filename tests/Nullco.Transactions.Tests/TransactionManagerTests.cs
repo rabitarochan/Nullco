@@ -129,6 +129,37 @@ public sealed class TransactionManagerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Run_commits_or_rolls_back_and_returns_the_value()
+    {
+        await _manager.RunAsync(() => Insert("a"));
+        _manager.Run(() => { Connection.Execute("INSERT INTO notes VALUES ('b')"); });
+        Assert.Equal(2, _manager.Run(() => Connection.ExecuteScalar<int>("SELECT COUNT(*) FROM notes")));
+        Assert.Equal(2, await _manager.RunAsync(() => Connection.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM notes")));
+
+        await Assert.ThrowsAsync<FormatException>(() => _manager.RunAsync(async () =>
+        {
+            await Insert("c");
+            throw new FormatException();
+        }));
+        Assert.Throws<FormatException>(() => _manager.Run(() =>
+        {
+            Connection.Execute("INSERT INTO notes VALUES ('d')");
+            throw new FormatException();
+        }));
+        Assert.Equal(2, Count());
+    }
+
+    [Fact]
+    public void Synchronous_run_rejects_asynchronous_operations()
+    {
+        Action task = () => _manager.Run(() => Insert("a"));
+        Action valueTask = () => _manager.Run(() => new ValueTask<int>(1));
+        Assert.Throws<InvalidOperationException>(task);
+        Assert.Throws<InvalidOperationException>(valueTask);
+        Assert.Equal(0, Count());
+    }
+
+    [Fact]
     public async Task Mandatory_needs_a_transaction()
     {
         await Assert.ThrowsAsync<InvalidOperationException>(() => _manager.BeginAsync(Propagation.Mandatory));

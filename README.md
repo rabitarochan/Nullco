@@ -113,17 +113,17 @@ public partial class OrderRepository(DbConnection connection) : IOrderRepository
 The separate `Nullco.Transactions` package runs a method in a transaction, like Spring's `@Transactional`. The begin, commit and rollback code is generated at build time. Nullco repositories, Dapper and plain `DbCommand` code that share the connection join the same transaction.
 
 ```csharp
-public partial class OrderService(DbTransactionManager transactions, OrderRepository orders, AuditDao audit)
+public class OrderService(OrderRepository orders, AuditDao audit) : IOrderService
 {
     [NullcoTransactional]
-    public partial Task PlaceAsync(Order order, CancellationToken cancellationToken);
-
-    private async Task PlaceCoreAsync(Order order, CancellationToken cancellationToken)
+    public async Task PlaceAsync(Order order, CancellationToken cancellationToken)
     {
         await orders.SaveAsync(order, cancellationToken);
         await audit.WriteAsync("placed");
     }
 }
+
+services.AddTransactionalOrderService(); // generated; registers IOrderService
 ```
 
 See [Transactions](docs/site/transactions.md) for setup and options.

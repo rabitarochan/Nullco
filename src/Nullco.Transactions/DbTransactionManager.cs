@@ -63,6 +63,63 @@ public sealed class DbTransactionManager : IDisposable, IAsyncDisposable
         CancellationToken cancellationToken = default)
         => BeginCoreAsync(propagation, isolationLevel, isAsync: true, cancellationToken).AsTask();
 
+    /// <summary>処理を transaction の中で実行する。 例外なく終われば commit し、 例外が出れば rollback する。</summary>
+    /// <example>
+    /// <code>
+    /// var id = await transactions.RunAsync(() => NextIdAsync(), Propagation.RequiresNew);
+    /// </code>
+    /// </example>
+    public async Task RunAsync(
+        Func<Task> body,
+        Propagation propagation = Propagation.Required,
+        IsolationLevel isolationLevel = IsolationLevel.Unspecified,
+        CancellationToken cancellationToken = default)
+    {
+        if (body is null) throw new ArgumentNullException(nameof(body));
+        // ConfigureAwait(false) を付けると、 body が呼び出し元と違う context で始まってしまう
+        await using var transaction = await BeginAsync(propagation, isolationLevel, cancellationToken);
+        await body();
+        await transaction.CommitAsync();
+    }
+
+    /// <inheritdoc cref="RunAsync(Func{Task}, Propagation, IsolationLevel, CancellationToken)"/>
+    public async Task<T> RunAsync<T>(
+        Func<Task<T>> body,
+        Propagation propagation = Propagation.Required,
+        IsolationLevel isolationLevel = IsolationLevel.Unspecified,
+        CancellationToken cancellationToken = default)
+    {
+        if (body is null) throw new ArgumentNullException(nameof(body));
+        await using var transaction = await BeginAsync(propagation, isolationLevel, cancellationToken);
+        var result = await body();
+        await transaction.CommitAsync();
+        return result;
+    }
+
+    /// <summary><see cref="RunAsync(Func{Task}, Propagation, IsolationLevel, CancellationToken)"/> の同期版。</summary>
+    public void Run(Action body, Propagation propagation = Propagation.Required, IsolationLevel isolationLevel = IsolationLevel.Unspecified)
+    {
+        if (body is null) throw new ArgumentNullException(nameof(body));
+        using var transaction = Begin(propagation, isolationLevel);
+        body();
+        transaction.Commit();
+    }
+
+    /// <inheritdoc cref="Run(Action, Propagation, IsolationLevel)"/>
+    public T Run<T>(Func<T> body, Propagation propagation = Propagation.Required, IsolationLevel isolationLevel = IsolationLevel.Unspecified)
+    {
+        if (body is null) throw new ArgumentNullException(nameof(body));
+        // 非同期の処理を渡すと、 終わる前に commit してしまう
+        if (typeof(Task).IsAssignableFrom(typeof(T)) || typeof(T) == typeof(ValueTask) || (typeof(T).IsGenericType && typeof(T).GetGenericTypeDefinition() == typeof(ValueTask<>)))
+        {
+            throw new InvalidOperationException("Run commits before an asynchronous operation ends. Use RunAsync.");
+        }
+        using var transaction = Begin(propagation, isolationLevel);
+        var result = body();
+        transaction.Commit();
+        return result;
+    }
+
     /// <summary>進行中の transaction を rollback し、 connection を dispose する。</summary>
     public void Dispose() => DisposeCoreAsync(isAsync: false).GetAwaiter().GetResult();
 

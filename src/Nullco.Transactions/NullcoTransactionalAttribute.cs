@@ -1,31 +1,30 @@
 using System;
-using System.Data;
 
 namespace Nullco.Transactions;
 
 /// <summary>
-/// メソッドを transaction の中で実行する。 <c>partial</c> メソッドに付け、 本体は <c>Core</c> を加えた名前のメソッドに書く。
+/// メソッドを transaction の中で実行する。 進行中の transaction があれば参加する。
 /// 例外なく終われば commit し、 例外が出れば rollback する。
+/// class が実装する interface のメソッドに付け、 生成される <c>AddTransactional{class の名前}</c> で DI に登録する。
 /// </summary>
+/// <remarks>
+/// transaction は interface を通して呼んだときに始まる。 同じ class の中から呼んでも始まらないため、
+/// 別の transaction や savepoint が必要な処理には <see cref="DbTransactionManager.RunAsync(Func{System.Threading.Tasks.Task}, Propagation, System.Data.IsolationLevel, System.Threading.CancellationToken)"/> を使う。
+/// </remarks>
 /// <example>
 /// <code>
-/// [NullcoTransactional]
-/// public partial Task PlaceAsync(Order order, CancellationToken cancellationToken);
+/// public class OrderService(OrderRepository orders) : IOrderService
+/// {
+///     [NullcoTransactional]
+///     public async Task PlaceAsync(Order order) => await orders.SaveAsync(order);
+/// }
 ///
-/// private async Task PlaceCoreAsync(Order order, CancellationToken cancellationToken) { … }
+/// services.AddTransactionalOrderService();
 /// </code>
 /// </example>
 [AttributeUsage(AttributeTargets.Method, Inherited = false)]
 public sealed class NullcoTransactionalAttribute : Attribute
 {
-    public Propagation Propagation { get; set; } = Propagation.Required;
-
-    /// <summary>進行中の transaction に参加するときに、 違う分離レベルを指定していると例外になる。</summary>
-    public IsolationLevel IsolationLevel { get; set; } = IsolationLevel.Unspecified;
-
     /// <summary>commit してから投げ直す例外の型。 派生型も含む。</summary>
     public Type[] NoRollbackFor { get; set; } = Array.Empty<Type>();
-
-    /// <summary>使う <see cref="DbTransactionManager"/> の member か引数の名前。 class に 1 つだけなら省略できる。</summary>
-    public string? On { get; set; }
 }
