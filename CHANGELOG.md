@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`Nullco.Transactions`**, a separate package for declarative transactions. Put `[NullcoTransactional]` on a `partial` method and the generator writes the begin, commit and rollback code. Nullco repositories, Dapper and plain `DbCommand` code join the same transaction. It supports nested transactions, independent transactions and isolation levels, and reports declarations that would not work as build errors (NLT001 to NLT006). See [Transactions](docs/site/transactions.md).
 - **Interface projections**: query methods can return an interface that lists only the properties you need. The generator writes the implementation and selects only those columns. Members with a body in the interface work as computed values. `[NullcoQuery]` methods can return such interfaces too.
 - Interface and DTO projections can read an embedded value as a nested interface, class or record, such as `record OrderDestination(long Id, Address ShipTo)`.
 - Diagnostic NLC023 reports an interface returned by `[NullcoQuery]` that cannot be implemented.

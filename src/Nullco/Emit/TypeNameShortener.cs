@@ -13,14 +13,15 @@ namespace Nullco.Emit;
 internal static class TypeNameShortener
 {
     private const string GlobalPrefix = "global::";
-    private const string RuntimeNamespace = "Nullco.Abstractions";
+    /// <summary>Nullco の実行時の library。 中の型は、 すべて短くする対象に含める。</summary>
+    private static readonly string[] RuntimeNamespaces = ["Nullco.Abstractions", "Nullco.Transactions"];
 
-    /// <summary>生成コードが使う標準の型。 <c>Nullco.Abstractions</c> の型は、 すべて短くする対象に含める。</summary>
+    /// <summary>生成コードが使う標準の型。</summary>
     private static readonly Dictionary<string, string[]> KnownTypes = new(StringComparer.Ordinal)
     {
         ["System"] = ["Action", "Convert", "DateOnly", "DateTime", "DateTimeOffset", "DBNull", "Exception", "Func", "Guid", "InvalidOperationException", "NotSupportedException", "TimeOnly", "TimeSpan"],
         ["System.Collections.Generic"] = ["Dictionary", "HashSet", "IAsyncEnumerable", "ICollection", "IDictionary", "IEnumerable", "IList", "IReadOnlyCollection", "IReadOnlyDictionary", "IReadOnlyList", "ISet", "KeyValuePair", "List"],
-        ["System.Data"] = ["CommandBehavior", "CommandType", "ConnectionState", "DbType"],
+        ["System.Data"] = ["CommandBehavior", "CommandType", "ConnectionState", "DbType", "IsolationLevel"],
         ["System.Data.Common"] = ["DbConnection", "DbParameter", "DbTransaction"],
         ["System.Globalization"] = ["CultureInfo", "DateTimeStyles", "NumberStyles"],
         ["System.Linq"] = ["Enumerable"],
@@ -114,9 +115,9 @@ internal static class TypeNameShortener
 
     private static string? FindKnownNamespace(string path)
     {
-        if (path.StartsWith(RuntimeNamespace + ".", StringComparison.Ordinal))
+        if (RuntimeNamespaces.FirstOrDefault(n => path.StartsWith(n + ".", StringComparison.Ordinal)) is { } runtime)
         {
-            return RuntimeNamespace;
+            return runtime;
         }
         foreach (var pair in KnownTypes)
         {

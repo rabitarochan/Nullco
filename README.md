@@ -108,11 +108,32 @@ public partial class OrderRepository(DbConnection connection) : IOrderRepository
 
 `SaveAsync` inserts or updates the order together with its lines. `[NullcoQuery]` methods can live in the same class. See [Aggregates](docs/site/aggregates.md) for the mapping rules and the comparison with Spring Data JDBC.
 
+## Transactions
+
+The separate `Nullco.Transactions` package runs a method in a transaction, like Spring's `@Transactional`. The begin, commit and rollback code is generated at build time. Nullco repositories, Dapper and plain `DbCommand` code that share the connection join the same transaction.
+
+```csharp
+public partial class OrderService(DbTransactionManager transactions, OrderRepository orders, AuditDao audit)
+{
+    [NullcoTransactional]
+    public partial Task PlaceAsync(Order order, CancellationToken cancellationToken);
+
+    private async Task PlaceCoreAsync(Order order, CancellationToken cancellationToken)
+    {
+        await orders.SaveAsync(order, cancellationToken);
+        await audit.WriteAsync("placed");
+    }
+}
+```
+
+See [Transactions](docs/site/transactions.md) for setup and options.
+
 ## Documentation
 
 - [Getting Started](docs/site/getting-started.md) — minimal setup walkthrough
 - [Aggregates](docs/site/aggregates.md) — repositories in the style of Spring Data JDBC
 - [Expressions](docs/site/expressions.md) — C# expressions as query values and conditions
+- [Transactions](docs/site/transactions.md) — `[NullcoTransactional]` methods, with or without Nullco
 - [Design docs](docs/design/) — design notes (v1 / v2 / v3 / v4)
 - [ADR](docs/adr/) — architectural decision records
 - [CHANGELOG](CHANGELOG.md)
