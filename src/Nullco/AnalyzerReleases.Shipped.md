@@ -79,3 +79,12 @@ NULL013 | Nullco   | Warning  | Renamed to NLC013
 NULL016 | Nullco   | Error    | Renamed to NLC016
 NULL017 | Nullco   | Error    | Renamed to NLC017
 NULL018 | Nullco   | Warning  | Renamed to NLC018
+
+## Release 3.1.0
+
+### New Rules
+
+Rule ID | Category | Severity | Notes
+--------|----------|----------|------
+NLC023  | Nullco   | Error    | Projection interface cannot be implemented
+NLC024  | Nullco   | Error    | Expression in SQL is not valid
