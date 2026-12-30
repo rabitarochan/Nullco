@@ -7,11 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`Nullco.Transactions`**, a separate package that runs code in a transaction. `DbTransactionManager.RunAsync` commits when the code ends and rolls back when it throws. Nullco repositories, Dapper and plain `DbCommand` code join the same transaction without passing `DbTransaction` around. Part of the code can run in an independent or nested transaction, or with an isolation level. See [Transactions](docs/site/transactions.md).
+
 ## [0.2.0-preview.2] - 2026-12-29
 
 ### Added
 
-- **`Nullco.Transactions`**, a separate package that runs code in a transaction. `DbTransactionManager.RunAsync` commits when the code ends and rolls back when it throws. Nullco repositories, Dapper and plain `DbCommand` code join the same transaction without passing `DbTransaction` around. Part of the code can run in an independent or nested transaction, or with an isolation level. See [Transactions](docs/site/transactions.md).
 - **Interface projections**: query methods can return an interface that lists only the properties you need. The generator writes the implementation and selects only those columns. Members with a body in the interface work as computed values. `[NullcoQuery]` methods can return such interfaces too.
 - Interface and DTO projections can read an embedded value as a nested interface, class or record, such as `record OrderDestination(long Id, Address ShipTo)`.
 - Diagnostic NLC023 reports an interface returned by `[NullcoQuery]` that cannot be implemented.
