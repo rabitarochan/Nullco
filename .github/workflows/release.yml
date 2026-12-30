@@ -82,11 +82,13 @@ jobs:
         run: |
           dotnet build src/Nullco/Nullco.csproj -c Release --no-restore -p:Version="$PACKAGE_VERSION"
           dotnet build src/Nullco.Abstractions/Nullco.Abstractions.csproj -c Release --no-restore -p:Version="$PACKAGE_VERSION"
+          dotnet build src/Nullco.Transactions/Nullco.Transactions.csproj -c Release --no-restore -p:Version="$PACKAGE_VERSION"
 
       - name: Pack
         run: |
           dotnet pack src/Nullco/Nullco.csproj -c Release --no-build -p:Version="$PACKAGE_VERSION" -o ./nupkgs
           dotnet pack src/Nullco.Abstractions/Nullco.Abstractions.csproj -c Release --no-build -p:Version="$PACKAGE_VERSION" -o ./nupkgs
+          dotnet pack src/Nullco.Transactions/Nullco.Transactions.csproj -c Release --no-build -p:Version="$PACKAGE_VERSION" -o ./nupkgs
 
       - name: Upload packages as artifacts
         uses: actions/upload-artifact@v6

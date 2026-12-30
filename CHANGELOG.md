@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`Nullco.Transactions`**, a separate package that runs code in a transaction. `DbTransactionManager.RunAsync` commits when the code ends and rolls back when it throws. Nullco repositories, Dapper and plain `DbCommand` code join the same transaction without passing `DbTransaction` around. `RunInNewTransactionAsync` runs part of the code in an independent transaction, and `RunNestedAsync` runs it in a savepoint. An isolation level can be set. See [Transactions](docs/site/transactions.md).
+
 ## [0.2.0-preview.2] - 2026-12-29
 
 ### Added

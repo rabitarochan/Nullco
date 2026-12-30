@@ -48,9 +48,9 @@ public partial class SqliteDocumentRepository(DbConnection connection) : IDocume
     private readonly DbConnection _connection = connection;
 }
 
-public sealed class SqliteAggregateDatabase : AggregateDatabase
+public sealed class SqliteAggregateDatabase(string connectionString = "Data Source=:memory:;Foreign Keys=True") : AggregateDatabase
 {
-    public override DbConnection CreateConnection() => new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+    public override DbConnection CreateConnection() => new SqliteConnection(connectionString);
 
     public override string? SkipReason => null;
 

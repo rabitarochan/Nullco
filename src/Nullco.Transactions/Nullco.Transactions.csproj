@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <!-- net8.0 では ADO.NET の非同期 API と savepoint を使う -->
+        <TargetFrameworks>netstandard2.0;net8.0</TargetFrameworks>
+        <Nullable>enable</Nullable>
+        <LangVersion>13</LangVersion>
+
+        <IsPackable>true</IsPackable>
+        <PackageId>Nullco.Transactions</PackageId>
+        <Description>Transactions for ADO.NET without passing DbTransaction around. RunAsync runs code in a joined, independent or nested transaction, and every command on the shared connection takes part. Works with Nullco, Dapper and plain DbCommand, and depends on none of them.</Description>
+        <PackageTags>transaction ado.net dapper savepoint</PackageTags>
+        <Configurations>Debug;Release</Configurations>
+    </PropertyGroup>
+
+    <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
+        <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="8.0.0" />
+        <PackageReference Include="System.Threading.Tasks.Extensions" Version="4.5.4" />
+        <Compile Include="..\Nullco.Abstractions\Polyfills\IsExternalInit.cs" Link="Polyfills\IsExternalInit.cs" />
+        <Compile Include="..\Nullco.Abstractions\Polyfills\NullableAttributes.cs" Link="Polyfills\NullableAttributes.cs" />
+    </ItemGroup>
+
+</Project>

@@ -13,7 +13,7 @@ namespace Nullco.IntegrationTests.Aggregates;
 /// <summary>1 つの DB に対する接続と repository 一式。</summary>
 public abstract class AggregateDatabase : IAsyncLifetime
 {
-    public DbConnection Connection { get; private set; } = null!;
+    public DbConnection Connection { get; set; } = null!;
 
     public AggregateContext Context { get; } = new();
 

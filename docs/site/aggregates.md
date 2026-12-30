@@ -273,6 +273,8 @@ transaction.Commit(); // 呼ばずに抜けると rollback
 
 既存の `DbTransaction` は `NullcoTransaction.Use(transaction)` で渡します。 この場合、 保存に失敗したら必ず自分で rollback してください。 例外を無視して commit すると、 途中まで書き込まれた集約が残ります。 `Func<DbConnection>` を使う repository は操作ごとに別の connection を開くため、 参加しません。
 
+`DbTransaction` を渡さずに Dapper と同じ transaction で使う場合や、 savepoint と独立した transaction が必要な場合は、 [Nullco.Transactions](transactions.md) を使います。
+
 ## 監査、 callback、 event
 
 repository に `AggregateContext` 型の field かプロパティがあれば、 それを使います。 無ければ `AggregateContext.Default` です。
