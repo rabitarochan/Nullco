@@ -110,20 +110,17 @@ public partial class OrderRepository(DbConnection connection) : IOrderRepository
 
 ## Transactions
 
-The separate `Nullco.Transactions` package runs a method in a transaction, like Spring's `@Transactional`. The begin, commit and rollback code is generated at build time. Nullco repositories, Dapper and plain `DbCommand` code that share the connection join the same transaction.
+The separate `Nullco.Transactions` package runs code in a transaction without passing `DbTransaction` around. Nullco repositories, Dapper and plain `DbCommand` code that share the connection join the same transaction.
 
 ```csharp
-public class OrderService(OrderRepository orders, AuditDao audit) : IOrderService
+public class OrderService(DbTransactionManager transactions, OrderRepository orders, AuditDao audit)
 {
-    [NullcoTransactional]
-    public async Task PlaceAsync(Order order, CancellationToken cancellationToken)
+    public Task PlaceAsync(Order order) => transactions.RunAsync(async () =>
     {
-        await orders.SaveAsync(order, cancellationToken);
+        await orders.SaveAsync(order);
         await audit.WriteAsync("placed");
-    }
+    });
 }
-
-services.AddTransactionalOrderService(); // generated; registers IOrderService
 ```
 
 See [Transactions](docs/site/transactions.md) for setup and options.
@@ -133,7 +130,7 @@ See [Transactions](docs/site/transactions.md) for setup and options.
 - [Getting Started](docs/site/getting-started.md) — minimal setup walkthrough
 - [Aggregates](docs/site/aggregates.md) — repositories in the style of Spring Data JDBC
 - [Expressions](docs/site/expressions.md) — C# expressions as query values and conditions
-- [Transactions](docs/site/transactions.md) — `[NullcoTransactional]` methods, with or without Nullco
+- [Transactions](docs/site/transactions.md) — run code in a transaction, with or without Nullco
 - [Design docs](docs/design/) — design notes (v1 / v2 / v3 / v4)
 - [ADR](docs/adr/) — architectural decision records
 - [CHANGELOG](CHANGELOG.md)

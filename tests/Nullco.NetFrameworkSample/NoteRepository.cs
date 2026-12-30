@@ -5,7 +5,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Nullco.Abstractions;
-using Nullco.Transactions;
 
 namespace Nullco.NetFrameworkSample;
 
@@ -83,36 +82,4 @@ public partial class NoteAggregateRepository : IAsyncCrudRepository<Note, long>
 
     [NullcoQuery("SELECT id, title FROM notes WHERE title = @title")]
     public partial Task<List<Note>> FindTitledAsync(string title, CancellationToken ct = default);
-}
-
-/// <summary>transaction の生成コードも、 .NET Framework でコンパイルできることを確認する。</summary>
-public interface INoteService
-{
-    Task<long> AddAsync(long id, string title, CancellationToken ct = default);
-
-    void Touch();
-}
-
-public class NoteService : INoteService
-{
-    private readonly DbTransactionManager _transactions;
-    private readonly NoteRepository _notes;
-
-    public NoteService(DbTransactionManager transactions, NoteRepository notes)
-    {
-        _transactions = transactions;
-        _notes = notes;
-    }
-
-    [NullcoTransactional(NoRollbackFor = [typeof(TimeoutException)])]
-    public async Task<long> AddAsync(long id, string title, CancellationToken ct = default)
-    {
-        await _notes.InsertAsync(id, title, ct);
-        return await _transactions.RunAsync(() => _notes.CountAsync(ct), Propagation.RequiresNew, cancellationToken: ct);
-    }
-
-    [NullcoTransactional]
-    public void Touch()
-    {
-    }
 }

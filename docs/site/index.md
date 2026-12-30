@@ -13,6 +13,6 @@ Nullco は SQLite / PostgreSQL / SQL Server / MySQL / Oracle といった主要 
 - [Getting Started](getting-started.md) - 最小構成で動かす
 - [Aggregates](aggregates.md) - Spring Data JDBC と同じ考え方で集約を保存する
 - [SQL の中の C# の式](expressions.md) - 値と条件に C# の式を書く
-- [Transactions](transactions.md) - 属性を付けたメソッドを transaction の中で実行する
+- [Transactions](transactions.md) - 処理を transaction の中で実行する
 - [API Reference](api/) - 型・属性・API 一覧
 - リポジトリ: <https://github.com/rabitarochan/Nullco>

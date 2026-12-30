@@ -8,8 +8,8 @@
 
         <IsPackable>true</IsPackable>
         <PackageId>Nullco.Transactions</PackageId>
-        <Description>Declarative transactions for ADO.NET, in the style of Spring's @Transactional. A Roslyn source generator writes the begin, commit and rollback code at compile time. Works with Nullco, Dapper and plain DbCommand, and depends on none of them.</Description>
-        <PackageTags>transaction transactional ado.net dapper source-generator roslyn</PackageTags>
+        <Description>Transactions for ADO.NET without passing DbTransaction around. RunAsync runs code in a joined, independent or nested transaction, and every command on the shared connection takes part. Works with Nullco, Dapper and plain DbCommand, and depends on none of them.</Description>
+        <PackageTags>transaction ado.net dapper savepoint</PackageTags>
         <Configurations>Debug;Release</Configurations>
     </PropertyGroup>
 
@@ -18,12 +18,6 @@
         <PackageReference Include="System.Threading.Tasks.Extensions" Version="4.5.4" />
         <Compile Include="..\Nullco.Abstractions\Polyfills\IsExternalInit.cs" Link="Polyfills\IsExternalInit.cs" />
         <Compile Include="..\Nullco.Abstractions\Polyfills\NullableAttributes.cs" Link="Polyfills\NullableAttributes.cs" />
-    </ItemGroup>
-
-    <ItemGroup>
-        <!-- generator は同じ package に入れ、 利用者が 1 つ追加するだけで使えるようにする -->
-        <ProjectReference Include="..\Nullco.Transactions.Generator\Nullco.Transactions.Generator.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
-        <None Include="..\Nullco.Transactions.Generator\bin\$(Configuration)\netstandard2.0\Nullco.Transactions.Generator.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
     </ItemGroup>
 
 </Project>

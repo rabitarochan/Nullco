@@ -11,60 +11,39 @@ using Nullco.Transactions;
 
 namespace Nullco.IntegrationTests.Aggregates;
 
-public interface IWarehouseService
-{
-    Task ReceiveAsync(string sku, Exception? failure);
-
-    Task ReceiveBothAsync(Exception? failure);
-
-    Task ReceiveWithOptionalAsync();
-
-    Task ReceiveWithAuditAsync();
-
-    Task<int> ReceiveLateAsync();
-}
-
 /// <summary>Nullco の 2 種類の repository と Dapper を、 1 つの transaction で使う service。</summary>
-public class WarehouseService(DbTransactionManager transactions, IStockRepository stocks, IDocumentRepository documents, string parameterPrefix) : IWarehouseService
+public class WarehouseService(DbTransactionManager transactions, IStockRepository stocks, IDocumentRepository documents, string parameterPrefix)
 {
-    [NullcoTransactional]
-    public async Task ReceiveAsync(string sku, Exception? failure)
+    public Task ReceiveAsync(string sku, Exception? failure = null) => transactions.RunAsync(async () =>
     {
         // Save は同期、 SaveAsync は非同期。 どちらも子の行を含めて自前の transaction を始めるため、 外側に参加する必要がある
         stocks.Save(new Stock(new StockKey("tokyo", sku), 1, 0, [new StockMove(1)]));
         await documents.SaveAsync(new Document { Id = Guid.NewGuid(), Title = sku, IsNew = true });
         await WriteLogAsync(sku);
         if (failure is not null) throw failure;
-    }
+    });
 
-    [NullcoTransactional]
-    public async Task ReceiveBothAsync(Exception? failure)
+    public Task ReceiveBothAsync(Exception? failure) => transactions.RunAsync(async () =>
     {
-        await ReceiveAsync("a", null);
+        await ReceiveAsync("a");
         await ReceiveAsync("b", failure);
-    }
+    });
 
-    [NullcoTransactional]
-    public async Task ReceiveWithOptionalAsync()
+    public Task SwallowAsync() => transactions.RunAsync(
+        () => Assert.ThrowsAsync<FormatException>(() => ReceiveAsync("a", new FormatException())));
+
+    public Task ReceiveWithOptionalAsync() => transactions.RunAsync(async () =>
     {
-        await ReceiveAsync("a", null);
+        await ReceiveAsync("a");
         await Assert.ThrowsAsync<FormatException>(() => transactions.RunAsync(() => ReceiveAsync("optional", new FormatException()), Propagation.Nested));
-        await transactions.RunAsync(() => ReceiveAsync("optional", null), Propagation.Nested);
-    }
+        await transactions.RunAsync(() => ReceiveAsync("optional"), Propagation.Nested);
+    });
 
-    [NullcoTransactional]
-    public async Task ReceiveWithAuditAsync()
+    public Task ReceiveWithAuditAsync() => transactions.RunAsync(async () =>
     {
         await transactions.RunAsync(() => WriteLogAsync("audit"), Propagation.RequiresNew, IsolationLevel.Serializable);
         await ReceiveAsync("a", new FormatException());
-    }
-
-    [NullcoTransactional(NoRollbackFor = [typeof(TimeoutException)])]
-    public async Task<int> ReceiveLateAsync()
-    {
-        await WriteLogAsync("late");
-        throw new TimeoutException();
-    }
+    });
 
     // detail を先に渡し、 Oracle でも名前で対応することを確かめる
     public Task WriteLogAsync(string message, DbTransaction? transaction = null) => transactions.Connection.ExecuteAsync(
@@ -76,11 +55,10 @@ public class WarehouseService(DbTransactionManager transactions, IStockRepositor
 public abstract class TransactionTests : IAsyncLifetime
 {
     private DbTransactionManager _manager = null!;
-    private WarehouseService _warehouse = null!;
 
     protected AggregateDatabase Database { get; private set; } = null!;
 
-    protected IWarehouseService Service { get; private set; } = null!;
+    protected WarehouseService Service { get; private set; } = null!;
 
     protected abstract AggregateDatabase CreateDatabase();
 
@@ -98,8 +76,7 @@ public abstract class TransactionTests : IAsyncLifetime
         }
         _manager = new DbTransactionManager(Database.CreateConnection);
         Database.Connection = _manager.Connection;
-        _warehouse = new WarehouseService(_manager, Database.Stocks, Database.Documents, ParameterPrefix);
-        Service = new WarehouseServiceTransactional(_warehouse, _manager);
+        Service = new WarehouseService(_manager, Database.Stocks, Database.Documents, ParameterPrefix);
     }
 
     public virtual async Task DisposeAsync()
@@ -130,8 +107,7 @@ public abstract class TransactionTests : IAsyncLifetime
     public async Task Swallowed_failure_prevents_the_commit()
     {
         Skip.If(Database.SkipReason is not null, Database.SkipReason);
-        await Assert.ThrowsAsync<TransactionRolledBackException>(() => _manager.RunAsync(
-            () => Assert.ThrowsAsync<FormatException>(() => Service.ReceiveAsync("a", new FormatException()))));
+        await Assert.ThrowsAsync<TransactionRolledBackException>(Service.SwallowAsync);
         await AssertRows(received: 0, logs: 0);
     }
 
@@ -141,14 +117,6 @@ public abstract class TransactionTests : IAsyncLifetime
         Skip.If(Database.SkipReason is not null, Database.SkipReason);
         await Service.ReceiveWithOptionalAsync();
         await AssertRows(received: 2, logs: 2);
-    }
-
-    [SkippableFact]
-    public async Task Excluded_exception_commits()
-    {
-        Skip.If(Database.SkipReason is not null, Database.SkipReason);
-        await Assert.ThrowsAsync<TimeoutException>(Service.ReceiveLateAsync);
-        await AssertRows(received: 0, logs: 1);
     }
 
     [SkippableFact]
@@ -164,7 +132,7 @@ public abstract class TransactionTests : IAsyncLifetime
             }
             await using (var inner = await _manager.Connection.BeginTransactionAsync())
             {
-                await _warehouse.WriteLogAsync("b", inner);
+                await Service.WriteLogAsync("b", inner);
                 await inner.CommitAsync();
             }
         }
