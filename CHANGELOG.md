@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0-preview.2] - 2026-12-29
+
 ### Added
 
 - **`Nullco.Transactions`**, a separate package that runs code in a transaction. `DbTransactionManager.RunAsync` commits when the code ends and rolls back when it throws. Nullco repositories, Dapper and plain `DbCommand` code join the same transaction without passing `DbTransaction` around. Part of the code can run in an independent or nested transaction, or with an isolation level. See [Transactions](docs/site/transactions.md).
@@ -24,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `@(` in the SQL of `[NullcoQuery]` now starts a C# expression. In `.sql` files it is an error (NLC024). If you use PostgreSQL's absolute value operator as `@(x)`, write `abs(x)` or `@ (x)` instead.
 - A method whose return type is a non-nullable class, such as `User Get(int id)`, throws `InvalidOperationException` when no row is found. Previously it returned `null` despite its type. Declare `User?` to get `null`.
-- A public settable property in the body of a positional record is now read as a column. Previously it silently kept its default value. Mark it with `[NullcoTransient]` if it is not a column. Collections are skipped.
+- A public settable property in the body of a positional record is now read as a column. Previously it silently kept its default value. Mark it with `[NullcoTransient]` if it is not a column. Collections are skipped. If the SQL does not return the column, reading a row throws.
 - `SELECT *` followed by more columns, or combined with other column lists by `UNION`, is sent as written instead of being partly expanded.
 - `[NullcoQuery]` methods send and read `DateOnly` and `TimeOnly` as date and time values on PostgreSQL, SQL Server and Oracle, not as text. If you store them in text columns there, change the column type or register an `INullcoTypeHandler`.
 
@@ -36,11 +38,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `INSERT …; SELECT last_insert_rowid()` and similar SQL (`SCOPE_IDENTITY()`, `OUTPUT INSERTED.id`) returns the selected value from `int`, `long` and `bool` methods. Previously it returned the number of affected rows.
 - Methods derived from their names:
   - `FindByStatusAndAgeBetween(status, low, high)` and conditions that use the same property twice send each argument to the right condition.
-  - A `null` argument for a nullable parameter matches rows where the column is `NULL`.
+  - A `null` argument for a nullable parameter matches rows where the column is `NULL`. This includes `DeleteBy…` methods, which previously deleted nothing for `null`.
   - `Containing`, `StartingWith` and `EndingWith` treat `%` and `_` in the argument as plain characters.
   - `FindByIdIn(ids)` works; the argument no longer has to be named `id`.
   - The SQL follows the `NullcoDialect` MSBuild property and the naming convention everywhere, including the table name, `WHERE` and `ORDER BY`.
-- Properties inherited from a base class are read from results and sent as parameters.
+- Properties inherited from a base class are read from results and sent as parameters. If the SQL does not return such a column, reading a row throws; mark the property with `[NullcoTransient]` if it is not a column.
 - Values in an `IN (@list)` are converted like single values, so lists of `Guid`, `DateTime`, enums and types with an `INullcoTypeHandler` match on SQLite and other databases that store them in another form.
 - Enums with a `long` or other non-`int` underlying type are no longer truncated when sent from a parameter object.
 - `SELECT * … UNION SELECT *` lists the columns in the same order in every branch.
@@ -117,6 +119,7 @@ Initial public preview release.
 - The API is in preview; method signatures may change on the way to 1.0.
 - Integration tests are expected to be run locally against PostgreSQL / SQL Server / Oracle in Docker; they are not executed in CI.
 
-[Unreleased]: https://github.com/rabitarochan/Nullco/compare/v0.2.0-preview.1...HEAD
+[Unreleased]: https://github.com/rabitarochan/Nullco/compare/v0.2.0-preview.2...HEAD
+[0.2.0-preview.2]: https://github.com/rabitarochan/Nullco/compare/v0.2.0-preview.1...v0.2.0-preview.2
 [0.2.0-preview.1]: https://github.com/rabitarochan/Nullco/compare/v0.1.0-preview.1...v0.2.0-preview.1
 [0.1.0-preview.1]: https://github.com/rabitarochan/Nullco/releases/tag/v0.1.0-preview.1
