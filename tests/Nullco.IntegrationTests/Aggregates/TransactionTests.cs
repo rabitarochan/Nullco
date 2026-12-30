@@ -35,13 +35,13 @@ public class WarehouseService(DbTransactionManager transactions, IStockRepositor
     public Task ReceiveWithOptionalAsync() => transactions.RunAsync(async () =>
     {
         await ReceiveAsync("a");
-        await Assert.ThrowsAsync<FormatException>(() => transactions.RunAsync(() => ReceiveAsync("optional", new FormatException()), Propagation.Nested));
-        await transactions.RunAsync(() => ReceiveAsync("optional"), Propagation.Nested);
+        await Assert.ThrowsAsync<FormatException>(() => transactions.RunNestedAsync(() => ReceiveAsync("optional", new FormatException())));
+        await transactions.RunNestedAsync(() => ReceiveAsync("optional"));
     });
 
     public Task ReceiveWithAuditAsync() => transactions.RunAsync(async () =>
     {
-        await transactions.RunAsync(() => WriteLogAsync("audit"), Propagation.RequiresNew, IsolationLevel.Serializable);
+        await transactions.RunInNewTransactionAsync(() => WriteLogAsync("audit"), IsolationLevel.Serializable);
         await ReceiveAsync("a", new FormatException());
     });
 

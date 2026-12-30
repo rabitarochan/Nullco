@@ -150,6 +150,45 @@ public sealed class TransactionManagerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Named_methods_choose_the_propagation()
+    {
+        await _manager.RunAsync(async () =>
+        {
+            await _manager.RunNestedAsync(() => Insert("a"));
+            Assert.Equal(1, await _manager.RunNestedAsync(() => Connection.ExecuteAsync("INSERT INTO notes VALUES ('b')")));
+            _manager.RunNested(() => { Connection.Execute("INSERT INTO notes VALUES ('c')"); });
+            Assert.Equal(1, _manager.RunNested(() => Connection.Execute("INSERT INTO notes VALUES ('d')")));
+            await Assert.ThrowsAsync<FormatException>(() => _manager.RunNestedAsync(async () =>
+            {
+                await Insert("dropped");
+                throw new FormatException();
+            }));
+            Assert.Throws<FormatException>(() => _manager.RunNested(() =>
+            {
+                Connection.Execute("INSERT INTO notes VALUES ('dropped')");
+                throw new FormatException();
+            }));
+        });
+        Assert.Equal(4, Count());
+
+        // SQLite は同じ file に 2 つの書き込み transaction を持てないため、 connection ごとに別の DB にする
+        await using var manager = new DbTransactionManager(() => new SqliteConnection("Data Source=:memory:"));
+        await manager.RunAsync(async () =>
+        {
+            var outer = manager.Connection.Inner;
+            Assert.NotSame(outer, await manager.RunInNewTransactionAsync(() => Task.FromResult(manager.Connection.Inner)));
+            Assert.NotSame(outer, manager.RunInNewTransaction(() => manager.Connection.Inner));
+            await manager.RunInNewTransactionAsync(async () =>
+            {
+                await Task.Yield();
+                Assert.NotSame(outer, manager.Connection.Inner);
+            });
+            manager.RunInNewTransaction(() => { Assert.NotSame(outer, manager.Connection.Inner); });
+            Assert.Same(outer, manager.Connection.Inner);
+        });
+    }
+
+    [Fact]
     public void Synchronous_run_rejects_asynchronous_operations()
     {
         Action task = () => _manager.Run(() => Insert("a"));

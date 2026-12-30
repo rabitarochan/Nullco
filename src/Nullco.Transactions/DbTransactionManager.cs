@@ -63,12 +63,10 @@ public sealed class DbTransactionManager : IDisposable, IAsyncDisposable
         CancellationToken cancellationToken = default)
         => BeginCoreAsync(propagation, isolationLevel, isAsync: true, cancellationToken).AsTask();
 
-    /// <summary>処理を transaction の中で実行する。 例外なく終われば commit し、 例外が出れば rollback する。</summary>
-    /// <example>
-    /// <code>
-    /// var id = await transactions.RunAsync(() => NextIdAsync(), Propagation.RequiresNew);
-    /// </code>
-    /// </example>
+    /// <summary>
+    /// 処理を transaction の中で実行する。 例外なく終われば commit し、 例外が出れば rollback する。
+    /// 進行中の transaction があれば参加する。
+    /// </summary>
     public async Task RunAsync(
         Func<Task> body,
         Propagation propagation = Propagation.Required,
@@ -119,6 +117,63 @@ public sealed class DbTransactionManager : IDisposable, IAsyncDisposable
         transaction.Commit();
         return result;
     }
+
+    /// <summary>
+    /// 常に新しい transaction で実行する (<see cref="Propagation.RequiresNew"/>)。 進行中の transaction が rollback しても、 この処理の変更は残る。
+    /// 進行中の transaction があれば別の connection を使うため、 connection を同時に 2 本使う。
+    /// </summary>
+    /// <example>
+    /// <code>
+    /// var id = await transactions.RunInNewTransactionAsync(() => NextIdAsync());
+    /// </code>
+    /// </example>
+    public Task RunInNewTransactionAsync(
+        Func<Task> body,
+        IsolationLevel isolationLevel = IsolationLevel.Unspecified,
+        CancellationToken cancellationToken = default)
+        => RunAsync(body, Propagation.RequiresNew, isolationLevel, cancellationToken);
+
+    /// <inheritdoc cref="RunInNewTransactionAsync(Func{Task}, IsolationLevel, CancellationToken)"/>
+    public Task<T> RunInNewTransactionAsync<T>(
+        Func<Task<T>> body,
+        IsolationLevel isolationLevel = IsolationLevel.Unspecified,
+        CancellationToken cancellationToken = default)
+        => RunAsync(body, Propagation.RequiresNew, isolationLevel, cancellationToken);
+
+    /// <summary><see cref="RunInNewTransactionAsync(Func{Task}, IsolationLevel, CancellationToken)"/> の同期版。</summary>
+    public void RunInNewTransaction(Action body, IsolationLevel isolationLevel = IsolationLevel.Unspecified)
+        => Run(body, Propagation.RequiresNew, isolationLevel);
+
+    /// <inheritdoc cref="RunInNewTransaction(Action, IsolationLevel)"/>
+    public T RunInNewTransaction<T>(Func<T> body, IsolationLevel isolationLevel = IsolationLevel.Unspecified)
+        => Run(body, Propagation.RequiresNew, isolationLevel);
+
+#if NET
+    /// <summary>
+    /// 進行中の transaction に savepoint を作って実行し、 失敗したらそこまで戻す (<see cref="Propagation.Nested"/>)。
+    /// 例外を catch すれば、 外側は続けて commit できる。 transaction が無ければ開始する。 .NET 8 以降でだけ使える。
+    /// </summary>
+    public Task RunNestedAsync(
+        Func<Task> body,
+        IsolationLevel isolationLevel = IsolationLevel.Unspecified,
+        CancellationToken cancellationToken = default)
+        => RunAsync(body, Propagation.Nested, isolationLevel, cancellationToken);
+
+    /// <inheritdoc cref="RunNestedAsync(Func{Task}, IsolationLevel, CancellationToken)"/>
+    public Task<T> RunNestedAsync<T>(
+        Func<Task<T>> body,
+        IsolationLevel isolationLevel = IsolationLevel.Unspecified,
+        CancellationToken cancellationToken = default)
+        => RunAsync(body, Propagation.Nested, isolationLevel, cancellationToken);
+
+    /// <summary><see cref="RunNestedAsync(Func{Task}, IsolationLevel, CancellationToken)"/> の同期版。</summary>
+    public void RunNested(Action body, IsolationLevel isolationLevel = IsolationLevel.Unspecified)
+        => Run(body, Propagation.Nested, isolationLevel);
+
+    /// <inheritdoc cref="RunNested(Action, IsolationLevel)"/>
+    public T RunNested<T>(Func<T> body, IsolationLevel isolationLevel = IsolationLevel.Unspecified)
+        => Run(body, Propagation.Nested, isolationLevel);
+#endif
 
     /// <summary>進行中の transaction を rollback し、 connection を dispose する。</summary>
     public void Dispose() => DisposeCoreAsync(isAsync: false).GetAwaiter().GetResult();
@@ -287,7 +342,7 @@ public sealed class DbTransactionManager : IDisposable, IAsyncDisposable
         if (level != IsolationLevel.Unspecified && level != current.RequestedLevel && level != current.Transaction.IsolationLevel)
         {
             throw new InvalidOperationException(
-                $"The transaction in progress uses isolation level {current.Transaction.IsolationLevel}, so an operation that requires {level} cannot join it. Set the level where the transaction starts, or use Propagation.RequiresNew.");
+                $"The transaction in progress uses isolation level {current.Transaction.IsolationLevel}, so an operation that requires {level} cannot join it. Set the level where the transaction starts, or run the operation in a new transaction.");
         }
     }
 

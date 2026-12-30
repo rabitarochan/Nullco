@@ -39,36 +39,38 @@ public class OrderService(DbTransactionManager transactions, OrderRepository ord
 
 ## 一部だけ動きを変える
 
-`Propagation` を渡します。
+別の transaction で実行するには `RunInNewTransactionAsync` を使います。
 
 ```csharp
 public Task PlaceAsync(Order order) => transactions.RunAsync(async () =>
 {
     // 注文が rollback しても、 進めた番号は戻らない
-    order.Number = await transactions.RunAsync(() => numbers.NextAsync(), Propagation.RequiresNew);
+    order.Number = await transactions.RunInNewTransactionAsync(() => numbers.NextAsync());
     await orders.SaveAsync(order);
 });
 ```
 
-| `Propagation` | 進行中の transaction がある | 無い |
-|---|---|---|
-| `Required` (既定) | 参加する | 開始する |
-| `RequiresNew` | 別の connection で開始する | 開始する |
-| `Nested` | savepoint を作り、 失敗したらそこまで戻す | 開始する |
-| `Mandatory` | 参加する | 例外になる |
+| メソッド | `Propagation` | 進行中の transaction がある | 無い |
+|---|---|---|---|
+| `RunAsync` | `Required` (既定) | 参加する | 開始する |
+| `RunInNewTransactionAsync` | `RequiresNew` | 別の connection で開始する | 開始する |
+| `RunNestedAsync` | `Nested` | savepoint を作り、 失敗したらそこまで戻す | 開始する |
+| | `Mandatory` | 参加する | 例外になる |
 
+- 同期版は `RunInNewTransaction` と `RunNested` です
+- `RunAsync` と `BeginAsync` には `Propagation` を渡せます。 `Mandatory` を使うときや、 実行時に切り替えるときに使います
 - `isolationLevel` で分離レベルを指定できます。 進行中の transaction と違うレベルを指定して参加すると、 例外になります
-- `RequiresNew` は connection を同時に 2 本使います。 pool の大きさに注意してください。 SQLite は書き込む transaction を 1 つしか持てないため、 `RequiresNew` は使えません
-- `Nested` は .NET 8 以降で使えます
+- `RunInNewTransactionAsync` は connection を同時に 2 本使います。 pool の大きさに注意してください。 SQLite は書き込む transaction を 1 つしか持てないため、 進行中の transaction の中では使えません
+- `RunNestedAsync` と `Nested` は .NET 8 以降で使えます
 
 ## 例外を catch して続ける
 
 参加した `RunAsync` が失敗すると、 呼び出し側が例外を `catch` しても commit できません。 `TransactionRolledBackException` になります。 途中まで書いた変更を、 気付かずに commit しないためです。
 
-失敗した分だけ戻して続けるには `Nested` を使います。
+失敗した分だけ戻して続けるには `RunNestedAsync` を使います。
 
 ```csharp
-try { await transactions.RunAsync(() => PlaceAsync(order), Propagation.Nested); }
+try { await transactions.RunNestedAsync(() => PlaceAsync(order)); }
 catch (OutOfStockException) { }
 ```
 
