@@ -152,6 +152,7 @@ public sealed class TransactionalDbCommand : DbCommand
     /// <summary>command を作った後に transaction が始まることも終わることもあるため、 実行の直前に合わせる。</summary>
     private void Enlist()
     {
+        _manager.ThrowIfRollbackOnly();
         var current = _manager.Current?.Transaction;
         if (_transaction is TransactionalDbTransaction { IsCompleted: true })
         {

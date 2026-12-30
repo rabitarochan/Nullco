@@ -184,6 +184,10 @@ public sealed class DbTransactionManager : IDisposable, IAsyncDisposable
     {
         ThrowIfDisposed();
         cancellationToken.ThrowIfCancellationRequested();
+        if (propagation != Propagation.RequiresNew)
+        {
+            ThrowIfRollbackOnly();
+        }
         switch (propagation)
         {
             case Propagation.Required or Propagation.Mandatory when Current is { } current:
@@ -208,16 +212,24 @@ public sealed class DbTransactionManager : IDisposable, IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// 失敗した transaction で SQL を続けさせない。 deadlock などで DB が先に rollback していると、 続きの SQL は transaction の外で確定してしまう。
+    /// </summary>
+    internal void ThrowIfRollbackOnly()
+    {
+        if (Current is { IsRollbackOnly: true })
+        {
+            throw new TransactionRolledBackException("The transaction can neither continue nor be committed because an operation that joined it failed. It will be rolled back. To catch a failure and continue, run the operation in a nested transaction.");
+        }
+    }
+
     internal async ValueTask CommitAsync(TransactionFrame frame, bool isAsync)
     {
         if (Current != frame || frame.Participants > 0)
         {
             throw new InvalidOperationException("A transaction scope started inside this one has not ended. Check that every asynchronous call inside the transaction is awaited.");
         }
-        if (frame.IsRollbackOnly)
-        {
-            throw new TransactionRolledBackException("The transaction cannot be committed because an operation that joined it failed. It will be rolled back.");
-        }
+        ThrowIfRollbackOnly();
 #if NET
         if (frame.Savepoint is { } savepoint)
         {

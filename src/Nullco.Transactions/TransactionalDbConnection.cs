@@ -1,3 +1,4 @@
+using System;
 using System.Data;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
@@ -9,7 +10,7 @@ namespace Nullco.Transactions;
 /// <summary>
 /// <see cref="DbTransactionManager"/> の transaction に自動で入る connection。
 /// <see cref="DbConnection.BeginTransaction()"/> は、 進行中の transaction があれば参加し、 無ければ開始する。
-/// transaction の途中の close と dispose は無視する。
+/// transaction の途中の open、 close、 dispose は無視する。
 /// </summary>
 public sealed class TransactionalDbConnection : DbConnection
 {
@@ -42,9 +43,13 @@ public sealed class TransactionalDbConnection : DbConnection
 
     public override void ChangeDatabase(string databaseName) => Inner.ChangeDatabase(databaseName);
 
-    public override void Open() => Inner.Open();
+    public override void Open()
+    {
+        if (!IsOpenInTransaction()) Inner.Open();
+    }
 
-    public override Task OpenAsync(CancellationToken cancellationToken) => Inner.OpenAsync(cancellationToken);
+    public override Task OpenAsync(CancellationToken cancellationToken)
+        => IsOpenInTransaction() ? Task.CompletedTask : Inner.OpenAsync(cancellationToken);
 
     public override void Close()
     {
@@ -70,6 +75,18 @@ public sealed class TransactionalDbConnection : DbConnection
 #endif
 
     protected override DbCommand CreateDbCommand() => new TransactionalDbCommand(_manager, Inner.CreateCommand());
+
+    private bool IsOpenInTransaction()
+    {
+        if (_manager.Current is not { } current)
+        {
+            return false;
+        }
+        // 開き直すと、 続きの SQL が transaction の外で確定してしまう
+        return current.Connection.State != ConnectionState.Closed
+            ? true
+            : throw new InvalidOperationException("The connection was closed during the transaction, so its changes are lost. It cannot be reopened until the transaction ends.");
+    }
 
     /// <summary>driver の connection は <see cref="DbTransactionManager"/> が dispose する。 ここでは閉じるだけにする。</summary>
     protected override void Dispose(bool disposing)

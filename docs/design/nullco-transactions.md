@@ -16,6 +16,8 @@
 | T-10 | rollback の失敗は投げず、 connection を閉じる | 元の例外を隠さない。 閉じれば DB が rollback する |
 | T-11 | 同期の `Run` に非同期の処理を渡したら例外にする | 処理が終わる前に commit してしまう |
 | T-12 | `RequiresNew` と `Nested` には、 名前付きの `RunInNewTransactionAsync` と `RunNestedAsync` を用意する。 `RunAsync` の `Propagation` も残す | `RunAsync` では `Propagation` が処理の後ろに来て、 処理が長いと見落とす。 `Mandatory` や実行時の切り替えには引数が要る |
+| T-13 | 参加した処理が失敗したら、 その transaction では SQL も実行させない | MySQL の deadlock のように DB が先に rollback していると、 続きの SQL が transaction の外で確定する |
+| T-14 | transaction の途中の open は無視する。 connection が切れていたら例外にする | 自分で open と close をするコードも参加できる。 開き直すと、 続きの SQL が transaction の外で確定する |
 
 ## 次の段階
 

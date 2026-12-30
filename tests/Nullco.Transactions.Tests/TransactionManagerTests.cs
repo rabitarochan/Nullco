@@ -189,6 +189,61 @@ public sealed class TransactionManagerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Nothing_runs_in_a_transaction_whose_participant_failed()
+    {
+        await Assert.ThrowsAsync<TransactionRolledBackException>(() => _manager.RunAsync(async () =>
+        {
+            await Assert.ThrowsAsync<FormatException>(() => _manager.RunAsync(() => throw new FormatException()));
+            await Assert.ThrowsAsync<TransactionRolledBackException>(() => Insert("a"));
+            await Assert.ThrowsAsync<TransactionRolledBackException>(() => _manager.RunNestedAsync(() => Insert("b")));
+        }));
+        Assert.Equal(0, Count());
+    }
+
+    [Fact]
+    public async Task Nothing_is_kept_after_the_database_ended_the_transaction()
+    {
+        await Assert.ThrowsAsync<TransactionRolledBackException>(() => _manager.RunAsync(async () =>
+        {
+            await Insert("a");
+            // MySQL の deadlock と同じく、 savepoint ごと transaction が消える
+            await Assert.ThrowsAsync<FormatException>(() => _manager.RunNestedAsync(async () =>
+            {
+                await Connection.ExecuteAsync("ROLLBACK");
+                throw new FormatException();
+            }));
+            await Assert.ThrowsAsync<TransactionRolledBackException>(() => Insert("b"));
+        }));
+        Assert.Equal(0, Count());
+    }
+
+    [Fact]
+    public async Task Code_that_opens_and_closes_the_connection_joins()
+    {
+        await _manager.RunAsync(async () =>
+        {
+            await Connection.OpenAsync();
+            Connection.Open();
+            await Insert("a");
+            await Connection.CloseAsync();
+            await Insert("b");
+        });
+        Assert.Equal(2, Count());
+    }
+
+    [Fact]
+    public async Task Connection_lost_during_the_transaction_is_not_reopened()
+    {
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _manager.RunAsync(async () =>
+        {
+            await Insert("a");
+            _manager.Connection.Inner.Close();
+            await Insert("b"); // Dapper は、 閉じた connection を開き直そうとする
+        }));
+        Assert.Equal(0, Count());
+    }
+
+    [Fact]
     public void Synchronous_run_rejects_asynchronous_operations()
     {
         Action task = () => _manager.Run(() => Insert("a"));

@@ -65,7 +65,7 @@ public Task PlaceAsync(Order order) => transactions.RunAsync(async () =>
 
 ## 例外を catch して続ける
 
-参加した `RunAsync` が失敗すると、 呼び出し側が例外を `catch` しても commit できません。 `TransactionRolledBackException` になります。 途中まで書いた変更を、 気付かずに commit しないためです。
+参加した `RunAsync` が失敗すると、 呼び出し側が例外を `catch` しても、 SQL を続けることも commit することもできません。 `TransactionRolledBackException` になります。 途中まで書いた変更を、 気付かずに commit しないためです。
 
 失敗した分だけ戻して続けるには `RunNestedAsync` を使います。
 
@@ -73,6 +73,8 @@ public Task PlaceAsync(Order order) => transactions.RunAsync(async () =>
 try { await transactions.RunNestedAsync(() => PlaceAsync(order)); }
 catch (OutOfStockException) { }
 ```
+
+一意制約違反など、 SQL のエラーを `catch` して続けるときも、 その SQL を `RunNestedAsync` で囲んでください。 囲まないと、 PostgreSQL では `RunAsync` が例外なく終わっても、 何も保存されません。 エラーが起きた transaction の commit を、 PostgreSQL が rollback に変えるためです。
 
 ## 範囲を自分で決める
 
@@ -86,7 +88,7 @@ await transaction.CommitAsync();
 if (result.IsPending) throw new PaymentPendingException(); // 注文は残る
 ```
 
-`Connection.BeginTransaction()` と `NullcoTransaction.BeginAsync(connection)` もそのまま使え、 進行中の transaction があれば参加します。
+`Connection.BeginTransaction()` と `NullcoTransaction.BeginAsync(connection)` もそのまま使え、 進行中の transaction があれば参加します。 ただし、 外側を `NullcoTransaction` で始めたときは、 その中で `RunNestedAsync` と `RunInNewTransactionAsync` を使わないでください。 repository の失敗が外側の失敗として記録され、 途中まで書いた変更が commit されることがあります。 外側も `RunAsync` か `BeginAsync` で始めてください。
 
 ## request 全体を transaction にする
 
@@ -113,10 +115,13 @@ app.Use(async (context, next) =>
 
 例外を response に変える middleware (`UseExceptionHandler` など) は、 この middleware より前に登録してください。
 
+response を送り始めた後に実行する SQL (streaming など) は、 この transaction に入りません。
+
 ## 注意
 
 - **別の connection を使う処理は参加しません。** 別の DI scope の処理や、 自分で `new NpgsqlConnection()` する処理や、 `Func<DbConnection>` を受け取る repository が当たります。 ビルド時には検出できません
 - **`Connection` は driver の型ではありません。** `COPY` など driver 固有の機能には `transactions.Connection.Inner` を使います。 `NpgsqlBatch` などの `DbBatch` も、 `Inner` から作ります
+- **Dapper で PostgreSQL の配列を渡せません。** `= ANY(@ids)` に `int[]` を渡すと失敗します。 Dapper が、 connection の型の名前で PostgreSQL を見分けるためです。 `IN @ids` と書くか、 配列の `TypeHandler` を登録してください
 - **1 つの `DbTransactionManager` を、 複数の処理から同時に使えません。** `Task.WhenAll` で SQL を並べて実行しないでください
 - **`await` を忘れないでください。** 内側の処理が終わる前に外側が commit しようとすると、 例外になります
 - Nullco の domain event は、 これまでと同じく各操作の直後に発行されます。 commit の後ではありません

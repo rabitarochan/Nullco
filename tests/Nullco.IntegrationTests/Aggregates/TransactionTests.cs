@@ -45,6 +45,13 @@ public class WarehouseService(DbTransactionManager transactions, IStockRepositor
         await ReceiveAsync("a", new FormatException());
     });
 
+    public Task ContinueAfterAsync(Func<Task> failing) => transactions.RunAsync(async () =>
+    {
+        await WriteLogAsync("before");
+        await Assert.ThrowsAsync<FormatException>(() => transactions.RunNestedAsync(failing));
+        await WriteLogAsync("after");
+    });
+
     // detail を先に渡し、 Oracle でも名前で対応することを確かめる
     public Task WriteLogAsync(string message, DbTransaction? transaction = null) => transactions.Connection.ExecuteAsync(
         $"INSERT INTO tx_log (message, detail) VALUES ({parameterPrefix}message, {parameterPrefix}detail)",
@@ -189,6 +196,20 @@ public sealed class PostgreSqlTransactionTests(PostgresContainerFixture fixture)
 public sealed class MySqlTransactionTests : ConcurrentTransactionTests
 {
     protected override AggregateDatabase CreateDatabase() => new MySqlAggregateDatabase();
+
+    /// <summary>deadlock では、 savepoint ではなく transaction 全体が server で rollback される。 ROLLBACK を直接送って同じ状態にする。</summary>
+    [SkippableFact]
+    public async Task Rollback_by_the_server_keeps_nothing()
+    {
+        Skip.If(Database.SkipReason is not null, Database.SkipReason);
+        await Assert.ThrowsAsync<TransactionRolledBackException>(() => Service.ContinueAfterAsync(async () =>
+        {
+            await Service.WriteLogAsync("a");
+            await Database.Connection.ExecuteAsync("ROLLBACK");
+            throw new FormatException();
+        }));
+        await AssertRows(received: 0, logs: 0);
+    }
 }
 
 [Collection("SqlServer")]
